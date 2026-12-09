@@ -9,7 +9,7 @@ See the [Markdown extension](../README.md) for document types, tools and setting
 ## Bridge and exact source
 
 The page calls one reply-capable script handler, `reader`. Native calls `reader.receive`
-in the page content world. JSON envelopes use `{v: 2, type, id?, ...}`. Unknown types and
+in the page content world. JSON envelopes use `{v: 3, type, id?, ...}`. Unknown types and
 oversized messages are refused. Each half also refuses an envelope of another version,
 because the page and the executable then come from different installs. The page shows
 one sentence in place of the reader: "The reader was updated. Close this pane, or quit
@@ -111,6 +111,10 @@ to an undelivered batch. The original text, quote, range, authored revision and 
 overall text and revision bind the request ID. A retry reuses the first body and link
 even if the displayed revision changed.
 
+The project page sends a batch of comments on code instead: `requestId` equals `threadId`,
+`documentKey` is the project's `reviewKey`, and each annotation carries `text` and `code`
+(see [Comments on code](#comments-on-code)); there is no `presentation` or `generation`.
+
 An unconfirmed send returns `accepted: false`, `uncertain: true` and `retryable`. The
 page offers Retry only when `retryable` is true. `promptState` identifies the request and
 thread and carries the route's answer text. Unrelated chat activity does not enter the
@@ -128,6 +132,8 @@ passage anchor, never an unconfirmed send, draft follow-up or reply transcript. 
 conversation retains the full reply. Files and locks are private, writes are atomic,
 and status changes notify other panes with that sheet. The limit is 4 MiB and 16,384
 items per sheet. A full or unreadable sheet does not evict items or undo delivery.
+A sheet of a project also keeps the first reply of each sent batch of comments on code, so
+that a later project page shows it (see below).
 
 ## Recovery, saving and reading state
 
@@ -331,6 +337,62 @@ digest of each listed path, its status, its blob ids and, for a working-tree sid
 and modification time. Reviewed marks are kept per comparison and path with both digests in
 `Projects/<sha256 of root>/reviewed.json` in the state directory, written atomically, at most
 5,000.
+
+### Comments on code
+
+The project page reviews code as the document page reviews a document: comments go into a
+pending batch with an overall comment, Send delivers the batch as one message, and the sent
+comments keep their open or closed state. One review sheet serves a conversation and a
+project root: the `project` envelope carries `reviewKey` (`project:` and the canonical root),
+which the page passes as `documentKey` to `reviewComments`, `reviewDraft`, `setReviewDraft`,
+`setReviewComment` and `prompt`. Without a conversation `reviewComments` and `reviewDraft`
+answer `available: false`, and `prompt` refuses: "No Pi conversation is connected. Open this
+folder from Pi to send comments."
+
+Each comment has a code anchor (`CodeAnchor` in `MarkdownCore/CodeAnchor.swift`):
+
+```text
+code: { subject: "file" | "compare", compare?, path, oldPath?, side: "old" | "new" | "file",
+        digest: "sha256:<hex>", lines: [start, end], quote, before, after }
+```
+
+`compare` is present exactly for a comparison, as the page resolved it (full ids for commit,
+range and branch). `side` is `file` exactly for the Files view, which reads the working tree.
+`oldPath` names the earlier path of a renamed file on its old side. `digest` is the digest of
+that side's whole content, as the file and difference replies give it. Lines are 1-based and
+inclusive, at most 500 at once; `quote` is their text joined by line feeds (at most 8 KiB) and
+`before` and `after` are up to two lines each (at most 8 KiB each, the farther line dropped
+first). A pending draft item is `{text, code}`; a sheet row has `code` instead of the document
+anchor fields, and its `quote` is the anchor's quote unless that is empty.
+
+Before a new batch goes out, native reads each comment's side again as Files and Changes
+read it. When a side's digest changed, or its lines no longer read as the page quoted them,
+the whole batch is refused fresh with "Comment <n> is on lines that changed. Review it before
+sending." The message quotes the reader's own reading and takes the context from it:
+
+````text
+The person sent <n> comments on code in <root> together. ... Reply to each comment by its number.
+
+Comment 1, src/core/store.ts lines 4–6, new side of Uncommitted:
+```ts
+<quoted lines>
+```
+<comment>
+````
+
+A comparison reads as `Uncommitted`, `Staged`, `Unstaged`, `commit <id> against its parent`,
+`<base>..<head>` or `<base>...<head> from the merge base`, with 7-character ids; a file reads
+as `as it is now`. The fence names the file's language key, otherwise `text`, and is longer
+than any backtick run in the quote. A batch has 1 to 50 comments, and its texts, quotes and
+overall comment together are at most 128 KiB.
+
+Prompt states of a batch reach the project page as `promptState` with `documentKey` set to
+the `reviewKey`, and `reviewChanged` makes it read the sheet again. Native keeps the first
+answer of a sent batch in the sheet. After it sends `project`, it sends one `promptState` of
+state `answered` with that answer as `detail` for each kept batch. The `markdown_live`
+`comments` operation on a pane that shows a project lists this sheet; a row on code adds
+`code: {path, side, lines, comparison}` with the comparison in the message's words. On the
+project page, Ask about Selection (Command-D) starts a comment on the selected lines.
 
 Bounds (`ProjectLimits` in `MarkdownCore/ProjectGit.swift`):
 

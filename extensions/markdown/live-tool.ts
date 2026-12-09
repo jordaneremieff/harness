@@ -125,6 +125,14 @@ const LiveOutcomeSchema = union([
 				text: str(),
 				quote: opt(str()),
 				madeOnRevision: opt(int({ minimum: 1 })),
+				code: opt(
+					obj({
+						path: str(),
+						side: oneOf(["old", "new", "file"]),
+						lines: arr(int({ minimum: 1 }), { minItems: 2, maxItems: 2 }),
+						comparison: str(),
+					}),
+				),
 				commentState: CommentState,
 				version: int({ minimum: 1 }),
 			}),

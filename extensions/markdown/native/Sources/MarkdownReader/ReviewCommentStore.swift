@@ -20,13 +20,22 @@ struct ReviewComment: Codable, Sendable {
     var start: Int? = nil
     var end: Int? = nil
     var madeOnRevision: Int? = nil
+    /// The code lines of a comment from the project page. A row has either this or the document fields.
+    var code: CodeAnchor? = nil
     var commentState = "open"
     var version = 1
+}
+
+/// The agent's reply to one sent batch, kept so that a later page shows it on the batch's comments.
+struct ReviewReply: Codable, Sendable {
+    let threadId: String
+    let text: String
 }
 
 struct ReviewSheet: Codable, Sendable {
     var revision: Int
     var comments: [ReviewComment]
+    var replies: [ReviewReply]? = nil
 }
 
 enum ReviewStoreError: LocalizedError, Equatable {
@@ -74,9 +83,7 @@ struct ReviewCommentStore: Sendable {
                 return
             }
             guard sheet.comments.count + members.count <= Self.countLimit else { throw ReviewStoreError.limit }
-            let contentBytes = members.reduce(0) { total, item in
-                total + item.text.utf8.count + (item.quote?.utf8.count ?? 0) + (item.sourceAnchor?.utf8.count ?? 0)
-            }
+            let contentBytes = members.reduce(0) { $0 + Self.contentBytes($1) }
             guard contentBytes <= Self.byteLimit else { throw ReviewStoreError.limit }
             sheet.comments.append(contentsOf: members)
             try publish(&sheet, to: file)
@@ -98,6 +105,33 @@ struct ReviewCommentStore: Sendable {
             }
             return sheet.comments[index]
         }
+    }
+
+    /// Keeps the agent's reply to a recorded batch. The first reply of a thread stays; a repeat
+    /// leaves the sheet unchanged. Returns true when the sheet changed.
+    @discardableResult
+    func reply(scope: ReviewScope, threadId: String, text: String) throws -> Bool {
+        guard Self.validReply(text) else { throw ReviewStoreError.invalid }
+        let file = try ReviewRecordFile(directory: directory, scope: scope, suffix: ".json")
+        return try file.withWriter {
+            var sheet = try read(file)
+            guard sheet.comments.contains(where: { $0.threadId == threadId }) else { throw ReviewStoreError.missing }
+            if sheet.replies?.contains(where: { $0.threadId == threadId }) == true { return false }
+            sheet.replies = (sheet.replies ?? []) + [ReviewReply(threadId: threadId, text: text)]
+            try publish(&sheet, to: file)
+            return true
+        }
+    }
+
+    private static func contentBytes(_ item: ReviewComment) -> Int {
+        let anchor = (item.quote?.utf8.count ?? 0) + (item.sourceAnchor?.utf8.count ?? 0)
+        let code = item.code.map { $0.quote.utf8.count + $0.before.utf8.count + $0.after.utf8.count } ?? 0
+        return item.text.utf8.count + anchor + code
+    }
+
+    static let replyBytes = 131_072
+    private static func validReply(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.utf8.count <= replyBytes
     }
 
     private static func validId(_ id: String) -> Bool {
@@ -126,7 +160,12 @@ struct ReviewCommentStore: Sendable {
             if let digest = item.anchorDigest, item.sourceAnchor == nil || digest.utf8.count != 71 || !digest.hasPrefix("sha256:") ||
                 !digest.utf8.dropFirst(7).allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) { throw ReviewStoreError.invalid }
             if let passageAnchor = item.passageAnchor, !passageAnchor.valid(raw: item.sourceAnchor, quote: item.quote) { throw ReviewStoreError.invalid }
-            if item.kind == "overall", item.quote != nil || item.sourceAnchor != nil || item.passageAnchor != nil { throw ReviewStoreError.invalid }
+            if item.kind == "overall", item.quote != nil || item.sourceAnchor != nil || item.passageAnchor != nil || item.code != nil { throw ReviewStoreError.invalid }
+            if let code = item.code {
+                // An empty line has an empty quote; a row then carries none.
+                guard item.kind == "annotation", code.valid, item.sourceAnchor == nil, item.anchorDigest == nil, item.passageAnchor == nil,
+                      item.quote == (code.quote.isEmpty ? nil : code.quote) else { throw ReviewStoreError.invalid }
+            }
             switch (item.sourceAnchor, item.start, item.end) {
             case (nil, nil, nil): break
             case let (anchor?, start?, end?):
@@ -140,13 +179,22 @@ struct ReviewCommentStore: Sendable {
     private func read(_ file: ReviewRecordFile) throws -> ReviewSheet {
         guard let data = try file.read(limit: Self.byteLimit) else { return ReviewSheet(revision: 0, comments: []) }
         // Codable ignores extra fields. Refuse to rewrite a sheet with a shape this reader does not know.
-        let allowed: Set<String> = ["commentId", "threadId", "kind", "ordinal", "text", "quote", "sourceAnchor", "anchorDigest", "passageAnchor", "start", "end", "madeOnRevision", "commentState", "version"]
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any], Set(obj.keys) == ["revision", "comments"],
+        let allowed: Set<String> = ["commentId", "threadId", "kind", "ordinal", "text", "quote", "sourceAnchor", "anchorDigest", "passageAnchor", "start", "end", "madeOnRevision", "code", "commentState", "version"]
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(obj.keys) == ["revision", "comments"] || Set(obj.keys) == ["revision", "comments", "replies"],
               let entries = obj["comments"] as? [[String: Any]], entries.count <= Self.countLimit,
-              entries.allSatisfy({ allowed.isSuperset(of: $0.keys) && !$0.values.contains(where: { $0 is NSNull }) }) else { throw ReviewStoreError.invalid }
+              entries.allSatisfy({ allowed.isSuperset(of: $0.keys) && !$0.values.contains(where: { $0 is NSNull }) }),
+              entries.allSatisfy({ $0["code"].map { CodeAnchor(json: $0) != nil } ?? true }),
+              (obj["replies"] as? [[String: Any]]).map({ $0.allSatisfy { Set($0.keys) == ["threadId", "text"] } }) ?? (obj["replies"] == nil) else {
+            throw ReviewStoreError.invalid
+        }
         let sheet = try JSONDecoder().decode(ReviewSheet.self, from: data)
         let groups = Dictionary(grouping: sheet.comments, by: \.threadId)
-        var revision = groups.count
+        let replies = sheet.replies ?? []
+        guard Set(replies.map(\.threadId)).count == replies.count,
+              replies.allSatisfy({ groups[$0.threadId] != nil && Self.validReply($0.text) }) else { throw ReviewStoreError.invalid }
+        // Each thread counts once, each state change once and each reply once.
+        var revision = groups.count + replies.count
         for items in groups.values {
             try Self.validateGroup(items)
             for item in items {

@@ -548,7 +548,7 @@ struct Context {
             const main = document.querySelector('[data-role="version-refused"]');
             return [main?.textContent ?? '', !!document.getElementById('app'), main?.getAttribute('role') ?? ''];
             """) as? [Any] ?? []
-            let after = await js(model, "return reader.receive({ v: 2, type: 'notice', tone: 'info', text: 'Current', actions: [] });") as? Bool
+            let after = await js(model, "return reader.receive({ v: 3, type: 'notice', tone: 'info', text: 'Current', actions: [] });") as? Bool
             let pass = nativeOK && accepted == false && shown.count == 3 && shown[0] as? String == sentence
                 && shown[1] as? Bool == false && shown[2] as? String == "alert" && after == false
             let image = await capture(model, images, "refusal-light")

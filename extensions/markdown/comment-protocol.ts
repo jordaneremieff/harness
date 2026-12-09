@@ -5,6 +5,13 @@ export type CommentAction =
 	| { op: "comments"; commentState: CommentState; offset: number; expectedVersion?: number }
 	| { op: "setComment"; commentId: string; commentState: CommentState; expectedVersion: number };
 
+/** Where a comment on code sits: the file, the side, the lines and the comparison in the words of its message. */
+export interface CodePlace {
+	path: string;
+	side: "old" | "new" | "file";
+	lines: [number, number];
+	comparison: string;
+}
 export interface SentComment {
 	commentId: string;
 	threadId: string;
@@ -13,6 +20,7 @@ export interface SentComment {
 	text: string;
 	quote?: string;
 	madeOnRevision?: number;
+	code?: CodePlace;
 	commentState: CommentState;
 	version: number;
 }
@@ -90,6 +98,19 @@ function rowIdentity(
 	return { commentId: r.commentId, threadId: r.threadId, kind: r.kind, ordinal: r.ordinal };
 }
 
+function readPlace(value: unknown, row: string): CodePlace {
+	if (!value || typeof value !== "object" || Array.isArray(value)) invalid(`${row}.code`);
+	const c = value as Record<string, unknown>;
+	if (Object.keys(c).some((key) => !["path", "side", "lines", "comparison"].includes(key))) invalid(`${row}.code`);
+	if (!text(c.path, 4096)) invalid(`${row}.code.path`);
+	if (c.side !== "old" && c.side !== "new" && c.side !== "file") invalid(`${row}.code.side`);
+	const lines = c.lines;
+	if (!Array.isArray(lines) || lines.length !== 2 || !count(lines[0], 1) || !count(lines[1], lines[0]))
+		invalid(`${row}.code.lines`);
+	if (!text(c.comparison, 512)) invalid(`${row}.code.comparison`);
+	return { path: c.path, side: c.side, lines: [lines[0], lines[1]], comparison: c.comparison };
+}
+
 function readRow(value: unknown, commentState: CommentState, index: number): SentComment {
 	const row = `comments[${index}]`;
 	if (!value || typeof value !== "object" || Array.isArray(value)) invalid(row);
@@ -100,11 +121,13 @@ function readRow(value: unknown, commentState: CommentState, index: number): Sen
 	if (!text(r.text, 128 * 1024)) invalid(`${row}.text`);
 	if (r.quote !== undefined && !text(r.quote, 8192)) invalid(`${row}.quote`);
 	if (r.madeOnRevision !== undefined && !count(r.madeOnRevision, 1)) invalid(`${row}.madeOnRevision`);
+	if (r.code !== undefined && identity.kind !== "annotation") invalid(`${row}.code`);
 	return {
 		...identity,
 		text: r.text,
 		...(r.quote !== undefined ? { quote: r.quote } : {}),
 		...(r.madeOnRevision !== undefined ? { madeOnRevision: r.madeOnRevision } : {}),
+		...(r.code !== undefined ? { code: readPlace(r.code, row) } : {}),
 		commentState,
 		version: r.version,
 	};

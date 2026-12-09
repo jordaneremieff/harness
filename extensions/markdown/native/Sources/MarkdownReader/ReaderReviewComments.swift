@@ -82,9 +82,34 @@ final class ReaderReviewComments: NSObject {
     }
 
     func prepare(_ request: Request, scope: ReviewScope, message: [String: Any], source: String?) {
-        guard candidates[request] == nil else { return }
-        let comments = Self.initialComments(message, source: source)
-        if !comments.isEmpty { candidates[request] = Candidate(scope: scope, comments: comments) }
+        prepare(request, scope: scope, comments: Self.initialComments(message, source: source))
+    }
+    func prepare(_ request: Request, scope: ReviewScope, comments: [ReviewComment]) {
+        guard candidates[request] == nil, !comments.isEmpty else { return }
+        candidates[request] = Candidate(scope: scope, comments: comments)
+    }
+
+    /// The rows of a batch of comments on code: the overall comment, then the numbered comments
+    /// with the lines and quotes that the reader read itself.
+    static func codeComments(requestId: String, overall: String?, authoredRevision: Int?, annotations: [(text: String, code: CodeAnchor)]) -> [ReviewComment] {
+        guard let request = UUID(uuidString: requestId) else { return [] }
+        let thread = request.uuidString.lowercased()
+        var records: [ReviewComment] = []
+        if let overall {
+            records.append(ReviewComment(commentId: "\(thread):0", threadId: thread, kind: "overall", ordinal: 0, text: overall,
+                                         madeOnRevision: authoredRevision))
+        }
+        for (index, item) in annotations.enumerated() {
+            records.append(ReviewComment(commentId: "\(thread):\(index + 1)", threadId: thread, kind: "annotation", ordinal: index + 1,
+                                         text: item.text, quote: item.code.quote.isEmpty ? nil : item.code.quote, code: item.code))
+        }
+        return records
+    }
+
+    /// Keeps the agent's reply to a recorded batch and tells other pages of the same scope.
+    func reply(scope: ReviewScope, threadId: String, text: String) async throws {
+        let changed = try await Task.detached { [store] in try store.reply(scope: scope, threadId: threadId, text: text) }.value
+        if changed { self.changed(scope) }
     }
     func refused(_ request: Request) {
         if !delivered.contains(request) { candidates[request] = nil }
@@ -129,12 +154,22 @@ struct LiveReviewComment: Codable, Sendable {
     let text: String
     let quote: String?
     let madeOnRevision: Int?
+    let code: Place?
     let commentState: String
     let version: Int
+
+    /// Where a comment on code sits, in the words of the message that carried it.
+    struct Place: Codable, Sendable {
+        let path: String
+        let side: String
+        let lines: [Int]
+        let comparison: String
+    }
 
     init(_ item: ReviewComment) {
         commentId = item.commentId; threadId = item.threadId; kind = item.kind; ordinal = item.ordinal
         text = item.text; quote = item.quote; madeOnRevision = item.madeOnRevision
+        code = item.code.map { Place(path: $0.shownPath, side: $0.side.rawValue, lines: $0.lines, comparison: $0.comparisonWords) }
         commentState = item.commentState; version = item.version
     }
 }

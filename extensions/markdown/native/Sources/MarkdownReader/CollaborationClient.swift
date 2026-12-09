@@ -272,18 +272,23 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     }
 
     /// `overall` is the person's comment on the whole batch, sent with its comments.
+    /// `root` names the project folder of a batch of comments on code; every annotation then carries its code lines.
     func submitBatch(requestId: String, threadId: String, annotations: [Annotation], overall: String? = nil,
-                     generation: UInt64? = nil, authoredRevision: Int? = nil) async -> PromptSubmission {
+                     generation: UInt64? = nil, authoredRevision: Int? = nil, root: String? = nil) async -> PromptSubmission {
         guard authoredRevision.map({ $0 > 0 }) != false else { return .refused("The overall comment revision is invalid.") }
         guard requestId == threadId, threads[threadKey(threadId)]?.batch != false else {
             return .refused("A batch must start a new question thread.")
         }
-        let inputs = annotations.map { PromptInput(text: $0.text, quote: $0.quote, range: $0.range, authoredRevision: $0.authoredRevision) }
+        let inputs = annotations.map { PromptInput(text: $0.text, quote: $0.quote, range: $0.range, authoredRevision: $0.authoredRevision, code: $0.code) }
         let authored = (overall.map { [$0] } ?? []) + inputs.map(\.text)
         return await submitPrepared(requestId: requestId, threadId: threadId, inputs: inputs, overall: overall, authoredRevision: authoredRevision, text: "", quote: nil,
                                     batch: true) {
-            PromptMessage(text: try Self.batchMessage(annotations, overall: overall, generation: generation, authoredRevision: authoredRevision),
-                          follows: nil, authored: authored)
+            let text = if let root {
+                try Self.codeBatchMessage(annotations, root: root, overall: overall, authoredRevision: authoredRevision)
+            } else {
+                try Self.batchMessage(annotations, overall: overall, generation: generation, authoredRevision: authoredRevision)
+            }
+            return PromptMessage(text: text, follows: nil, authored: authored)
         }
     }
 
@@ -294,8 +299,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         let start: Int?
         let length: Int?
         let authoredRevision: Int?
-        init(text: String, quote: String?, range: NSRange?, authoredRevision: Int?) {
-            self.authoredRevision = authoredRevision
+        let code: CodeAnchor?
+        init(text: String, quote: String?, range: NSRange?, authoredRevision: Int?, code: CodeAnchor? = nil) {
+            self.authoredRevision = authoredRevision; self.code = code
             self.text = text; self.quote = quote; start = range?.location; length = range?.length
         }
     }
@@ -471,6 +477,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         /// The page's selection, which identifies a retry of the same batch.
         var range: NSRange? = nil
         var authoredRevision: Int? = nil
+        /// The lines of a comment on code, with the quote and context read from the reader's own content.
+        var code: CodeAnchor? = nil
     }
 
     struct PromptRefusal: Error {
@@ -483,20 +491,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     /// selection stays identifiable. A comment whose passage the page no longer locates carries
     /// its quote.
     static func batchMessage(_ annotations: [Annotation], overall: String? = nil, generation: UInt64? = nil, authoredRevision: Int? = nil) throws -> String {
-        guard (1...50).contains(annotations.count) else { throw PromptRefusal(detail: "A batch needs between 1 and 50 comments.") }
-        if let overall, overall.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw PromptRefusal(detail: "The overall comment has no text.")
-        }
-        if let overall, overall.utf8.count > 64 * 1024 {
-            throw PromptRefusal(detail: "Shorten the overall comment before sending the batch.")
-        }
-        let count = annotations.count
+        var message = try batchOpening(count: annotations.count, subject: "this document", overall: overall)
         let excerpts = annotations.compactMap(\.passage)
         let marks = PassageExcerpt.marks(avoiding: excerpts.map(\.text))
-        let sent = "The person sent \(count) \(count == 1 ? "comment" : "comments") on this document together"
-        var message = overall == nil
-            ? sent + ". Address every comment in one pass. Reply to each comment by its number."
-            : sent + ", with an overall comment for the whole batch. Follow the overall comment while you address every comment in one pass, and act on any request it makes. Reply to the overall comment, then to each comment by its number."
         if !excerpts.isEmpty {
             let offsets = generation.map { " Offsets are UTF-16 at generation \($0)." } ?? " Offsets are UTF-16."
             let form = marks.map { " \($0.open) \($0.close) mark the selected text in each source excerpt." }
@@ -525,6 +522,47 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
             let revision = item.authoredRevision.map { "Written on revision \($0).\n" } ?? ""
             message += "\n\n\(context)\n\(revision)\(item.text)"
             guard message.utf8.count <= 131072 else { throw PromptRefusal(detail: "The batch is too long. Shorten or remove comments before sending it.") }
+        }
+        return message
+    }
+
+    /// The first sentences of a batch, which name its subject and how to reply.
+    private static func batchOpening(count: Int, subject: String, overall: String?) throws -> String {
+        guard (1...50).contains(count) else { throw PromptRefusal(detail: "A batch needs between 1 and 50 comments.") }
+        if let overall, overall.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw PromptRefusal(detail: "The overall comment has no text.")
+        }
+        if let overall, overall.utf8.count > 64 * 1024 {
+            throw PromptRefusal(detail: "Shorten the overall comment before sending the batch.")
+        }
+        let sent = "The person sent \(count) \(count == 1 ? "comment" : "comments") on \(subject) together"
+        return overall == nil
+            ? sent + ". Address every comment in one pass. Reply to each comment by its number."
+            : sent + ", with an overall comment for the whole batch. Follow the overall comment while you address every comment in one pass, and act on any request it makes. Reply to the overall comment, then to each comment by its number."
+    }
+
+    /// One message for a batch of comments on code in a project folder. Each comment names its
+    /// file, lines and side in words and shows the lines in a fence of the file's language; the
+    /// quoted lines are the reader's own reading of that side.
+    static func codeBatchMessage(_ annotations: [Annotation], root: String, overall: String? = nil, authoredRevision: Int? = nil) throws -> String {
+        var message = try batchOpening(count: annotations.count, subject: "code in \(root)", overall: overall)
+        // The page's limit: comment texts, quoted lines and the overall comment together.
+        let content = annotations.reduce(overall?.utf8.count ?? 0) { $0 + $1.text.utf8.count + ($1.code?.quote.utf8.count ?? 0) }
+        guard content <= 131072 else { throw PromptRefusal(detail: "The review is too long to send at once. Shorten or remove comments, then send.") }
+        if let overall {
+            let revision = authoredRevision.map { " (written on revision \($0))" } ?? ""
+            message += "\n\nOverall comment\(revision):\n" + overall
+        }
+        for (index, item) in annotations.enumerated() {
+            let number = index + 1
+            guard let code = item.code else { throw PromptRefusal(detail: "Comment \(number) has no code lines.") }
+            guard !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw PromptRefusal(detail: "Comment \(number) has no text.")
+            }
+            guard code.quote.utf8.count <= CodeAnchor.quoteBytes else {
+                throw PromptRefusal(detail: "Select fewer lines for comment \(number).")
+            }
+            message += "\n\nComment \(number), \(code.placeWords):\n" + fenced(code.quote, info: code.language) + "\n" + item.text
         }
         return message
     }

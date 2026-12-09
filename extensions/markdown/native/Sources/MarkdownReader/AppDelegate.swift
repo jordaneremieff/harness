@@ -428,7 +428,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func redoPage(_ sender: Any?) { pageCommand("redo") }
     @objc func selectAllPage(_ sender: Any?) { pageCommand("selectAll") }
     @objc func replacePage(_ sender: Any?) { pageCommand("replace") }
-    @objc func askAboutSelection(_ sender: Any?) { pageCommand("askSelection") }
+    @objc func askAboutSelection(_ sender: Any?) {
+        // On the project page, Ask about Selection starts a comment on the selected lines.
+        if let container = windows.keyContainer, container.showingProject { container.project.sendCommand("askSelection"); return }
+        pageCommand("askSelection")
+    }
     @objc func askAboutDocument(_ sender: Any?) { pageCommand("askDocument") }
     @objc func copyMarkdown(_ sender: Any?) { pageCommand("copyMarkdown") }
     @objc func copyPassage(_ sender: Any?) { pageCommand("copyPassage") }
@@ -470,6 +474,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let action = item.action else { return true }
+        if action == #selector(askAboutSelection(_:)), let container = windows.keyContainer, container.showingProject {
+            return container.project.repository != nil
+        }
         if [#selector(askAboutSelection(_:)), #selector(askAboutDocument(_:))].contains(action) {
             guard let workspace = windows.keyEditor, let client = workspace.collaboration else { return false }
             return !client.isClosed && !workspace.closing && windows.keySurface?.commandEnabled(action == #selector(askAboutSelection(_:)) ? "askSelection" : "askDocument") == true

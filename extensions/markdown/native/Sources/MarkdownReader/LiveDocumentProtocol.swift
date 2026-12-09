@@ -469,6 +469,7 @@ extension EditorWorkspace {
             return result
         }
         if command.op == "navigate" { return await navigateLive(command) }
+        if projectView != nil, command.op == "comments" || command.op == "setComment" { return await handleReview(command) }
         if projectView != nil {
             return LiveResult(status: "error", message: "This pane shows a project. Navigate to a document before reading or editing.")
         }

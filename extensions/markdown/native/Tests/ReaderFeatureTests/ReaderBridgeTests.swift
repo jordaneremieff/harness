@@ -28,7 +28,7 @@ import Testing
         ] {
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: bad) }
         }
-        for version in [1, 3] {
+        for version in [2, 4] {
             #expect(throws: ReaderBridgeError.version) {
                 try ReaderBridgeCodec.decode(body: ["v": version, "type": "ready"])
             }
@@ -43,7 +43,7 @@ import Testing
     }
 
     @Test func privateReviewDraftHasAnIndependentBoundOnlyForTheMatchingGroup() throws {
-        let args: [String: Any] = ["documentKey": "doc", "expectedVersion": 0]
+        let args: [String: Any] = ["documentKey": "0b7c4e1a-2f3d-4c5b-8a9e-1f2d3c4b5a69", "expectedVersion": 0]
         func set(_ body: [String: Any]) -> [String: Any] {
             envelope("command", ["name": "setReviewDraft", "args": args.merging(["draft": body]) { _, v in v }])
         }
@@ -54,7 +54,7 @@ import Testing
         comments[0] = ["text": String(repeating: "x", count: 65536 - excess)]
         draft["comments"] = comments
         #expect(try ReaderBridgeCodec.decode(body: set(draft)).type == .command)
-        let req = try ReaderBridgeCodec.decode(body: envelope("query", ["kind": "reviewDraft", "documentKey": "doc", "id": "q"]))
+        let req = try ReaderBridgeCodec.decode(body: envelope("query", ["kind": "reviewDraft", "documentKey": "0b7c4e1a-2f3d-4c5b-8a9e-1f2d3c4b5a69", "id": "q"]))
         var reply = envelope("reply", ["ok": true, "id": "q", "available": true, "version": 1, "draft": draft])
         try ReaderBridgeCodec.validateReply(reply, request: req)
         let other = try ReaderBridgeCodec.decode(body: envelope("query", ["kind": "details", "id": "q"]))

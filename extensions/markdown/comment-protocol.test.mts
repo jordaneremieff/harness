@@ -58,3 +58,29 @@ test("an addressed receipt confirms only the requested item, version and state",
 	assert.throws(() => readCommentResult({ ...receipt, commentState: "open" }, close), /commentState/u);
 	assert.throws(() => readCommentAction({ ...close, commentId: `${threadId}:51` }));
 });
+
+test("a comment on code carries its file, side, lines and comparison", () => {
+	const action = readCommentAction({ op: "comments" });
+	const code = { path: "src/core/store.ts", side: "new", lines: [4, 6], comparison: "Uncommitted" };
+	const row = { ...item, quote: "a\nb\nc", code };
+	assert.deepEqual(readCommentResult({ ...page, comments: [row] }, action).status, "comments");
+	assert.deepEqual((readCommentResult({ ...page, comments: [row] }, action) as { comments: unknown[] }).comments[0], {
+		...item,
+		quote: "a\nb\nc",
+		code,
+	});
+	for (const bad of [
+		{ ...code, side: "both" },
+		{ ...code, lines: [6, 4] },
+		{ ...code, lines: [0, 1] },
+		{ ...code, lines: [4] },
+		{ ...code, path: "" },
+		{ ...code, hunk: "@@" },
+	])
+		assert.throws(
+			() => readCommentResult({ ...page, comments: [{ ...item, code: bad }] }, action),
+			/comments\[0\]\.code/u,
+		);
+	const overall = { ...item, commentId: `${threadId}:0`, ordinal: 0, kind: "overall", code };
+	assert.throws(() => readCommentResult({ ...page, comments: [overall] }, action), /comments\[0\]\.code/u);
+});

@@ -193,7 +193,7 @@ public struct ReaderBridgeMessage {
 public enum ReaderBridgeCodec {
     /// The version of every envelope between the page and the native shell. Each half refuses
     /// every other version.
-    public static let envelopeVersion = 2
+    public static let envelopeVersion = 3
     public static let messageLimit = 256 * 1024
     public static let sourceLimit = 2 * 1024 * 1024
     public static let renderedLimit = 16 * 1024 * 1024
@@ -249,6 +249,8 @@ public enum ReaderBridgeCodec {
         case .lock:
             try BridgeField.keys(fields, allowed: ["lock"])
             try BridgeField.choice(fields, "lock", values: ["reading", "writing"])
+        case .prompt where (fields["documentKey"] as? String)?.hasPrefix(projectReviewPrefix) == true:
+            try validateCodePrompt(fields)
         case .prompt:
             try BridgeField.keys(fields, allowed: ["documentKey", "presentation", "authoredRevision", "requestId", "threadId", "quote", "quoteRange", "passageAnchor", "text", "annotations", "overall", "generation"])
             try validateIdentity(fields, "documentKey")
@@ -289,6 +291,46 @@ public enum ReaderBridgeCodec {
             try validateProject(type, fields)
         }
         return ReaderBridgeMessage(type: type, id: id, fields: fields, change: change, pageState: pageState)
+    }
+
+    /// The review key of a project page: this prefix and the canonical root.
+    public static let projectReviewPrefix = "project:"
+
+    /// A document page names its review by an issued document key, a project page by its review key.
+    private static func validateReviewKey(_ fields: [String: Any]) throws {
+        let value = try BridgeField.string(fields, "documentKey", limit: projectReviewPrefix.utf8.count + 4096)
+        if value.hasPrefix(projectReviewPrefix) {
+            let root = value.dropFirst(projectReviewPrefix.count)
+            guard root.hasPrefix("/"), !root.utf8.contains(0) else { throw ReaderBridgeError.invalid("documentKey") }
+        } else {
+            guard value.utf8.count <= 36, UUID(uuidString: value) != nil else { throw ReaderBridgeError.invalid("documentKey") }
+        }
+    }
+
+    /// A batch of comments on code from the project page: each comment has text and code lines,
+    /// and the batch has no document generation or presentation.
+    private static func validateCodePrompt(_ fields: [String: Any]) throws {
+        try BridgeField.keys(fields, allowed: ["documentKey", "requestId", "threadId", "annotations", "overall", "authoredRevision"])
+        try validateReviewKey(fields)
+        let request = try BridgeField.string(fields, "requestId", limit: 256)
+        guard UUID(uuidString: request) != nil, try BridgeField.string(fields, "threadId", limit: 256) == request else {
+            throw ReaderBridgeError.invalid("threadId")
+        }
+        if fields["authoredRevision"] != nil {
+            guard fields["overall"] != nil, try BridgeField.integer(fields, "authoredRevision") > 0 else { throw ReaderBridgeError.invalid("authoredRevision") }
+        }
+        guard let annotations = fields["annotations"] as? [[String: Any]], (1...50).contains(annotations.count) else {
+            throw ReaderBridgeError.invalid("annotations")
+        }
+        for annotation in annotations {
+            try BridgeField.keys(annotation, allowed: ["text", "code", "authoredRevision"])
+            try validateAnnotation(annotation, nonblank: true)
+            guard CodeAnchor(json: annotation["code"]) != nil else { throw ReaderBridgeError.invalid("code") }
+        }
+        if let overall = try BridgeField.optionalString(fields, "overall", limit: 64 * 1024),
+           overall.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw ReaderBridgeError.invalid("overall")
+        }
     }
 
     private static func validateProject(_ type: ReaderBridgeMessageType, _ fields: [String: Any]) throws {
@@ -514,6 +556,12 @@ public enum ReaderBridgeCodec {
     }
 
     private static func validateDraftComment(_ c: [String: Any]) throws -> String {
+        if c["code"] != nil {
+            // A pending comment on code: its text and its lines.
+            try BridgeField.keys(c, allowed: ["text", "code"])
+            guard CodeAnchor(json: c["code"]) != nil else { throw ReaderBridgeError.invalid("code") }
+            return try BridgeField.string(c, "text", limit: 64 * 1024, empty: true)
+        }
         try BridgeField.keys(c, allowed: ["text", "quote", "authoredRevision", "range", "sourceAnchor", "anchorDigest"])
         let text = try BridgeField.string(c, "text", limit: 64 * 1024, empty: true)
         _ = try BridgeField.optionalString(c, "quote", limit: 8192)
@@ -562,7 +610,7 @@ public enum ReaderBridgeCodec {
         switch kind {
         case "reviewComments", "reviewDraft":
             try BridgeField.keys(fields, allowed: ["kind", "documentKey"])
-            _ = try BridgeField.string(fields, "documentKey", limit: 36)
+            try validateReviewKey(fields)
         case "details":
             try BridgeField.keys(fields, allowed: ["kind"])
         case "review":
@@ -593,12 +641,12 @@ public enum ReaderBridgeCodec {
         switch name {
         case "setReviewDraft":
             try BridgeField.keys(args, allowed: ["documentKey", "expectedVersion", "draft"])
-            _ = try BridgeField.string(args, "documentKey", limit: 36)
+            try validateReviewKey(args)
             _ = try BridgeField.integer(args, "expectedVersion", max: maxInteger - 1)
             if args["draft"] != nil { try validateReviewDraft(BridgeField.object(args, "draft")) }
         case "setReviewComment":
             try BridgeField.keys(args, allowed: ["documentKey", "commentId", "commentState", "expectedVersion"])
-            _ = try BridgeField.string(args, "documentKey", limit: 36)
+            try validateReviewKey(args)
             _ = try BridgeField.string(args, "commentId", limit: 39)
             try BridgeField.choice(args, "commentState", values: ["open", "closed"])
             guard try BridgeField.integer(args, "expectedVersion") > 0 else { throw ReaderBridgeError.invalid("expectedVersion") }
