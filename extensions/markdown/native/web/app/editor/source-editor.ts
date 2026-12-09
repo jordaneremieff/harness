@@ -561,7 +561,7 @@
 				hasSelection: !!selected,
 				selection: selected ? { text: selected.text, start: from, end: to } : undefined,
 			});
-			// An open Source holds its selection, as an open block holds its range.
+			// An open Source holds its selection against agent changes.
 			controller.hold(released ? null : { start: from, end: to });
 			controller.emit("selection", selected);
 		}
@@ -584,7 +584,7 @@
 		function send(edit: ReaderEdit) {
 			applying = true;
 			try {
-				return controller.change([edit], { blockId: null });
+				return controller.change([edit]);
 			} catch (error) {
 				controller.emit("error", error);
 				return undefined;
@@ -679,7 +679,7 @@
 			input.setSelectionRange(0, 0);
 		}
 		function show(): boolean {
-			if (!controller.sourceEditor || !controller.doc) return false;
+			if (!controller.doc) return false;
 			if (shown) return true;
 			if (controller.doc.composing) return false;
 			released = false;
@@ -796,9 +796,6 @@
 			}),
 		);
 		return {
-			get capable() {
-				return controller.sourceEditor;
-			},
 			get shown() {
 				return shown;
 			},

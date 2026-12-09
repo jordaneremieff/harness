@@ -232,7 +232,7 @@ Limits: source 2 MiB UTF-8; title 200 Unicode code points on one line (joined em
 - `ctrl+alt+r` reads the latest retained assistant response with text on the current branch directly, in a native reader split on the left.
 - `/markdown new` opens a blank private scratchpad beside this conversation. It creates no published document and starts no model work.
 - `/markdown edit <id or unique prefix>` edits a published document. `/markdown copy <id or unique prefix>` edits a separate copy of a stored source, including a captured response.
-- `/markdown edit file <path>` explicitly edits a local UTF-8 Markdown file. Edits save automatically with file identity checks; the read-only `file` form below still captures a snapshot.
+- `/markdown edit file <path>` explicitly edits a local UTF-8 Markdown file. Only Save writes the file, with file identity checks; the read-only `file` form below still captures a snapshot.
 - `/markdown recent` lists recent responses, newest first, with age and size (KB from 1024 bytes). A short acknowledgement does not hide the preceding response.
 - `/markdown published` lists deliberately published documents, newest change first, with the short ID, revision and age.
 - `/markdown <id or unique prefix>` opens a stored document. Prefixes require at least six characters.

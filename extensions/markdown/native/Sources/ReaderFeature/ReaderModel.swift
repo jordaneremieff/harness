@@ -56,7 +56,6 @@ public final class ReaderModel {
     public private(set) var pageState: ReaderBridgePageState?
     public var chrome = "pane"
     public var live = false
-    @ObservationIgnored private var initialLock: ReaderBridgeLock?
     @ObservationIgnored private var draftIdentity: UUID?
     @ObservationIgnored private var metadata: [String: Any] = [:]
     @ObservationIgnored private var sentBlockKeys: Set<String> = []
@@ -175,13 +174,12 @@ public final class ReaderModel {
     @ObservationIgnored package var displayNavigationForCheck: (@MainActor () async throws -> Void)?
     var expectingLoad: Bool { displayWait != nil }
 
-    public init(reference: DocumentReference, platform: ReaderPlatform, state: ReadingStateStore, initialLock: ReaderBridgeLock? = nil, webRoot: URL? = nil) {
+    public init(reference: DocumentReference, platform: ReaderPlatform, state: ReadingStateStore, webRoot: URL? = nil) {
         self.reference = reference
         self.platform = platform
         self.state = state
         self.settings = state.settings
         self.outlineVisible = state.outlineOpen
-        self.initialLock = initialLock
         self.page = ReaderPageFactory.make(assets: assets, root: webRoot)
         page.receiveMessage = { [weak self] message in try await self?.receive(message) }
         page.contentProcessTerminated = { [weak self] in
@@ -220,16 +218,12 @@ public final class ReaderModel {
 
     public var capturedSource: Bool { metadata["capturedSource"] as? Bool ?? snapshot.map(isCaptured) ?? false }
 
-    private var initialDraftLock: ReaderBridgeLock {
-        draftIdentity.map { state.draftLock(for: $0.uuidString) } ?? .writing
-    }
-
     private func isCaptured(_ snapshot: DocumentSnapshot) -> Bool {
         snapshot.document?.kind == .response || snapshot.document?.kind == .file
     }
 
     /// Reuses the same web view for a different authoritative reading snapshot.
-    public func showSnapshot(_ requested: DocumentSnapshot, latestRevision: Int? = nil, initialLock: ReaderBridgeLock? = nil,
+    public func showSnapshot(_ requested: DocumentSnapshot, latestRevision: Int? = nil,
                              origin: LaunchOrigin? = nil, preferNewest: Bool = false,
                              mayInstall: @escaping @MainActor () -> Bool = { true }) async throws {
         await waitForSnapshotDelivery()
@@ -254,9 +248,8 @@ public final class ReaderModel {
         guard token == generation, mirror == mirrorSequence, !closed else { throw DisplayWait.Superseded() }
         try Task.checkCancellation()
         let latest = latestRevision ?? snapshot.latestRevision
-        let nextLock = isCaptured(snapshot) ? .reading : (initialLock ?? .reading)
         let position = snapshot.reference == reference && !isDraft ? cachedReadingPosition?.carried(from: source, to: snapshot.source) : nil
-        let envelope = documentPayload(snapshot: snapshot, rendered: candidate, generation: 0, lock: nextLock,
+        let envelope = documentPayload(snapshot: snapshot, rendered: candidate, generation: 0,
                                        position: position ?? state.position(for: snapshot.reference), draftId: nil,
                                        isDraft: false, latestRevision: latest, metadata: [:])
         let delivery = Task { @MainActor in
@@ -274,7 +267,7 @@ public final class ReaderModel {
                 // the last accepted document without replacing the native mirror.
                 if wasReady, !page.documentReady, !closed, token == generation, let shown = self.snapshot, let rendered {
                     let previous = documentPayload(snapshot: shown, rendered: rendered, generation: sourceGeneration,
-                                                   lock: lock, position: cachedReadingPosition)
+                                                   position: cachedReadingPosition)
                     if (try? await page.send(previous)) as? Bool == true, token == generation {
                         displayedPresentation = previous["presentation"] as? String
                     }
@@ -307,7 +300,8 @@ public final class ReaderModel {
             failure = nil
             draftIdentity = nil
             draftGeneration = nil
-            lock = nextLock
+            // Each document opens in Read.
+            lock = .reading
             mirrorSequence += 1
             sourceGeneration = 0
             rendered = candidate
@@ -349,13 +343,8 @@ public final class ReaderModel {
             metadata = meta
             if let kind = meta["kind"] as? String { isDraft = draftIdentity != nil || kind == "draft" }
         }
-        if registersDraft, let draftIdentity {
-            if wasCaptured, !capturedSource {
-                lock = initialLock ?? pageState?.lock ?? .writing
-                initialLock = nil
-            }
-            state.setDraftLock(lock, for: draftIdentity.uuidString)
-        }
+        // A copy of a captured source takes the surface that the page reports.
+        if registersDraft, wasCaptured, !capturedSource { lock = pageState?.lock ?? .reading }
         let result = await Task.detached(priority: .userInitiated) {
             MarkdownRenderer.render(source, resolver: assetResolver, nonce: nonce)
         }.value
@@ -415,7 +404,7 @@ public final class ReaderModel {
 
     /// Sends a complete document on open or resynchronisation, never after an ordinary edit.
     public func sendDocument(source: String, generation: UInt64, meta: [String: Any]? = nil,
-                             resolver: (any AssetResolving)? = nil, initialLock: ReaderBridgeLock? = nil,
+                             resolver: (any AssetResolving)? = nil,
                              draftId: UUID? = nil, replacing base: (presentation: String, generation: UInt64)? = nil,
                              mayInstall: @MainActor () -> Bool = { true }) async throws {
         await waitForSnapshotDelivery()
@@ -437,12 +426,8 @@ public final class ReaderModel {
         }.value
         guard token == self.generation, !closed else { throw DisplayWait.Superseded() }
         let changedDraft = identity != draftIdentity
-        let draftLock = changedDraft ? identity.map { state.draftLock(for: $0.uuidString) } : nil
-        let defaultLock = draftLock ?? self.initialLock ?? lock
-        let captured = nextMeta["capturedSource"] as? Bool ?? isCaptured(candidate)
-        let nextLock = captured ? ReaderBridgeLock.reading : (initialLock ?? defaultLock)
         let position = changedDraft ? nil : (cachedReadingPosition?.carried(from: self.source, to: source) ?? (draft ? nil : state.position(for: reference)))
-        var envelope = documentPayload(snapshot: candidate, rendered: result, generation: generation, lock: nextLock,
+        var envelope = documentPayload(snapshot: candidate, rendered: result, generation: generation,
                                        position: position, draftId: identity, isDraft: draft, latestRevision: latestRevision, metadata: nextMeta)
         if let base { envelope["base"] = ["presentation": base.presentation, "generation": base.generation] }
         defer { finishDelivery(token) }
@@ -468,13 +453,12 @@ public final class ReaderModel {
         isDraft = draft
         draftGeneration = draft ? generation : nil
         metadata = nextMeta
-        lock = nextLock
-        self.initialLock = nil
+        // Each document opens in Read.
+        lock = .reading
         sentBlockKeys = Set(result.blocks.map(\.key))
         phase = .ready
         failure = nil
         displayedPresentation = envelope["presentation"] as? String
-        if let identity { state.setDraftLock(lock, for: identity.uuidString) }
         if let report = snapshotDeliveryState { applyPageState(report) }
         resumeRenderingWaiters()
     }
@@ -484,7 +468,7 @@ public final class ReaderModel {
         guard !closed, isDraft, draftIdentity == draftId, displayedPresentation == presentation,
               page.presentation == presentation, page.documentKey == previousKey,
               let key = meta["documentKey"] as? String else { throw DisplayWait.Superseded() }
-        let receipt = try await page.send(["v": 1, "type": "documentMetadata", "presentation": presentation,
+        let receipt = try await page.send(["v": ReaderBridgeCodec.envelopeVersion, "type": "documentMetadata", "presentation": presentation,
             "previousDocumentKey": previousKey, "meta": meta])
         guard receipt as? Bool == true, !closed, draftIdentity == draftId, displayedPresentation == presentation,
               page.presentation == presentation, page.documentKey == key else { throw DisplayWait.Superseded() }
@@ -516,7 +500,7 @@ public final class ReaderModel {
     }
 
     public func sendCommand(_ name: String, args: [String: Any] = [:]) async {
-        do { _ = try await sendEnvelope(["v": 1, "type": "command", "name": name, "args": args]) }
+        do { _ = try await sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "command", "name": name, "args": args]) }
         catch { readerLog.error("page command failed: \(error.localizedDescription, privacy: .public)") }
     }
 
@@ -525,14 +509,14 @@ public final class ReaderModel {
     }
 
     func documentPayload(snapshot: DocumentSnapshot, rendered: RenderedDocument, generation: UInt64,
-                         lock: ReaderBridgeLock, position: ReadingPosition?, includeOverride: Bool = true) -> [String: Any] {
-        documentPayload(snapshot: snapshot, rendered: rendered, generation: generation, lock: lock, position: position,
+                         position: ReadingPosition?, includeOverride: Bool = true) -> [String: Any] {
+        documentPayload(snapshot: snapshot, rendered: rendered, generation: generation, position: position,
                         draftId: draftIdentity, isDraft: isDraft, latestRevision: latestRevision,
                         metadata: includeOverride ? metadata : [:])
     }
 
     private func documentPayload(snapshot: DocumentSnapshot, rendered: RenderedDocument, generation: UInt64,
-                                 lock: ReaderBridgeLock, position: ReadingPosition?, draftId: UUID?, isDraft: Bool,
+                                 position: ReadingPosition?, draftId: UUID?, isDraft: Bool,
                                  latestRevision: Int?, metadata: [String: Any]) -> [String: Any] {
         let captured = metadata["capturedSource"] as? Bool ?? isCaptured(snapshot)
         var meta: [String: Any] = [
@@ -554,14 +538,13 @@ public final class ReaderModel {
              "start": rendered.blocks.first(where: { $0.html.contains("id=\"" + heading.id + "\"") })?.start ?? 0]
         }
         var result: [String: Any] = [
-            "v": 1, "type": "document", "presentation": UUID().uuidString, "meta": meta,
+            "v": ReaderBridgeCodec.envelopeVersion, "type": "document", "presentation": UUID().uuidString, "meta": meta,
             "source": snapshot.source, "generation": generation,
             "blocks": blockPayload(rendered, incremental: false), "headings": headings,
-            "settings": ["lock": (captured ? ReaderBridgeLock.reading : lock).rawValue,
-                         "textSize": settings.textSizeMultiplier, "textSizeSteps": PageSettings.textSizeMultipliers,
+            "settings": ["textSize": settings.textSizeMultiplier, "textSizeSteps": PageSettings.textSizeMultipliers,
                          "codeWrap": settings.wrapCode, "appearance": state.appearance, "darkTheme": state.darkTheme,
                          "outlineWidth": state.outlineWidth, "outlineOpen": state.outlineOpen] as [String: Any],
-            "chrome": chrome, "live": live, "sourceEditor": 1,
+            "chrome": chrome, "live": live,
         ]
         if let position, let start = position.blockStart, let offset = position.offsetY {
             result["position"] = ["blockStart": start, "offsetY": offset]
@@ -632,9 +615,7 @@ public final class ReaderModel {
             return nil
         case .lock:
             if let value = message.fields["lock"] as? String, let next = ReaderBridgeLock(rawValue: value) {
-                if capturedSource, next == .writing, message.fields["copy"] as? Bool == true { initialLock = .writing }
                 lock = capturedSource ? .reading : next
-                if let draftIdentity { state.setDraftLock(lock, for: draftIdentity.uuidString) }
             }
             return nil
         case .render:
@@ -1031,9 +1012,8 @@ public final class ReaderModel {
         defer { finishDelivery(token) }
         let envelope: [String: Any]
         do {
-            let nextLock = isCaptured(prepared.snapshot) ? ReaderBridgeLock.reading : (initialLock ?? (isDraft ? initialDraftLock : .reading))
             envelope = documentPayload(snapshot: prepared.snapshot, rendered: prepared.rendered,
-                                       generation: isDraft ? requestedSourceGeneration : 0, lock: nextLock, position: position, includeOverride: false)
+                                       generation: isDraft ? requestedSourceGeneration : 0, position: position, includeOverride: false)
             try await display(envelope: envelope) {
                 if automatic, !self.followsLatest || self.olderChosen || self.interacting() { return false }
                 self.stageDelivery(token, assets: prepared.rendered.assets)
@@ -1051,10 +1031,11 @@ public final class ReaderModel {
             guard token == generation, !closed else { return false }
             assets.replace(rendered?.assets ?? [:])
             if automatic { failedRevision = prepared.snapshot.revision }
-            fail("The page could not be shown: \(error.localizedDescription)")
+            fail(error as? ReaderBridgeError == .version ? error.localizedDescription
+                 : "The page could not be shown: \(error.localizedDescription)")
             if let snapshot, let rendered, !page.documentReady {
                 let previous = documentPayload(snapshot: snapshot, rendered: rendered, generation: sourceGeneration,
-                                               lock: lock, position: cachedReadingPosition)
+                                               position: cachedReadingPosition)
                 if (try? await sendEnvelope(previous)) as? Bool == true, token == generation {
                     displayedPresentation = previous["presentation"] as? String
                 }
@@ -1069,8 +1050,7 @@ public final class ReaderModel {
         sourceGeneration = isDraft ? requestedSourceGeneration : 0
         renderedGeneration = sourceGeneration
         resumeRenderingWaiters()
-        lock = isCaptured(prepared.snapshot) ? .reading : (initialLock ?? (isDraft ? initialDraftLock : .reading))
-        initialLock = nil
+        lock = .reading
         sentBlockKeys = Set(prepared.rendered.blocks.map(\.key))
         metadata = [:]
         followWaitsForState = false
@@ -1343,7 +1323,7 @@ public final class ReaderModel {
         let notice = ReaderNotice(text: text, kind: kind)
         self.notice = notice
         if page.isReady {
-            Task { _ = try? await sendEnvelope(["v": 1, "type": "notice", "tone": kind == .warning ? "warning" : "info", "text": text, "actions": []]) }
+            Task { _ = try? await sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "notice", "tone": kind == .warning ? "warning" : "info", "text": text, "actions": []]) }
         }
         noticeTask?.cancel()
         noticeTask = Task { @MainActor [weak self] in

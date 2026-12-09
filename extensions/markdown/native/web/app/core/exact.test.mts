@@ -32,14 +32,14 @@ test("generated display edits preserve untouched bytes and exact history", () =>
 		const text = pick(["", "z", "\n", "x\ny", "😀"]),
 			e = map.toSourceEdit({ start: a, end: b, text }),
 			d = new Doc(s);
-		d.apply([e], "person", { blockId: "b" });
+		d.apply([e], "person");
 		assert.equal(normal(d.source), map.display.slice(0, a) + text + map.display.slice(b));
 		assert.equal(d.source.slice(0, e.start), s.slice(0, e.start));
 		assert.equal(d.source.slice(e.start + e.text.length), s.slice(e.end));
 		const changed = d.source;
-		assert.equal(d.undo(null)?.status, "ok");
+		assert.equal(d.undo()?.status, "ok");
 		assert.deepEqual(Buffer.from(d.source), Buffer.from(s));
-		assert.equal(d.redo(null)?.status, "ok");
+		assert.equal(d.redo()?.status, "ok");
 		assert.deepEqual(Buffer.from(d.source), Buffer.from(changed));
 		if (e.start !== map.toSource(a) || e.end !== map.toSource(b)) widened++;
 	}
@@ -68,29 +68,29 @@ test("wrong generations, wrong expected text, unordered edits and overlapping ed
 	assert.equal(d.source, "abc def");
 	assert.equal(d.generation, 7);
 });
-test("word boundaries, pauses and different blocks separate undo groups", () => {
+test("word boundaries, pauses and distant edits separate undo groups", () => {
 	const d = new Doc("ab ZZ");
-	edit(d, 1, 1, "x", "person", { blockId: "a", now: 0 });
-	edit(d, 2, 2, " ", "person", { blockId: "a", now: 10 });
-	edit(d, 3, 3, "y", "person", { blockId: "a", now: 20 });
-	edit(d, d.source.length, d.source.length, "!", "person", { blockId: "b", now: 30 });
-	edit(d, 4, 4, "z", "person", { blockId: "a", now: 2000 });
-	d.undo("a");
+	edit(d, 1, 1, "x", "person", { now: 0 });
+	edit(d, 2, 2, " ", "person", { now: 10 });
+	edit(d, 3, 3, "y", "person", { now: 20 });
+	edit(d, d.source.length, d.source.length, "!", "person", { now: 30 });
+	edit(d, 4, 4, "z", "person", { now: 2000 });
+	d.undo();
 	assert.equal(d.source, "ax yb ZZ!");
-	d.undo("a");
-	assert.equal(d.source, "ax b ZZ!");
-	d.undo("b");
+	d.undo();
+	assert.equal(d.source, "ax yb ZZ");
+	d.undo();
 	assert.equal(d.source, "ax b ZZ");
 });
 test("backspace grouping and repeated undo redo restore source", () => {
 	const d = new Doc("abc remote");
-	edit(d, 1, 2, "", "person", { blockId: "a", now: 0 });
-	edit(d, 0, 1, "", "person", { blockId: "a", now: 20 });
-	d.undo("a");
+	edit(d, 1, 2, "", "person", { now: 0 });
+	edit(d, 0, 1, "", "person", { now: 20 });
+	d.undo();
 	assert.equal(d.source, "abc remote");
-	d.redo("a");
+	d.redo();
 	assert.equal(d.source, "c remote");
-	d.undo("a");
+	d.undo();
 	assert.equal(d.source, "abc remote");
 });
 test("named multi-edit undo commutes through later deltas", () => {
@@ -103,12 +103,12 @@ test("named multi-edit undo commutes through later deltas", () => {
 		"agent",
 		{ id: "A" },
 	);
-	edit(d, 6, 6, "😀", "person", { blockId: "b" });
+	edit(d, 6, 6, "😀", "person");
 	edit(d, d.source.length, d.source.length, " tail", "agent", { id: "B" });
 	assert.equal(d.undoAgent("A").status, "ok");
 	assert.equal(d.source, "one\r\n😀two\r\nthree tail");
-	d.undo(null);
-	d.undo("b");
+	d.undo();
+	d.undo();
 	assert.equal(d.source, "one\r\ntwo\r\nthree");
 });
 test("selective overlap refusal is atomic", () => {
@@ -121,7 +121,7 @@ test("selective overlap refusal is atomic", () => {
 		"agent",
 		{ id: "A" },
 	);
-	edit(d, 1, 2, "!", "person", { blockId: "a" });
+	edit(d, 1, 2, "!", "person");
 	const before = d.source,
 		g = d.generation,
 		records = JSON.stringify(d.records);
@@ -129,40 +129,40 @@ test("selective overlap refusal is atomic", () => {
 	assert.equal(d.source, before);
 	assert.equal(d.generation, g);
 	assert.equal(JSON.stringify(d.records), records);
-	d.undo("a");
+	d.undo();
 	assert.equal(d.undoAgent("A").status, "ok");
 	assert.equal(d.source, "abc def");
 });
-test("an open block remains held without typing, focus or a clock limit", () => {
+test("an open passage remains held without typing, focus or a clock limit", () => {
 	const d = new Doc("abc\n\nremote");
-	d.setActive("a", { start: 0, end: 3 });
+	d.setActive({ start: 0, end: 3 });
 	d.caretPresent = false;
 	assert.deepEqual(plain(d.heldRange(999999)), { start: 0, end: 3 });
 	assert.equal(edit(d, 1, 2, "!", "agent", { now: 999999 }).status, "busy");
 	assert.equal(d.source, "abc\n\nremote");
-	d.setActive(null, null);
+	d.setActive(null);
 	assert.equal(d.heldRange(), null);
 	assert.equal(edit(d, 1, 2, "!", "agent").status, "ok");
 });
-test("disjoint edits shift the held range without consuming block history", () => {
+test("disjoint edits shift the held range without consuming person history", () => {
 	const d = new Doc("head\n\nblock");
-	d.setActive("b", { start: 6, end: 11 });
+	d.setActive({ start: 6, end: 11 });
 	edit(d, 8, 8, "x", "person", { now: 10 });
 	edit(d, 0, 0, "PRE", "agent", { now: 20 });
 	edit(d, 12, 12, "y", "person", { now: 30 });
 	assert.deepEqual(plain(d.heldRange()), { start: 9, end: 16 });
-	assert.equal(d.undo("b")?.operations?.length, 2);
+	assert.equal(d.undo()?.operations?.length, 2);
 	assert.equal(d.source, "PREhead\n\nblock");
 });
-test("redos in separate blocks commute through each other and an agent", () => {
+test("redos commute through each other and an agent", () => {
 	const d = new Doc("ab cd");
-	edit(d, 1, 1, "XX", "person", { blockId: "a" });
-	edit(d, d.source.length, d.source.length, "YY", "person", { blockId: "b" });
-	d.undo("a");
-	d.undo("b");
+	edit(d, 1, 1, "XX", "person");
+	edit(d, d.source.length, d.source.length, "YY", "person", { now: 5000 });
+	d.undo();
+	d.undo();
 	edit(d, 0, 0, "PRE", "agent");
-	assert.equal(d.redo("a")?.status, "ok");
-	assert.equal(d.redo("b")?.status, "ok");
+	assert.equal(d.redo()?.status, "ok");
+	assert.equal(d.redo()?.status, "ok");
 	assert.equal(d.source, "PREaXXb cdYY");
 });
 test("every selective removal order of disjoint operations restores exact bytes", () => {
@@ -246,10 +246,10 @@ test("thread IDs exist only on changes whose caller supplies one", () => {
 	edit(d, 1, 2, "B", "agent", { id: "two" });
 	assert.equal(changes[0].threadId, "thread");
 	assert.equal(Object.hasOwn(changes[1], "threadId"), false);
-	d.undo(null);
+	d.undo();
 	assert.equal(Object.hasOwn(changes[2], "threadId"), false);
 	assert.equal(d.redos[0].operationId, "two");
-	d.redo(null);
+	d.redo();
 	assert.equal(d.records.at(-1)?.id, "two");
 });
 test("diff never splits surrogate pairs", () =>

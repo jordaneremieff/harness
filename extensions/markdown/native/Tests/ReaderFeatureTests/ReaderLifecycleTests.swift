@@ -78,7 +78,7 @@ private final class LifecycleGate {
     }
 
     private func reportState(_ model: ReaderModel, blockStart: Int = 0, offsetY: Double = 0, selection: String? = nil) async throws {
-        var fields: [String: Any] = ["v": 1, "type": "state", "lock": model.lock.rawValue, "overlay": NSNull(),
+        var fields: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "state", "lock": model.lock.rawValue, "overlay": NSNull(),
                                      "canUndo": false, "canRedo": false, "canBack": false, "canForward": false,
                                      "hasSelection": selection != nil, "findOpen": false,
                                      "scroll": ["blockStart": blockStart, "offsetY": offsetY]]
@@ -107,7 +107,7 @@ private final class LifecycleGate {
         #expect(try await reader.page.callJavaScript("return window.initialSettings.textSizeSteps;") as? [Double] == PageSettings.textSizeMultipliers)
         reader.settings = PageSettings(textSize: 6)
         #expect(await wait { (try? await reader.page.callJavaScript("return window.settingsPatch?.textSize;")) as? Double == PageSettings(textSize: 6).textSizeMultiplier })
-        let reply = try await reader.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:1,type:'command',id:'text-size',name:'saveSettings',args:{patch:{textSize:1.11}}});") as? [String: Any]
+        let reply = try await reader.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:2,type:'command',id:'text-size',name:'saveSettings',args:{patch:{textSize:1.11}}});") as? [String: Any]
         #expect(reply?["ok"] as? Bool == true)
         #expect(reader.settings.textSize == 5)
         #expect(state.settings.textSize == 5)
@@ -246,7 +246,6 @@ private final class LifecycleGate {
         _ = NSApplication.shared
         let state = ReadingStateStore(directory: nil)
         let id = UUID()
-        state.setDraftLock(.reading, for: id.uuidString)
         let reader = model(reference: .file(path: "draft-host"), state: state)
         try await reader.sendDocument(source: "# Draft\n\nCafé\n", generation: 7,
                                       meta: ["documentId": id.uuidString, "kind": "draft", "capturedSource": false], draftId: id)
@@ -263,7 +262,7 @@ private final class LifecycleGate {
         #expect(reader.draftGeneration == 8)
         let token = try #require(reader.page.presentation)
         let key = UUID().uuidString
-        let ack: [String: Any] = ["v": 1, "type": "ack", "generation": 8, "presentation": token,
+        let ack: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "ack", "generation": 8, "presentation": token,
                                   "meta": ["documentKey": key], "digest": Digest.sha256(Data(exact.utf8))]
         _ = try await reader.sendEnvelope(ack)
         #expect(reader.page.documentKey == key)
@@ -272,19 +271,17 @@ private final class LifecycleGate {
         await reader.close()
     }
 
-    @Test func editIntentOverridesDraftLockButCapturedSourcesStayReading() async throws {
+    @Test func everyDocumentOpensInRead() async throws {
         _ = NSApplication.shared
         let state = ReadingStateStore(directory: nil)
-        let id = UUID()
-        state.setDraftLock(.reading, for: id.uuidString)
         let draft = model(reference: .file(path: "draft-host"), state: state)
         try await draft.sendDocument(source: "Text", generation: 0,
-                                     meta: ["documentId": id.uuidString, "kind": "published", "capturedSource": false], initialLock: .writing, draftId: id)
-        #expect(draft.lock == .writing)
+                                     meta: ["documentId": UUID().uuidString, "kind": "draft", "capturedSource": false], draftId: UUID())
+        #expect(draft.lock == .reading)
         await draft.close()
         let captured = model(reference: .file(path: "capture-host"), state: state)
         try await captured.sendDocument(source: "Text", generation: 0,
-                                        meta: ["documentId": "capture", "kind": "file", "capturedSource": true], initialLock: .writing)
+                                        meta: ["documentId": "capture", "kind": "file", "capturedSource": true])
         #expect(captured.lock == .reading)
         await captured.close()
     }
@@ -453,7 +450,7 @@ private final class LifecycleGate {
         let source = "# Draft\n\nAnother paragraph.\n"
         let id = UUID()
         try await model.sendDocument(source: source, generation: 0,
-            meta: ["kind": "draft", "title": "Draft", "capturedSource": false], initialLock: .writing, draftId: id)
+            meta: ["kind": "draft", "title": "Draft", "capturedSource": false], draftId: id)
         let start = (source as NSString).range(of: "Another paragraph.").location
         try await reportState(model, blockStart: start, offsetY: -11.5)
         await model.recoverContentProcess()
@@ -462,7 +459,7 @@ private final class LifecycleGate {
         #expect(model.cachedReadingPosition?.offsetY == -11.5)
         #expect(state.position(for: model.reference) == nil)
         try await model.sendDocument(source: source, generation: 0,
-            meta: ["kind": "draft", "title": "Another draft", "capturedSource": false], initialLock: .writing, draftId: UUID())
+            meta: ["kind": "draft", "title": "Another draft", "capturedSource": false], draftId: UUID())
         #expect(model.cachedReadingPosition?.blockStart == 0)
         #expect(model.cachedReadingPosition?.offsetY == 0)
         await model.close()
@@ -663,7 +660,7 @@ private final class LifecycleGate {
         await model.open(origin: nil)
         #expect(model.snapshot?.revision == 1)
         try store.publish(2)
-        let message = try ReaderBridgeCodec.decode(body: ["v": 1, "type": "command", "id": "latest", "name": "showLatest"])
+        let message = try ReaderBridgeCodec.decode(body: ["v": ReaderBridgeCodec.envelopeVersion, "type": "command", "id": "latest", "name": "showLatest"])
         _ = try await model.receive(message)
         #expect(await wait { model.snapshot?.revision == 2 })
         await model.close()

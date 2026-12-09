@@ -4,7 +4,7 @@
 	const primaryKey = keys("cmd+return"),
 		secondaryKey = keys("cmd+shift+return");
 	api.createAskUI = (ctx, navigation) => {
-		const { controller, editor, host, app, doc, page } = ctx,
+		const { controller, reading, host, app, doc, page } = ctx,
 			card = get("#askcard"),
 			activity = get("#activity"),
 			tray = get("#ask-batch-tray"),
@@ -276,7 +276,7 @@
 				blocks,
 				map(block) {
 					const node = nodes.get(block.key);
-					if (!node?.isConnected || node.dataset.role === "block-editor") return undefined;
+					if (!node?.isConnected) return undefined;
 					let map = maps.get(block.key);
 					if (!map) {
 						map = api.sourceModel.map(block, source, node);
@@ -295,17 +295,9 @@
 				block = controller.blocks.find((block) => block.key === node?.dataset.block),
 				source = controller.doc?.source;
 			if (!node || !block || source === undefined) return null;
-			let display: number;
-			if (controller.doc?.active?.blockId === block.key)
-				display = api.sourceModel.sourceToDisplay(
-					new api.exact.LineMap(source.slice(block.start, block.end)),
-					offset - block.start,
-				);
-			else {
-				const map = api.sourceModel.map(block, source, node);
-				display = map.boundaries.findIndex((position) => position !== null && position >= offset);
-				if (display < 0) display = map.text.length;
-			}
+			const map = api.sourceModel.map(block, source, node);
+			let display = map.boundaries.findIndex((position) => position !== null && position >= offset);
+			if (display < 0) display = map.text.length;
 			return api.sourceModel.point(node, display);
 		}
 		function threadRange() {
@@ -325,7 +317,7 @@
 		// In Source the passage sits in the source field; in Read it sits in the rendered page.
 		function cardAnchorRect() {
 			const range = threadRange();
-			if (range && ctx.source?.shown) {
+			if (range && ctx.source.shown) {
 				const rect = ctx.source.bounds(range);
 				if (rect) return rect;
 			}
@@ -435,11 +427,11 @@
 			marks = [...session.comments.flatMap(commentMark), ...session.threads.flatMap(askedMark), ...restoredMarks()];
 			const shown = marks.filter((mark) => !isOpen(mark));
 			for (const kind of ["comment", "asked"])
-				editor.highlight(
+				reading.highlight(
 					kind,
 					shown.filter((mark) => mark.kind === kind).flatMap((mark) => mark.ranges),
 				);
-			editor.highlight("passage", activePassages(range));
+			reading.highlight("passage", activePassages(range));
 			// The hover highlights paint after the marks they strengthen.
 			hovered = null;
 			paintHover();
@@ -460,7 +452,7 @@
 		function paintHover() {
 			doc.toggleAttribute("data-over-mark", !!hovered);
 			for (const kind of ["comment", "asked"])
-				editor.highlight(`${kind}-hover`, hovered?.kind === kind ? hovered.ranges : []);
+				reading.highlight(`${kind}-hover`, hovered?.kind === kind ? hovered.ranges : []);
 		}
 		function hover(mark: Mark | null) {
 			if (mark === hovered) return;
@@ -475,7 +467,7 @@
 			return msg ? api.uiLogic.promptLabel(msg.state) : "New question";
 		}
 		function selectionAction() {
-			const selection = editor.selection(),
+			const selection = reading.selection(),
 				documentAtOpen = controller.doc,
 				generation = documentAtOpen?.generation;
 			const item = button(
@@ -1155,7 +1147,7 @@
 			if (!currentVersion()) return refuse(notShown);
 			const problem = batchProblem();
 			if (problem) return refuse(problem);
-			if (!releaseEditor()) return;
+			if (!releaseHold()) return;
 			const owner = session,
 				base = version(),
 				thread = batchThread(owner),
@@ -1538,9 +1530,12 @@
 			sessions.register(session, thread, message);
 			return message;
 		}
-		function releaseEditor(thread?: ReaderThread) {
-			// Closing an open block can commit an edit. Capture its generation only afterwards.
-			if (!controller.compositionTarget && (!controller.doc?.active || editor.close())) return true;
+		// Source holds its passage against agent changes until the person lets it go.
+		function releaseSource() {
+			return !ctx.source.shown || ctx.source.release();
+		}
+		function releaseHold(thread?: ReaderThread) {
+			if (!controller.compositionTarget && (!controller.doc?.active || releaseSource())) return true;
 			return refuse("Finish typing in the document first, then send again. Your text is kept.", thread);
 		}
 		const notShown =
@@ -1580,7 +1575,7 @@
 		function readyToSend(owner: ReaderAskDocument, thread: ReaderThread, retry?: ReaderAskMessage) {
 			const problem = sendProblem(thread, retry);
 			if (problem) return refuse(problem, thread);
-			if (!releaseEditor(thread)) return false;
+			if (!releaseHold(thread)) return false;
 			if (owner !== session || session.current !== thread)
 				return refuse("Another card opened before your message was sent. Your text is kept in its own card.");
 			return !!currentVersion() || refuse(notShown, thread);
@@ -1624,7 +1619,7 @@
 		// Let it releases the passage. If the held request has already ended, the agent is asked in
 		// the same thread to make the change now; while it still works, its own retry lands.
 		function letAgentChange() {
-			editor.releaseHold();
+			releaseSource();
 			const thread = session.heldThread;
 			session.heldThread = null;
 			const state = thread ? activeMessage(thread)?.state : undefined;
@@ -1634,7 +1629,7 @@
 			}
 			if (!["answered", "failed"].includes(state)) return;
 			openThread(thread);
-			if (!releaseEditor()) return;
+			if (!releaseHold()) return;
 			const message: ReaderAskMessage = {
 				requestId: crypto.randomUUID(),
 				text: "I closed the passage I had open. Please make the change now.",
@@ -1850,7 +1845,7 @@
 			for (const marker of doc.querySelectorAll(".change-marker")) marker.remove();
 			for (const op of [...controller.agentOperations.values()].filter((op) => op.unread)) {
 				const block = blockAt(op.edits[0]?.start ?? -1);
-				if (!block || block.dataset.role === "block-editor") continue;
+				if (!block) continue;
 				const marker = button("Show changes", "spark", () => ask.showChanges(op.operationId), {
 					iconOnly: true,
 					className: "pin change-marker",
@@ -1927,7 +1922,7 @@
 				const selected = id ? controller.agentOperations.get(id) : all.at(-1);
 				if (!selected) return;
 				const group = selected.threadId ? all.filter((op) => op.threadId === selected.threadId) : [selected];
-				editor.close();
+				releaseSource();
 				if (session.current?.pendingComment) ask.close();
 				discardEmptyQuestion();
 				session.visible = false;

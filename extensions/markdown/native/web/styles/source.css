@@ -56,15 +56,13 @@
   .source-highlight .find { background-color: var(--mark); color: var(--mark-ink); }
   .source-highlight .find-current { background-color: var(--mark-current); color: var(--mark-current-ink); }
 
-  /* Read and Source replace the lock control when the document has the Source editor. */
-  #app[data-surface] #b-edit, #surface-switch[hidden], #b-save[hidden] { display: none; }
   /* The place line: one quiet row under the command bar with the path, Copy path and the save state
      in words. The chrome above the paper is the bar and this line together. */
-  #app[data-place-line] { --bar-h: 76px; }
+  #app { --bar-h: 76px; }
   /* In Source the notice stack sits in its own room above the field, not over the text. */
   #app[data-surface="source"] .notices { top: var(--bar-h); padding-block: 6px; }
   #app[data-surface="source"] .notices:empty { padding-block: 0; }
-  #app[data-place-line] .bar { height: 46px; }
+  #app .bar { height: 46px; }
   .place-line {
     position: absolute; z-index: 6; top: 46px; left: 0; right: 0; height: 30px;
     display: flex; align-items: center; gap: 6px; padding: 0 14px 0 16px;
@@ -93,14 +91,14 @@
   .place-line .status:is([data-state="retrying"], [data-state="conflict"]) { color: var(--err); }
   /* A narrow pane wraps the save state under the path; nothing in the line is dropped. */
   @container app (width < 560px) {
-    #app[data-place-line] { --bar-h: 96px; }
+    #app { --bar-h: 96px; }
     .place-line { height: 50px; flex-wrap: wrap; align-content: center; row-gap: 1px; }
     .place-line .spacer { flex-basis: 100%; height: 0; min-width: 0; }
   }
   /* A pane too short for two chrome rows keeps the line on one row: the folders give way first,
      and the state keeps its words. */
   @container app (height <= 300px) {
-    #app[data-place-line] { --bar-h: 70px; }
+    #app { --bar-h: 70px; }
     .place-line { height: 24px; flex-wrap: nowrap; }
     .place-line .spacer { flex: 1; min-width: 4px; height: auto; }
     .place-line .status .i { display: none; }
@@ -118,7 +116,7 @@
   /* With Read and Source, the view switch and the commands after it keep one place at the right
      edge: the spacer sits before them, they never shrink, and the title takes the rest. */
   #app[data-surface] .bar > .spacer { order: 1; }
-  #app[data-surface] .bar > :is(#surface-switch, #b-save, #b-edit, #b-find, #b-view, #b-ask) { order: 2; flex-shrink: 0; }
+  #app[data-surface] .bar > :is(#surface-switch, #b-save, #b-find, #b-view, #b-ask) { order: 2; flex-shrink: 0; }
   #app[data-surface] .bar > :is(#b-outline, .history-controls) { flex-shrink: 0; }
   .bar .title { min-width: min(8ch, 16cqw); }
   /* While Find is open its field takes the bar; the view switch steps aside. */

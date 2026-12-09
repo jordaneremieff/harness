@@ -2,12 +2,21 @@ import CoreFoundation
 import Foundation
 import MarkdownCore
 
-public enum ReaderBridgeError: Error, Equatable, Sendable {
+public enum ReaderBridgeError: Error, Equatable, Sendable, LocalizedError {
     case invalid(String)
     case oversized
     case staleGeneration
     case expectedMismatch
     case invalidRange
+    /// The page speaks another envelope version: it and this executable came from different installs.
+    case version
+
+    public var errorDescription: String? {
+        switch self {
+        case .version: "The reader was updated. Close this pane, or quit Markdown Reader, and open it again."
+        default: nil
+        }
+    }
 }
 
 public enum ReaderBridgeMessageType: String, Sendable {
@@ -177,6 +186,9 @@ public struct ReaderBridgeMessage {
 
 /// Validates bridge envelopes and applies the transport's independent UTF-8 byte budgets.
 public enum ReaderBridgeCodec {
+    /// The version of every envelope between the page and the native shell. Each half refuses
+    /// every other version.
+    public static let envelopeVersion = 2
     public static let messageLimit = 256 * 1024
     public static let sourceLimit = 2 * 1024 * 1024
     public static let renderedLimit = 16 * 1024 * 1024
@@ -193,7 +205,7 @@ public enum ReaderBridgeCodec {
     }
 
     private static func decodeObject(_ object: [String: Any]) throws -> ReaderBridgeMessage {
-        guard try BridgeField.integer(object, "v") == 1 else { throw ReaderBridgeError.invalid("v") }
+        guard try BridgeField.integer(object, "v") == envelopeVersion else { throw ReaderBridgeError.version }
         guard let type = ReaderBridgeMessageType(rawValue: try BridgeField.string(object, "type", limit: 32)) else {
             throw ReaderBridgeError.invalid("type")
         }
@@ -230,9 +242,8 @@ public enum ReaderBridgeCodec {
             _ = try BridgeField.integer(fields, "generation")
             if fields["full"] != nil { _ = try BridgeField.bool(fields, "full") }
         case .lock:
-            try BridgeField.keys(fields, allowed: ["lock", "copy"])
+            try BridgeField.keys(fields, allowed: ["lock"])
             try BridgeField.choice(fields, "lock", values: ["reading", "writing"])
-            _ = try BridgeField.bool(fields, "copy")
         case .prompt:
             try BridgeField.keys(fields, allowed: ["documentKey", "presentation", "authoredRevision", "requestId", "threadId", "quote", "quoteRange", "passageAnchor", "text", "annotations", "overall", "generation"])
             try validateIdentity(fields, "documentKey")
@@ -296,7 +307,7 @@ public enum ReaderBridgeCodec {
     /// Validates a complete native-to-page envelope before WebKit receives it.
     public static func validateNativeEnvelope(_ fields: [String: Any]) throws {
         guard JSONSerialization.isValidJSONObject(fields) else { throw ReaderBridgeError.invalid("object") }
-        guard try BridgeField.integer(fields, "v") == 1 else { throw ReaderBridgeError.invalid("v") }
+        guard try BridgeField.integer(fields, "v") == envelopeVersion else { throw ReaderBridgeError.invalid("v") }
         let type = try BridgeField.string(fields, "type", limit: 32)
         _ = try BridgeField.optionalString(fields, "id", limit: 256)
         switch type {
@@ -328,7 +339,7 @@ public enum ReaderBridgeCodec {
     /// The reply includes v/type/ok/id. Only its request grants a large render or review group.
     public static func validateReply(_ fields: [String: Any], request: ReaderBridgeMessage) throws {
         guard JSONSerialization.isValidJSONObject(fields) else { throw ReaderBridgeError.invalid("object") }
-        guard try BridgeField.integer(fields, "v") == 1,
+        guard try BridgeField.integer(fields, "v") == envelopeVersion,
               try BridgeField.string(fields, "type", limit: 32) == "reply" else { throw ReaderBridgeError.invalid("reply") }
         let id = try BridgeField.optionalString(fields, "id", limit: 256)
         guard id == request.id else { throw ReaderBridgeError.invalid("reply id") }

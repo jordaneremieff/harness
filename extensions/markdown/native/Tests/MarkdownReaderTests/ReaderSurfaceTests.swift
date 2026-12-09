@@ -78,7 +78,7 @@ import Testing
 
     /// Waits for native receipt through WebKit's reply promise, not a delay or a private handler.
     private func request(_ type: String, fields: [String: Any], to model: ReaderModel) async throws -> [String: Any] {
-        let message = fields.merging(["v": 1, "type": type, "id": UUID().uuidString]) { _, envelope in envelope }
+        let message = fields.merging(["v": ReaderBridgeCodec.envelopeVersion, "type": type, "id": UUID().uuidString]) { _, envelope in envelope }
         let result = try await model.page.callJavaScript(
             "return await window.webkit.messageHandlers.reader.postMessage(message);", arguments: ["message": message])
         return try #require(result as? [String: Any])
@@ -162,7 +162,7 @@ import Testing
                     const accepted = await receive(m);
                     if (m.type === 'document') {
                         window.reviewBeforeReceipt = await window.webkit.messageHandlers.reader.postMessage({
-                            v: 1, type: 'query', id: 'review', kind: 'reviewComments', documentKey: m.meta.documentKey
+                            v: 2, type: 'query', id: 'review', kind: 'reviewComments', documentKey: m.meta.documentKey
                         });
                     }
                     return accepted;
@@ -181,7 +181,7 @@ import Testing
         }
     }
 
-    @Test func renderedImageControlsInspectTheRecordedImageInBothModes() async throws {
+    @Test func renderedImageControlsInspectTheRecordedImageInRead() async throws {
         let fixture = try PaneRun(); defer { fixture.remove() }
         let local = fixture.root.appendingPathComponent("images.md")
         try Data("![Missing](missing.png)\n\n![Embedded](data:image/png;base64,iVBORw0KGgo=)\n".utf8).write(to: local)
@@ -192,35 +192,29 @@ import Testing
                 Issue.record("The image document did not open.")
                 return
             }
-            for lock in ["reading", "writing"] {
-                if lock == "writing" {
-                    _ = try await model.page.callJavaScript("document.querySelector('#b-edit').click();")
-                }
-                for (selector, index) in [("a.img-open img", 1), ("a.img-inspect", 0)] {
-                    let actual = try await model.page.callJavaScript("""
-                        const image = document.querySelector(selector);
-                        const overlay = document.querySelector('#overlay');
-                        if (!image || !image.closest('a').getAttribute('href').startsWith('reader-action:inspect-image/')) return false;
-                        if (document.querySelector('#b-edit').getAttribute('aria-pressed') !== (lock === 'writing' ? 'true' : 'false')) return false;
-                        const applied = new Promise(resolve => {
-                            const observer = new MutationObserver(() => {
-                                if (!overlay.hidden && overlay.querySelector('.image-view')) finish(true);
-                            });
-                            function finish(value) { clearTimeout(timer); observer.disconnect(); resolve(value); }
-                            const timer = setTimeout(() => finish(false), 750);
-                            observer.observe(overlay, { childList: true, attributes: true });
+            for (selector, index) in [("a.img-open img", 1), ("a.img-inspect", 0)] {
+                let actual = try await model.page.callJavaScript("""
+                    const image = document.querySelector(selector);
+                    const overlay = document.querySelector('#overlay');
+                    if (!image || !image.closest('a').getAttribute('href').startsWith('reader-action:inspect-image/')) return false;
+                    if (document.getElementById('app').dataset.surface !== 'read') return false;
+                    const applied = new Promise(resolve => {
+                        const observer = new MutationObserver(() => {
+                            if (!overlay.hidden && overlay.querySelector('.image-view')) finish(true);
                         });
-                        image.click();
-                        return await applied;
-                        """, arguments: ["selector": selector, "lock": lock])
-                    if actual as? Bool != true {
-                        let notice = try await model.page.callJavaScript("return document.querySelector('#notices').textContent;") as? String
-                        Issue.record("\(lock): \(selector) did not open image inspection. \(notice ?? "")")
-                    }
-                    #expect(model.inspection.facts?.index == index)
-                    #expect(try await model.page.callJavaScript("return document.querySelector('#linkcard').hidden;") as? Bool == true)
-                    await model.closeImageInspection()
+                        function finish(value) { clearTimeout(timer); observer.disconnect(); resolve(value); }
+                        const timer = setTimeout(() => finish(false), 750);
+                        observer.observe(overlay, { childList: true, attributes: true });
+                    });
+                    image.click();
+                    return await applied;
+                    """, arguments: ["selector": selector])
+                if actual as? Bool != true {
+                    let notice = try await model.page.callJavaScript("return document.querySelector('#notices').textContent;") as? String
+                    Issue.record("\(selector) did not open image inspection. \(notice ?? "")")
                 }
+                #expect(model.inspection.facts?.index == index)
+                await model.closeImageInspection()
             }
         }
     }
@@ -301,7 +295,7 @@ import Testing
                 const field = document.querySelector('#askcard textarea');
                 const doc = window.presentedDocument;
                 field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-                const accepted = await window.reader.receive({ v: 1, type: 'documentMetadata', presentation: doc.presentation,
+                const accepted = await window.reader.receive({ v: 2, type: 'documentMetadata', presentation: doc.presentation,
                     previousDocumentKey: doc.meta.documentKey, meta: { ...doc.meta, documentKey: nextKey } });
                 let errors = 0;
                 const onError = () => { errors++; };
@@ -352,8 +346,8 @@ import Testing
             """)
             let commands: [(String, [String: Any])] = [
                 ("undo", [:]), ("redo", [:]), ("back", [:]), ("forward", [:]), ("find", ["query": "日本語"]),
-                ("findNext", [:]), ("findPrevious", [:]), ("format", ["command": "bold"]),
-                ("askSelection", [:]), ("copyPassage", [:]), ("toggleLock", [:]),
+                ("findNext", [:]), ("findPrevious", [:]), ("showSource", ["shown": true]),
+                ("askSelection", [:]), ("copyPassage", [:]),
                 ("zoomIn", [:]), ("selectAll", [:]),
             ]
             for (name, args) in commands {
@@ -376,7 +370,7 @@ import Testing
                 });
                 """, arguments: ["name": name])
                 let envelope = try #require(value as? [String: Any])
-                #expect(envelope["v"] as? Int == 1)
+                #expect(envelope["v"] as? Int == ReaderBridgeCodec.envelopeVersion)
                 #expect(envelope["type"] as? String == "command")
                 #expect(envelope["name"] as? String == name)
                 let receivedArgs = try #require(envelope["args"] as? [String: Any])
@@ -401,22 +395,18 @@ import Testing
             #expect(surface.commandEnabled("back"))
             #expect(!surface.commandEnabled("forward"))
             #expect(!surface.commandEnabled("redo"))
-            #expect(!surface.commandEnabled("format"))
 
             try await reportState(to: model, lock: "writing", redo: true, forward: true)
             #expect(!surface.commandEnabled("undo"))
             #expect(!surface.commandEnabled("back"))
             #expect(surface.commandEnabled("forward"))
             #expect(surface.commandEnabled("redo"))
-            #expect(!surface.commandEnabled("format"))
 
             try await reportState(to: model, lock: "writing", selected: true, activeBlock: true)
-            #expect(surface.commandEnabled("format"))
             #expect(surface.commandEnabled("askSelection"))
             #expect(surface.commandEnabled("copyPassage"))
 
             try await reportState(to: model)
-            #expect(!surface.commandEnabled("format"))
             #expect(!surface.commandEnabled("askSelection"))
             #expect(!surface.commandEnabled("copyPassage"))
         }
@@ -607,22 +597,24 @@ import Testing
         }
     }
 
-    @Test func documentEnvelopeAdvertisesTheNativeSourceEditorCapability() async throws {
+    @Test func documentEnvelopeCarriesTheCurrentVersionAndNoEditLock() async throws {
         try await withSurface { surface, model, drafts in
             let workspace = EditorWorkspace(directory: drafts, store: nil)
             surface.setWorkspace(workspace)
             _ = try await model.page.callJavaScript("""
-            window.sourceEditorCapabilities = [];
+            window.documentEnvelopes = [];
             const receive = reader.receive;
             reader.receive = message => {
-                if (message.type === 'document') window.sourceEditorCapabilities.push(message.sourceEditor ?? null);
+                if (message.type === 'document')
+                    window.documentEnvelopes.push([message.v, 'lock' in message.settings]);
                 return receive(message);
             };
             return true;
             """)
             try await post("command", fields: ["name": "newDraft"], to: model)
-            let value = try await model.page.callJavaScript("return window.sourceEditorCapabilities.at(-1) ?? null;")
-            #expect(value as? Int == 1)
+            let value = try await model.page.callJavaScript("return window.documentEnvelopes.at(-1) ?? null;") as? [Any]
+            #expect(value?.first as? Int == ReaderBridgeCodec.envelopeVersion)
+            #expect(value?.dropFirst().allSatisfy { $0 as? Bool == false } == true)
         }
     }
 
@@ -735,15 +727,15 @@ import Testing
         }
     }
 
-    @Test func metadataLockWithoutCopyDoesNotCreateAnEditWorkspace() async throws {
+    @Test func aSurfaceLockCreatesNoEditWorkspace() async throws {
         try await withSurface { surface, model, drafts in
             #expect(surface.workspace == nil)
             #expect(!FileManager.default.fileExists(atPath: drafts.path))
-            try await post("lock", fields: ["lock": "writing", "copy": false], to: model)
+            try await post("lock", fields: ["lock": "writing"], to: model)
             #expect(model.lock == .writing)
             #expect(surface.workspace == nil)
             #expect(!FileManager.default.fileExists(atPath: drafts.path))
-            try await post("lock", fields: ["lock": "reading", "copy": false], to: model)
+            try await post("lock", fields: ["lock": "reading"], to: model)
             #expect(model.lock == .reading)
             #expect(surface.workspace == nil)
             #expect(!FileManager.default.fileExists(atPath: drafts.path))

@@ -41,7 +41,7 @@ for (const file of [
 	"app/core/find.ts",
 	"app/core/controller.ts",
 	"app/core/render-html.ts",
-	"app/editor/block-editor.ts",
+	"app/ui/reading-view.ts",
 	"app/editor/source-editor.ts",
 	"app/ui/source-view.ts",
 	"test/host-memory.ts",

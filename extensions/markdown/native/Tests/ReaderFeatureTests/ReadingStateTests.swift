@@ -32,22 +32,6 @@ import Testing
         #expect(PageSettings.nearestTextSize(to: .nan) == PageSettings.defaultTextSize)
     }
 
-    @Test func draftLocksDefaultToWritingAndMergeByDraftIdentity() async throws {
-        let directory = try Self.directory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let firstId = UUID().uuidString, secondId = UUID().uuidString
-        let first = ReadingStateStore(directory: directory)
-        let second = ReadingStateStore(directory: directory)
-        #expect(first.draftLock(for: firstId) == .writing)
-        first.setDraftLock(.reading, for: firstId)
-        second.setDraftLock(.writing, for: secondId)
-        #expect(await first.flush(timeout: 2) == .saved)
-        #expect(await second.flush(timeout: 2) == .saved)
-        let reopened = ReadingStateStore(directory: directory)
-        #expect(reopened.draftLock(for: firstId) == .reading)
-        #expect(reopened.draftLock(for: secondId) == .writing)
-    }
-
     @Test func presentationSettingsSurvivePositionSaves() async throws {
         let directory = try Self.directory()
         defer { try? FileManager.default.removeItem(at: directory) }

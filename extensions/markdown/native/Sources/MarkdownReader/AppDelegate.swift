@@ -374,16 +374,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func undoPage(_ sender: Any?) { pageCommand("undo") }
     @objc func redoPage(_ sender: Any?) { pageCommand("redo") }
     @objc func selectAllPage(_ sender: Any?) { pageCommand("selectAll") }
-    @objc func toggleLock(_ sender: Any?) { pageCommand("toggleLock") }
     @objc func replacePage(_ sender: Any?) { pageCommand("replace") }
     @objc func askAboutSelection(_ sender: Any?) { pageCommand("askSelection") }
     @objc func askAboutDocument(_ sender: Any?) { pageCommand("askDocument") }
     @objc func copyMarkdown(_ sender: Any?) { pageCommand("copyMarkdown") }
     @objc func copyPassage(_ sender: Any?) { pageCommand("copyPassage") }
-    @objc func formatEditor(_ sender: NSMenuItem) {
-        guard let command = sender.representedObject as? FormatAction else { return }
-        pageCommand("format", args: ["command": command.rawValue])
-    }
 
     @objc func showFind(_ sender: Any?) { pageCommand("find") }
     @objc func findNext(_ sender: Any?) { pageCommand("findNext") }
@@ -422,7 +417,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         if [#selector(newScratchpad(_:)), #selector(showDrafts(_:)), #selector(showLibrary(_:)), #selector(openDocument(_:)), #selector(openStore(_:)), #selector(openRecent(_:))].contains(action) { return true }
         if [#selector(saveEditor(_:)), #selector(saveEditorAs(_:))].contains(action) { return windows.keyEditor?.active != nil }
-        if action == #selector(formatEditor(_:)) { return windows.keySurface?.commandEnabled("format") == true }
         if action == #selector(undoPage(_:)) { return windows.keySurface?.commandEnabled("undo") == true }
         if action == #selector(redoPage(_:)) { return windows.keySurface?.commandEnabled("redo") == true }
         if action == #selector(goBack(_:)) { return windows.keySurface?.commandEnabled("back") == true }
@@ -577,14 +571,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return main
     }
 
-    private enum FormatAction: String { case bold, italic, link, indent, outdent }
-
-    private func formatItem(_ title: String, _ command: FormatAction, _ key: String) -> NSMenuItem {
-        let result = item(title, #selector(formatEditor(_:)), key)
-        result.representedObject = command
-        return result
-    }
-
     private func editMenu() -> NSMenuItem {
         submenu("Edit", [
             item("Undo", #selector(undoPage(_:)), "z"),
@@ -596,18 +582,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item("Copy Passage with Source", #selector(copyPassage(_:)), "c", [.command, .option]),
             item("Copy Markdown", #selector(copyMarkdown(_:)), "c", [.command, .shift]),
             item("Select All", #selector(selectAllPage(_:)), "a"),
-            item("Edit", #selector(toggleLock(_:)), "e"),
+            item("Edit in Source", #selector(toggleSource(_:)), "e"),
             .separator(),
             item("Ask about Selection…", #selector(askAboutSelection(_:)), "d"),
             item("Ask about Document…", #selector(askAboutDocument(_:)), "m", [.command, .option]),
             .separator(),
-            submenu("Format", [
-                formatItem("Bold", .bold, "b"),
-                formatItem("Italic", .italic, "i"),
-                formatItem("Link", .link, "k"),
-                formatItem("Indent", .indent, "]"),
-                formatItem("Outdent", .outdent, "["),
-            ]),
             submenu("Find", [
                 item("Find…", #selector(showFind(_:)), "f"),
                 item("Find and Replace…", #selector(replacePage(_:)), "f", [.command, .option]),

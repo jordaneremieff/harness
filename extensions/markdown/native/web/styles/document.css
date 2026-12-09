@@ -10,7 +10,7 @@
   .doc > .reader-block { max-width:var(--measure);margin:0 auto 1em;border-radius:6px;position:relative; }
   /* A code block or table wider than the prose measure takes the whole width beside the prose, so its
      lines scroll or wrap only where the page itself runs out. --need is the block's unwrapped width,
-     measured by block-editor.ts; until it is known, the block keeps the prose measure. Two widths
+     measured by reading-view.ts; until it is known, the block keeps the prose measure. Two widths
      only, so the code of every wide block starts at the same place. */
   .doc > .reader-block:is([data-type="code"],[data-type="table"]) {
     --prose:min(var(--measure),100%);
@@ -98,11 +98,7 @@
   .doc sup { line-height:0; }.doc sup a { font-size:.75em;font-weight:600;text-decoration:none;padding:0 .15em; }
   .doc .footnotes { font-size:.88em;line-height:1.6;color:var(--ink-2);border-top:1px solid var(--line);padding-top:1.2em;margin-top:3em; }
   .doc .footnotes li { margin:.45em 0; }.doc .footnotes li::marker { color:var(--ink-3); }
-  .doc [data-role="block-editor"] { background:color-mix(in oklch,var(--sunk) 65%,transparent);box-shadow:0 0 0 6px color-mix(in oklch,var(--sunk) 65%,transparent);caret-color:var(--caret); }
-  .doc [data-role="block-editor"] :is(.mark,.prefix) { color:var(--ink-3);font-size:.86em;font-weight:400; }
-  .doc [data-role="block-editor"] .bold { font-weight:650; }.doc [data-role="block-editor"] .italic { font-style:italic; }
-  .doc [data-role="block-editor"] .link { color:var(--accent-text); }.doc [data-role="block-editor"] .code { font-family:var(--mono);color:var(--code-ink);background:var(--sunk); }
-  #app[data-mode="writing"] .doc > .reader-block { cursor:text; }.doc a,.doc button { cursor:pointer; }
+  .doc a,.doc button { cursor:pointer; }
   .doc[data-over-mark] { cursor:pointer; }
   .doc .agent-claimed { padding:28px 8px 8px; }
   .doc .agent-claimed::before { content:attr(data-claim-label);position:absolute;right:8px;top:5px;font:550 11.5px/1.3 var(--font);color:var(--agent-text);user-select:none;pointer-events:none; }

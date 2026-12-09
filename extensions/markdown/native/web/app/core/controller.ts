@@ -30,17 +30,12 @@
 		}
 		return position + delta;
 	}
-	function mappedBlock(
-		block: ReaderMappedBlock,
-		change: ReaderCoreChange,
-		activeKey?: string | null,
-	): ReaderMappedBlock {
+	function mappedBlock(block: ReaderMappedBlock, change: ReaderCoreChange): ReaderMappedBlock {
 		let startDelta = 0,
 			endDelta = 0;
 		for (const edit of change.edits) {
 			const delta = edit.text.length - edit.expected.length;
-			const inside = edit.start === block.start && activeKey === block.key && change.origin !== "agent";
-			if (edit.end <= block.start && !inside) {
+			if (edit.end <= block.start) {
 				startDelta += delta;
 				endDelta += delta;
 			} else if (edit.start <= block.end) endDelta += delta;
@@ -90,10 +85,6 @@
 			get compositionTarget() {
 				return compositionTarget;
 			},
-			/** True when the shown document declares the whole-document Source editor. */
-			get sourceEditor() {
-				return c.payload?.sourceEditor === 1;
-			},
 			doc: null,
 			payload: null,
 			blocks: [],
@@ -119,9 +110,8 @@
 			nextHistory() {
 				const doc = c.doc;
 				if (!doc) return { undo: null, redo: null };
-				const block = doc.active?.blockId ?? null;
-				const undo = doc.records.findLast((r) => block === null || (r.origin === "person" && r.blockId === block));
-				const redo = doc.redos.findLast((r) => block === null || (r.origin === "person" && r.blockId === block));
+				const undo = doc.records.at(-1),
+					redo = doc.redos.at(-1);
 				const describe = (origin: "person" | "agent", start: number, id?: string): ReaderHistoryDescription => ({
 					origin,
 					blockStart: c.blocks.find((b) => b.start <= start && b.end >= start)?.start ?? start,
@@ -146,7 +136,8 @@
 				c.payload = { ...payload, meta: { ...payload.meta }, settings: { ...payload.settings } };
 				c.doc = new api.exact.Doc(payload.source, payload.generation);
 				c.doc.generation = payload.generation;
-				c.lock = payload.meta.capturedSource || payload.sourceEditor === 1 ? "reading" : payload.settings.lock;
+				// Each document opens in Read.
+				c.lock = "reading";
 				c.blocks = usableBlocks(payload.source, payload.blocks).map((b) => {
 					if (b.html !== undefined) html.set(b.key, b.html);
 					return { ...b };
@@ -172,12 +163,14 @@
 			setLock(lock) {
 				if (c.lock === lock) return;
 				if (c.doc?.composing) {
-					c.emit("notice", { tone: "warning", text: "Finish the composition before you change the edit lock." });
+					c.emit("notice", {
+						tone: "warning",
+						text: "Finish the composition before you switch between Read and Source.",
+					});
 					return;
 				}
-				if (lock === "reading") c.activate(null);
 				c.lock = lock;
-				host.send("lock", { lock, copy: !!c.payload?.meta.capturedSource && lock === "writing" });
+				host.send("lock", { lock });
 				c.emit("lock", lock);
 				c.state();
 			},
@@ -185,13 +178,16 @@
 				if (c.lock !== "writing" || !c.doc) return { status: "refused", reason: "reading" };
 				return c.doc.apply(edits, "person", { ...opts, now: opts.now ?? now() });
 			},
+			// Undo and Redo are edits: only Source takes them.
 			undo() {
+				if (c.lock !== "writing") return { status: "refused", reason: "reading" };
 				if (c.doc?.composing) return { status: "refused", reason: "composition" };
 				const result = c.doc?.undo();
 				historyChanged();
 				return result;
 			},
 			redo() {
+				if (c.lock !== "writing") return { status: "refused", reason: "reading" };
 				if (c.doc?.composing) return { status: "refused", reason: "composition" };
 				const result = c.doc?.redo();
 				historyChanged();
@@ -203,22 +199,10 @@
 				historyChanged();
 				return result;
 			},
-			activate(key) {
-				if (!c.doc) return;
-				if (key === null) {
-					c.doc.seal();
-					c.doc.setActive(null, null);
-				} else {
-					const b = c.blocks.find((b) => b.key === key);
-					if (b) c.doc.setActive(key, b);
-				}
-				c.emit("active", c.doc.active);
-				c.state();
-			},
-			// Holds a passage of the whole document, as an open block holds its range, or frees it.
+			// Holds a passage of the document while Source shows it, or frees it.
 			hold(range: ReaderRange | null) {
 				if (!c.doc) return;
-				c.doc.setActive(null, range);
+				c.doc.setActive(range);
 				c.emit("active", c.doc.active);
 				c.state();
 			},
@@ -305,7 +289,7 @@
 		function editingPending() {
 			return compositionTarget !== null || c.doc?.composing === true || pendingEdits.size > 0;
 		}
-		// Ask and other text fields also hold marked text outside the block editor.
+		// Ask and other text fields also hold marked text outside Source.
 		function composition(event: Event) {
 			compositionTarget = event.type === "compositionstart" ? event.target : null;
 			c.state();
@@ -369,11 +353,11 @@
 			stateTimer = undefined;
 			if (disposed || !c.doc) return;
 			lastState = now();
-			const doc = c.doc,
-				block = doc.active?.blockId ?? null;
+			const doc = c.doc;
 			const held = doc.heldRange(now());
-			const canUndo = doc.records.some((r) => block === null || (r.origin === "person" && r.blockId === block));
-			const canRedo = doc.redos.some((r) => block === null || (r.origin === "person" && r.blockId === block));
+			const writing = c.lock === "writing";
+			const canUndo = writing && doc.records.length > 0,
+				canRedo = writing && doc.redos.length > 0;
 			const state = {
 				...extra,
 				editingPending: editingPending(),
@@ -435,7 +419,7 @@
 				presentation = c.payload.presentation;
 			pendingEdits.add(change.generation);
 			c.emit("beforeChange", change);
-			c.blocks = c.blocks.map((block) => mappedBlock(block, change, c.doc?.active?.blockId));
+			c.blocks = c.blocks.map((block) => mappedBlock(block, change));
 			mapClaims(edits);
 			updateOperations(change);
 			host.send("edits", {
@@ -573,26 +557,13 @@
 				refuseAgent(message.operationId, "stale");
 			}
 		}
-		function toggleLock(message: ReaderPageCommand) {
-			const lock = message.args?.lock;
-			if (lock === "reading" || lock === "writing") c.setLock(lock);
-			else c.setLock(c.lock === "reading" ? "writing" : "reading");
-		}
 		function command(message: ReaderPageCommand) {
-			// With the Source editor, Read and Source replace the lock toggle, and Save belongs to the page.
-			if (c.sourceEditor && ["toggleLock", "showSource", "save"].includes(message.name)) {
-				c.emit("command", message);
-				return;
-			}
 			switch (message.name) {
 				case "undo":
 					c.undo();
 					break;
 				case "redo":
 					c.redo();
-					break;
-				case "toggleLock":
-					toggleLock(message);
 					break;
 				case "refreshRender":
 					c.requestRender();

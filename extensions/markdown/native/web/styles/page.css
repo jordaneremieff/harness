@@ -33,6 +33,8 @@
     grid-template-columns: var(--outline-w) minmax(0, 1fr);
   }
   #app[data-outline="closed"] .shell { grid-template-columns: 0 minmax(0, 1fr); }
+  /* A page from another install: one sentence in place of the reader. */
+  .version-refused { height: 100dvh; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--ink-2); }
 
   .page {
     /* The row is explicit: Source shares this cell, and the page keeps its place under it. */

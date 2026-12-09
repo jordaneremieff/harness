@@ -77,7 +77,7 @@ struct LibraryQueries {
         #expect(snapshot.revisions.isEmpty)
         #expect(snapshot.location.path == "/")
         #expect(snapshot.source == "Changed exact source\r\n")
-        let payload = model.documentPayload(snapshot: snapshot, rendered: rendered, generation: 1, lock: model.lock, position: nil)
+        let payload = model.documentPayload(snapshot: snapshot, rendered: rendered, generation: 1, position: nil)
         let metadata = try #require(payload["meta"] as? [String: Any])
         #expect(metadata["documentId"] as? String == draftId.uuidString)
         #expect((metadata["copyOf"] as? [String: Any])?["documentId"] as? String == id)
@@ -117,7 +117,7 @@ struct LibraryQueries {
         try store.publish(2, "# Report\n\nNew text.\n")
         let model = reader(ReadingStateStore(directory: nil))
         try await model.showSnapshot(DocumentLoader.load(store.reference))
-        let reply = try await model.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:1,type:'query',id:'stored-review',kind:'review',against:1});") as? [String: Any]
+        let reply = try await model.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:2,type:'query',id:'stored-review',kind:'review',against:1});") as? [String: Any]
         #expect(reply?["ok"] as? Bool == true)
         let summary = try #require(reply?["summary"] as? [String: Any])
         #expect(Set(summary.keys) == Set(["base", "target", "changedRegions", "addedLines", "removedLines", "assetChanges", "partial", "line"]))

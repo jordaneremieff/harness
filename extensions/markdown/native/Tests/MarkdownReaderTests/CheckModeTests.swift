@@ -86,7 +86,7 @@ import ReaderFeature
         #expect(check.json["pass"] as? Bool == false)
         #expect(check.json["status"] as? String == "skipped")
         #expect(Set(Verification.pageCheckNames).count == Verification.pageCheckNames.count)
-        for name in ["find-moves-selection", "code-copy-exact", "table-column-geometry", "reading-lock-blocks-edit", "bridge-typing-exact-line-endings"] {
+        for name in ["find-moves-selection", "code-copy-exact", "table-column-geometry", "read-takes-no-edit", "bridge-typing-exact-line-endings"] {
             #expect(Verification.pageCheckNames.contains(name))
         }
     }

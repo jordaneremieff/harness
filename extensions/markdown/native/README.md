@@ -9,8 +9,12 @@ See the [Markdown extension](../README.md) for document types, tools and setting
 ## Bridge and exact source
 
 The page calls one reply-capable script handler, `reader`. Native calls `reader.receive`
-in the page content world. JSON envelopes use `{v: 1, type, id?, ...}`. Unknown versions,
-unknown types and oversized messages are refused.
+in the page content world. JSON envelopes use `{v: 2, type, id?, ...}`. Unknown types and
+oversized messages are refused. Each half also refuses an envelope of another version,
+because the page and the executable then come from different installs. The page shows
+one sentence in place of the reader: "The reader was updated. Close this pane, or quit
+Markdown Reader, and open it again." Native answers a page envelope of another version
+with an error that carries the same sentence.
 
 | Payload | Limit |
 | --- | --- |
@@ -45,16 +49,20 @@ receives the ordered choices and native stores the nearest step index.
 
 ## Reading, writing and collaboration
 
-The native shell sends `sourceEditor: 1` with each document. The page then shows **Read**
-(rendered, never edited by a click) and **Source**: one native `textarea` over a
+The page shows **Read** and **Source**. Read is the rendered document and takes no edit:
+a click, a key, a paste or Undo leaves the source unchanged. Read offers Ask, Copy, Copy
+with source, Find, links, image inspection, code and table copy, and the review of agent
+changes, whose Undo reverses that agent's change. Its
+selection strip and page menu offer one **Edit in Source**, which opens Source at the
+selection or at the clicked passage; Command-E and the document menu also open Source.
+Each document opens in Read. **Source** is one native `textarea` over a
 `pre` highlight layer that shares every metric that moves a glyph (font, size, line
 height, tab width, wrapping, padding and scroll). Highlight classes change colour only.
 The field's text is the exact source with each CR and CRLF shown as one line break; each
 input event becomes one exact edit through the page controller, so bytes outside the edit,
-including mixed line endings, stay unchanged. Undo and Redo use the page history. A page
-whose document arrives without `sourceEditor` keeps the earlier lock control, block editor
-and read-only source view, so an older native executable that loads a newer page keeps its
-own saving behaviour.
+including mixed line endings, stay unchanged. Undo, Redo, Replace and formatting are
+edits, so they act only in Source; Replace in Read opens Source first. The page sends
+`lock` with `writing` when Source opens and `reading` when it closes.
 
 Only the page's `save` command, the menu's Save and Save As write a destination. The reply
 says `saved`, `clean`, `conflict` or `failed`; `saveState` carries `dirty`. Each document
@@ -193,7 +201,9 @@ Git checkout, `source` with the commit and whether inputs are modified or untrac
 The installer uses `build-cache` and `install.lock` beside the app. A concurrent install
 exits 75 without replacing the app. Swift tests use the package's `.build`. See
 [Keeping the reader app current](../README.md#keeping-the-reader-app-current) for the app
-path override and automatic updates.
+path override and automatic updates. A running reader keeps the executable that it
+started with. A page that it creates after an install loads the new files and shows the
+sentence of a version refusal.
 
 Check modes use the bundled page, a private pasteboard and in-memory reading state.
 A missing bundled page is a failure, not a substitute interface.

@@ -29,6 +29,7 @@ struct SourceVerification {
             checks.append(await context.localFileExplicitSave(keep: &keep))
             checks.append(await context.copyPath(images: images, keep: &keep))
             checks.append(await context.typingCost(keep: &keep))
+            checks.append(await context.otherVersionRefused(images: images, keep: &keep))
         } catch {
             checks.append(.init(name: "setup", pass: false, detail: String(describing: error)))
         }
@@ -167,18 +168,31 @@ extension Context {
             window.makeFirstResponder(model.page.webView)
             let input = PageInput(window: window, model: model, context: self)
 
-            // Read: clean paper; a click on text opens no editor and changes nothing.
+            // Read: clean paper; a click on text makes nothing editable and changes nothing.
             let readStart = await pageSurface(model)
             let paragraph = await js(model, "const p = [...document.querySelectorAll('[data-role=\"document\"] p')].find(p => p.textContent.includes('First paragraph')); if (!p) return []; const r = p.getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2];") as? [Double] ?? []
             if paragraph.count == 2 { await input.click(x: paragraph[0], y: paragraph[1]) }
-            let noBlockEditor = await js(model, "return !document.querySelector('[data-role=\"block-editor\"]') && !document.querySelector('#doc [contenteditable]');") as? Bool == true
-            let editHidden = await js(model, "const b = document.getElementById('b-edit'); return !b || b.hidden || getComputedStyle(b).display === 'none';") as? Bool == true
+            let noEditable = await js(model, "return !document.querySelector('#doc [contenteditable]');") as? Bool == true
             let readImage = await capture(model, images, "read-light")
+            // The page menu of Read: reading actions and one Edit in Source.
+            let menu = await js(model, """
+            const p = [...document.querySelectorAll('[data-role="document"] p')].find(p => p.textContent.includes('First paragraph'));
+            const range = document.createRange(); range.selectNodeContents(p);
+            getSelection().removeAllRanges(); getSelection().addRange(range);
+            document.dispatchEvent(new Event('selectionchange'));
+            const r = p.getBoundingClientRect();
+            p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 40, clientY: r.top + r.height / 2 }));
+            const m = document.querySelector('[data-role="context-menu"]');
+            return m.hidden ? [] : [...m.querySelectorAll('.item')].map(i => i.dataset.id);
+            """) as? [String] ?? []
+            let menuImage = await capture(model, images, "read-context-menu-light")
+            _ = await js(model, "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); getSelection().removeAllRanges(); return true;")
+            let menuOK = menu.filter { $0 == "editInSource" }.count == 1 && !menu.contains("cut") && !menu.contains("paste")
             await appearance(window, dark: true, model)
             let readDark = await capture(model, images, "read-dark")
             await appearance(window, dark: false, model)
-            checks.append(.init(name: "read-is-clean-paper", pass: readStart.first == "read" && noBlockEditor && editHidden && storeBytes(id).revision == 1,
-                detail: "surface \(readStart); click opened no editor \(noBlockEditor); legacy Edit hidden \(editHidden); images \(readImage) \(readDark)"))
+            checks.append(.init(name: "read-is-clean-paper", pass: readStart.first == "read" && noEditable && menuOK && storeBytes(id).revision == 1,
+                detail: "surface \(readStart); click made nothing editable \(noEditable); page menu \(menu); images \(readImage) \(menuImage) \(readDark)"))
 
             // Position kept: scroll Read to a section, switch with Cmd+E, compare the top line of Source.
             _ = await js(model, "const h = [...document.querySelectorAll('[data-role=\"document\"] h2')].find(h => h.textContent.trim() === 'Section 12'); h?.scrollIntoView({ block: 'start' }); await new Promise(r => setTimeout(r, 300)); return true;")

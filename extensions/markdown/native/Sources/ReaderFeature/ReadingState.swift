@@ -62,7 +62,6 @@ struct ReadingStateFile: Codable, Sendable {
     var knownRoots: [String] = []
     var selectedStoreRoot: String?
     var settings = PageSettings()
-    var locks: [String: ReaderBridgeLock]?
     var outlineWidth: Double?
     var outlineOpen: Bool?
 }
@@ -168,7 +167,7 @@ public final class ReadingStateStore {
     public private(set) var lastRecovery: URL?
 
     private enum ChangeKey: Hashable {
-        case position(String), lock(String), recent(String), forgotten(String), root(String), settings, selectedStore
+        case position(String), recent(String), forgotten(String), root(String), settings, selectedStore
     }
 
     private struct FlushWaiter {
@@ -182,7 +181,6 @@ public final class ReadingStateStore {
         for key in versions.keys {
             switch key {
             case .position(let key): result.positions.insert(key)
-            case .lock(let key): result.locks.insert(key)
             case .recent(let key): result.recents.insert(key)
             case .forgotten(let key): result.forgotten.insert(key)
             case .root(let root): result.roots.insert(root)
@@ -204,7 +202,6 @@ public final class ReadingStateStore {
     /// forgotten recents, added store roots and the settings.
     struct Changes: Sendable {
         var positions: Set<String> = []
-        var locks: Set<String> = []
         var recents: Set<String> = []
         var forgotten: Set<String> = []
         var roots: Set<String> = []
@@ -306,10 +303,6 @@ public final class ReadingStateStore {
             if let other = theirs.positions[key], other.savedAt > mine.savedAt { continue }
             result.positions[key] = mine
         }
-        for key in changes.locks {
-            if result.locks == nil { result.locks = [:] }
-            result.locks?[key] = ours.locks?[key]
-        }
         let kept = theirs.recents.filter { !changes.forgotten.contains($0.id) && !changes.recents.contains($0.id) }
         result.recents = (kept + ours.recents.filter { changes.recents.contains($0.id) }).sorted { $0.openedAt > $1.openedAt }
         let added = ours.knownRoots.filter { changes.roots.contains($0) }
@@ -330,9 +323,6 @@ public final class ReadingStateStore {
         if state.positions.count > positionLimit {
             let newest = state.positions.sorted { $0.value.savedAt > $1.value.savedAt }.prefix(positionLimit)
             state.positions = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
-        }
-        if let locks = state.locks, locks.count > positionLimit {
-            state.locks = Dictionary(uniqueKeysWithValues: locks.sorted { $0.key < $1.key }.prefix(positionLimit).map { ($0.key, $0.value) })
         }
         state.recents = Array(state.recents.prefix(recentLimit))
         state.knownRoots = Array(state.knownRoots.prefix(rootLimit))
@@ -370,13 +360,6 @@ public final class ReadingStateStore {
             size += bytes
             return true
         }
-        for (key, value) in (state.locks ?? [:]).sorted(by: { $0.key < $1.key }) {
-            let bytes = try encoder.encode([key: value]).count - 2 + ((kept.locks?.isEmpty ?? true) ? 0 : 1)
-            if fits(bytes) {
-                if kept.locks == nil { kept.locks = [:] }
-                kept.locks?[key] = value
-            }
-        }
         for (key, value) in state.positions.sorted(by: {
             $0.value.savedAt == $1.value.savedAt ? $0.key < $1.key : $0.value.savedAt > $1.value.savedAt
         }) {
@@ -394,20 +377,6 @@ public final class ReadingStateStore {
         data = try encoder.encode(kept)
         guard data.count <= fileLimit else { throw SaveFailure("The encoded state exceeds its byte limit.") }
         return (kept, data)
-    }
-
-    public func draftLock(for documentId: String) -> ReaderBridgeLock {
-        state.locks?[documentId] ?? .writing
-    }
-
-    /// Only draft identities persist an edit lock. Ordinary document opens always start Reading.
-    public func setDraftLock(_ lock: ReaderBridgeLock, for documentId: String) {
-        guard !documentId.isEmpty, documentId.utf8.count <= 256 else { return }
-        if state.locks == nil { state.locks = [:] }
-        state.locks?[documentId] = lock
-        mark(.lock(documentId))
-        state = Self.bounded(state)
-        scheduleSave()
     }
 
     public func position(for reference: DocumentReference) -> ReadingPosition? {

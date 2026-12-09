@@ -8,18 +8,18 @@
 		if (!column || !scroll) throw new Error("The reader page has no document surface.");
 		const controller = api.createController(host),
 			source = api.createSourceEditor(controller),
-			editor = api.createEditor(controller, column, { scroll, source }),
-			ui = api.createUI(host, controller, editor, source);
+			reading = api.createReadingView(controller, column, { scroll, source }),
+			ui = api.createUI(host, controller, reading, source);
 		host.send("ready");
 		return {
 			host,
 			controller,
-			editor,
+			reading,
 			source,
 			ui,
 			dispose() {
 				ui.dispose();
-				editor.dispose();
+				reading.dispose();
 				source.dispose();
 				controller.dispose();
 				host.dispose();

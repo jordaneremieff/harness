@@ -7,8 +7,7 @@
 	let source = "",
 		blocks = [],
 		sourceShown = false,
-		front = null,
-		lock = "reading";
+		front = null;
 	let findOpen = false,
 		findQuery = "",
 		messageId = 0;
@@ -16,7 +15,7 @@
 
 	async function send(type, fields = {}) {
 		const reply = await window.webkit.messageHandlers.reader.postMessage({
-			v: 1,
+			v: 2,
 			type,
 			id: `fixture-${++messageId}`,
 			...fields,
@@ -58,7 +57,7 @@
 		const start = text ? source.indexOf(text) : -1;
 		const located = start < 0 ? {} : { selection: { text, start, end: start + text.length } };
 		return send("state", {
-			lock,
+			lock: "reading",
 			overlay: sourceShown ? "source" : front,
 			canUndo: false,
 			canRedo: false,
@@ -106,10 +105,6 @@
 				break;
 			case "find":
 				return find(args.query);
-			case "toggleLock":
-				lock = args.lock ?? (lock === "reading" ? "writing" : "reading");
-				await send("lock", { lock, copy: false });
-				break;
 			case "escape":
 				findOpen = false;
 				findQuery = "";
@@ -126,12 +121,11 @@
 			return true;
 		},
 		async receive(message) {
-			if (message?.v !== 1) throw new Error("Unsupported version");
+			if (message?.v !== 2) throw new Error("Unsupported version");
 			switch (message.type) {
 				case "document": {
 					source = String(message.source);
 					blocks = message.blocks;
-					lock = message.settings.lock;
 					findOpen = false;
 					if (sourceShown) renderSource();
 					else renderBlocks();

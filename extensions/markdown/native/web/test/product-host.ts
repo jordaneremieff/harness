@@ -3,7 +3,7 @@
 		globalThis as unknown as {
 			reader: ReaderNamespace & {
 				fixtures: { render(source: string): ReaderMappedBlock[]; document(source?: string): ReaderCoreDocument };
-				boot(host: ReaderCoreHost): { controller: ReaderController; editor: ReaderEditor; ui: unknown };
+				boot(host: ReaderCoreHost): { controller: ReaderController; reading: ReaderReadingView; ui: unknown };
 			};
 		}
 	).reader;
@@ -28,8 +28,6 @@
 		return blocks;
 	}
 	const payload = api.fixtures.document(source);
-	// The fixture host owns whole-document Source editing with an explicit Save.
-	payload.sourceEditor = 1;
 	payload.meta.location = {
 		kind: "file",
 		path: "/srv/notes/reader fixture.md",

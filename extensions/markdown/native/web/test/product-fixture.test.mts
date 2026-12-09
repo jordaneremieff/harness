@@ -16,7 +16,7 @@ test("product fixtures expose safe link/code markup with exact visible-text maps
 			reader: {
 				boot(value: ReaderMemoryHost) {
 					host = value;
-					return { controller: {}, editor: {}, ui: {} };
+					return { controller: {}, reading: {}, ui: {} };
 				},
 			},
 			document: { documentElement: { dataset: {} } },

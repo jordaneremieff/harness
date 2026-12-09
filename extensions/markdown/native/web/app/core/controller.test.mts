@@ -33,7 +33,7 @@ interface FixtureAPI {
 	document(source: string): ReaderDocument;
 	render(source: string): ReaderBlock[];
 }
-function setup(source = "abc\r\n\r\nremote", captured = false, sourceEditor = false) {
+function setup(source = "abc\r\n\r\nremote", captured = false) {
 	const clock = new Clock();
 	const api = scripts(
 		[
@@ -53,7 +53,6 @@ function setup(source = "abc\r\n\r\nremote", captured = false, sourceEditor = fa
 	).reader as ReaderNamespace & { fixtures: FixtureAPI };
 	const payload = api.fixtures.document(source);
 	payload.meta.capturedSource = captured;
-	if (sourceEditor) payload.sourceEditor = 1;
 	const host = api.createMemoryHost(payload, api.fixtures.render);
 	const controller = api.createController(host, { document: payload, now: () => clock.time });
 	const dispose = () => {
@@ -105,7 +104,7 @@ function deferred<T>() {
 test("person, interleaved agent and scoped history keep the validated mirror byte-exact through recovery", () => {
 	const { clock, api, host, controller: c, dispose } = setup();
 	c.setLock("writing");
-	c.activate(c.blocks[0].key);
+	c.hold({ start: c.blocks[0].start, end: c.blocks[0].end });
 	assert.equal(person(c, 1, 1, "x").status, "ok");
 	mirror(host, c);
 	agent(host, "remote", 8, 14, "REMOTE");
@@ -119,7 +118,7 @@ test("person, interleaved agent and scoped history keep the validated mirror byt
 	assert.equal(c.redo()?.status, "ok");
 	assert.equal(host.source, typed);
 	mirror(host, c);
-	c.activate(null);
+	c.hold(null);
 	assert.equal(c.undoAgent("remote")?.status, "ok");
 	assert.equal(host.source, "axybc\r\n\r\nremote");
 	mirror(host, c);
@@ -139,10 +138,10 @@ test("an external snapshot needs the exact idle page and retains newer typing on
 		base: { presentation: payload.presentation, generation: 0 },
 	};
 	c.setLock("writing");
-	c.activate(c.blocks[0].key);
+	c.hold({ start: c.blocks[0].start, end: c.blocks[0].end });
 	assert.equal(host.emit("document", candidate), false);
 	assert.equal(person(c, 0, 0, "new ").status, "ok");
-	c.activate(null);
+	c.hold(null);
 	assert.equal(host.emit("document", candidate), false);
 	assert.equal(c.doc?.source, "new abc\r\n\r\nremote");
 	assert.equal(
@@ -209,7 +208,7 @@ test("the whole open block stays held without focus or a time limit and claims r
 	const notices: ReaderNotice[] = [];
 	c.on("notice", (notice) => notices.push(notice));
 	c.setLock("writing");
-	c.activate(c.blocks[0].key);
+	c.hold({ start: c.blocks[0].start, end: c.blocks[0].end });
 	assert.ok(c.doc);
 	c.doc.caretPresent = false;
 	clock.advance(1000000);
@@ -225,7 +224,7 @@ test("the whole open block stays held without focus or a time limit and claims r
 	assert.equal(c.claims.size, 0);
 	assert.equal(notices.length, 2);
 	assert.ok(notices.every((notice) => notice.actions?.[0]?.id === "releaseHold"));
-	c.activate(null);
+	c.hold(null);
 	agent(host, "released", 1, 2, "!");
 	assert.equal(host.source, "a!c\r\n\r\nremote");
 	mirror(host, c);
@@ -255,8 +254,8 @@ function nativeController() {
 
 test("the native entry refuses replacements until marked text and each submitted edit settle", () => {
 	const { clock, field, api, sent, host, c } = nativeController();
-	const first = { ...api.fixtures.document("abc"), v: 1, type: "document" },
-		second = { ...api.fixtures.document("next"), v: 1, type: "document", chrome: "window" };
+	const first = { ...api.fixtures.document("abc"), v: 2, type: "document" },
+		second = { ...api.fixtures.document("next"), v: 2, type: "document", chrome: "window" };
 	assert.equal(host.receive(first), true);
 	let installed = 0;
 	c.on("document", () => installed++);
@@ -273,7 +272,7 @@ test("the native entry refuses replacements until marked text and each submitted
 	assert.equal(c.compositionTarget, null);
 	assert.equal(host.receive(second), false);
 	const ack = {
-		v: 1,
+		v: 2,
 		type: "ack",
 		presentation: first.presentation,
 		generation: 1,
@@ -288,7 +287,7 @@ test("the native entry refuses replacements until marked text and each submitted
 	assert.equal(installed, 0);
 	assert.equal(
 		host.receive({
-			v: 1,
+			v: 2,
 			type: "refused",
 			presentation: first.presentation,
 			generation: 2,
@@ -308,10 +307,10 @@ test("the native entry refuses replacements until marked text and each submitted
 
 test("Save As changes only the destination, even during composition and outstanding edits", () => {
 	const { clock, field, api, sent, host, c } = nativeController();
-	const first = { ...api.fixtures.document("abc"), v: 1, type: "document" };
+	const first = { ...api.fixtures.document("abc"), v: 2, type: "document" };
 	const meta = { ...first.meta, title: "New file", kind: "localFile", documentKey: "new-file" };
 	const change = {
-		v: 1,
+		v: 2,
 		type: "documentMetadata",
 		presentation: first.presentation,
 		previousDocumentKey: first.meta.documentKey,
@@ -320,7 +319,7 @@ test("Save As changes only the destination, even during composition and outstand
 	assert.equal(host.receive(change), false);
 	assert.equal(host.receive(first), true);
 	c.setLock("writing");
-	c.activate(c.blocks[0].key);
+	c.hold({ start: c.blocks[0].start, end: c.blocks[0].end });
 	person(c, 0, 1, "A");
 	const doc = c.doc,
 		active = doc?.active,
@@ -348,7 +347,7 @@ test("Save As changes only the destination, even during composition and outstand
 	clock.advance(100);
 	assert.equal(sent.findLast((m) => m.type === "state")?.editingPending, true);
 	const ack = {
-		v: 1,
+		v: 2,
 		type: "ack",
 		presentation: first.presentation,
 		generation: 1,
@@ -377,18 +376,18 @@ test("a current save updates the shown publication revision; a stale save has no
 	const { host, payload, api, controller: c, dispose } = setup();
 	const states: string[] = [];
 	c.on("saveState", (msg) => states.push(msg.state));
-	host.emit("saveState", { state: "saved", presentation: payload.presentation, revision: 4 });
+	host.emit("saveState", { state: "saved", presentation: payload.presentation, revision: 4, dirty: false });
 	assert.equal(c.payload?.meta.revision, 4);
 	const next = api.fixtures.document("New revision");
 	next.meta.revision = 5;
 	host.emit("document", next);
-	host.emit("saveState", { state: "conflict", presentation: payload.presentation, revision: 4 });
+	host.emit("saveState", { state: "conflict", presentation: payload.presentation, revision: 4, dirty: true });
 	assert.equal(c.payload?.meta.revision, 5);
 	assert.deepEqual(states, ["saved"]);
 	next.meta.kind = "draft";
 	next.meta.revision = null;
 	host.emit("document", next);
-	host.emit("saveState", { state: "retrying", presentation: next.presentation, revision: 6 });
+	host.emit("saveState", { state: "retrying", presentation: next.presentation, revision: 6, dirty: true });
 	assert.equal(c.payload?.meta.revision, null);
 	assert.deepEqual(states, ["saved", "retrying"]);
 	dispose();
@@ -500,21 +499,22 @@ test("settings patches preserve history and never echo to the host", () => {
 	dispose();
 });
 
-test("next history describes the current block and retains the agent operation ID across redo", () => {
+test("next history describes the latest change of the document and retains the agent operation ID across redo", () => {
 	const { host, controller: c, dispose } = setup();
 	c.setLock("writing");
-	c.activate(c.blocks[0].key);
 	person(c, 1, 1, "x");
 	agent(host, "remote", 8, 14, "REMOTE");
-	assert.deepEqual(plain(c.nextHistory()), { undo: { origin: "person", blockStart: 0 }, redo: null });
+	assert.deepEqual(plain(c.nextHistory()), {
+		undo: { origin: "agent", blockStart: 8, operationId: "remote" },
+		redo: null,
+	});
 	c.undo();
-	assert.deepEqual(plain(c.nextHistory()), { undo: null, redo: { origin: "person", blockStart: 0 } });
-	c.activate(null);
-	assert.deepEqual(plain(c.nextHistory().undo), { origin: "agent", blockStart: 7, operationId: "remote" });
-	c.undo();
-	assert.deepEqual(plain(c.nextHistory().redo), { origin: "agent", blockStart: 7, operationId: "remote" });
+	assert.deepEqual(plain(c.nextHistory()), {
+		undo: { origin: "person", blockStart: 0 },
+		redo: { origin: "agent", blockStart: 8, operationId: "remote" },
+	});
 	c.redo();
-	assert.deepEqual(plain(c.nextHistory().undo), { origin: "agent", blockStart: 7, operationId: "remote" });
+	assert.deepEqual(plain(c.nextHistory().undo), { origin: "agent", blockStart: 8, operationId: "remote" });
 	mirror(host, c);
 	dispose();
 });
@@ -616,7 +616,7 @@ test("state publication coalesces patches at 100 ms and omits absent held and ac
 	const states = () => host.sent.filter((message) => message.type === "state");
 	assert.equal(states().length, 1);
 	c.setLock("writing");
-	c.activate(c.blocks[0].key);
+	c.hold({ start: c.blocks[0].start, end: c.blocks[0].end });
 	c.state({ hasSelection: true, selection: { start: 0, end: 1, text: "a" } });
 	c.state({ findOpen: true, find: { query: "a", count: 1, index: 0 } });
 	clock.advance(99);
@@ -627,7 +627,7 @@ test("state publication coalesces patches at 100 ms and omits absent held and ac
 	assert.deepEqual(plain(states()[1].activeBlock), { start: 0, end: 3 });
 	assert.equal(states()[1].hasSelection, true);
 	assert.equal(states()[1].findOpen, true);
-	c.activate(null);
+	c.hold(null);
 	c.state({ hasSelection: false, selection: undefined, findOpen: false, find: undefined });
 	clock.advance(100);
 	assert.equal(states().length, 3);
@@ -726,18 +726,17 @@ for (const race of ["edit", "document"] as const) {
 	});
 }
 
-test("empty native blocks expose a zero-length editable block through insert, undo and render", async () => {
+test("empty native blocks expose a zero-length block through insert, undo and render", async () => {
 	const { host, clock, controller: c, dispose } = setup("");
 	assert.equal(host.document.blocks.length, 0);
 	assert.equal(c.blocks.length, 1);
 	assert.equal(c.blocks[0].start, 0);
 	assert.equal(c.blocks[0].end, 0);
 	c.setLock("writing");
-	c.activate(c.blocks[0].key);
+	c.hold({ start: c.blocks[0].start, end: c.blocks[0].end });
 	agent(host, "held-empty", 0, 0, "agent");
 	assert.equal(host.source, "");
 	assert.equal(person(c, 0, 0, "draft\r\n").status, "ok");
-	assert.equal(c.blocks[0].end, 7);
 	mirror(host, c);
 	assert.equal(c.undo()?.status, "ok");
 	assert.equal(host.source, "");
@@ -749,18 +748,15 @@ test("empty native blocks expose a zero-length editable block through insert, un
 	mirror(host, c);
 	assert.equal(c.redo()?.status, "ok");
 	assert.equal(host.source, "draft\r\n");
-	assert.equal(c.blocks[0].start, 0);
-	assert.equal(c.blocks[0].end, 7);
 	mirror(host, c);
 	dispose();
 });
 
-test("the Source editor capability opens in Read, keeps whole-document holds and routes the lock to the page", () => {
-	const { clock, controller, host, dispose } = setup("one\r\n\r\ntwo", false, true);
+test("a document opens in Read, where changes and history are refused and the page decides Read, Source and Save", () => {
+	const { clock, controller, host, dispose } = setup("one\r\n\r\ntwo");
 	const commands: ReaderPageCommand[] = [];
 	controller.on("command", (m) => commands.push(m));
 	try {
-		assert.equal(controller.sourceEditor, true);
 		assert.equal(controller.lock, "reading");
 		const sent = () => plain(host.sent.filter((m) => m.type === "lock").map((m) => m.lock));
 		controller.change([{ start: 0, end: 3, text: "ONE", expected: "one" }]);
@@ -770,17 +766,23 @@ test("the Source editor capability opens in Read, keeps whole-document holds and
 		clock.advance(200);
 		const state = host.sent.findLast((m) => m.type === "state");
 		assert.deepEqual(plain({ held: state?.held, lock: state?.lock }), { held: { start: 5, end: 8 }, lock: "reading" });
-		for (const name of ["toggleLock", "showSource", "save"]) host.emit("command", { name });
+		for (const name of ["showSource", "save"]) host.emit("command", { name });
 		assert.deepEqual(
 			commands.map((m) => m.name),
-			["toggleLock", "showSource", "save"],
+			["showSource", "save"],
 			"the page decides Read, Source and Save",
 		);
 		assert.equal(controller.lock, "reading");
 		assert.deepEqual(sent(), [], "a page command alone sends no lock to the host");
-		const before = commands.length;
-		controller.undo();
-		assert.equal(commands.length, before, "history stays with the controller");
+		controller.setLock("writing");
+		controller.change([{ start: 0, end: 3, text: "ONE", expected: "one" }]);
+		controller.setLock("reading");
+		assert.deepEqual(sent(), ["writing", "reading"]);
+		assert.equal(host.source, "ONE\r\n\r\ntwo");
+		assert.deepEqual(plain(controller.undo()), { status: "refused", reason: "reading" }, "Read takes no Undo");
+		assert.equal(host.source, "ONE\r\n\r\ntwo");
+		clock.advance(200);
+		assert.equal(host.sent.findLast((m) => m.type === "state")?.canUndo, false, "Read reports no history");
 		// The page asks the host to Save with a command that has no arguments.
 		host.send("command", { name: "save" });
 		assert.equal(host.sent.at(-1)?.name, "save");
@@ -789,20 +791,6 @@ test("the Source editor capability opens in Read, keeps whole-document holds and
 			/Malformed/,
 			"the page sends Save without arguments",
 		);
-	} finally {
-		dispose();
-	}
-});
-test("without the capability, the lock and block holds keep their prior behaviour", () => {
-	const { payload, controller, host, dispose } = setup("one\r\n\r\ntwo", false);
-	try {
-		assert.equal(controller.sourceEditor, false);
-		assert.equal(controller.lock, "reading");
-		host.emit("command", { name: "toggleLock" });
-		assert.equal(controller.lock, "writing");
-		assert.deepEqual(plain(host.sent.filter((m) => m.type === "lock").map((m) => m.lock)), ["writing"]);
-		controller.activate(payload.blocks[0].key);
-		assert.equal(controller.doc?.active?.blockId, payload.blocks[0].key);
 	} finally {
 		dispose();
 	}

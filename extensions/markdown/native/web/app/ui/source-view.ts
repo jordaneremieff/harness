@@ -6,8 +6,7 @@
 	const same = (a: ReaderPosition, b: ReaderPosition) =>
 		a.blockStart === b.blockStart && Math.abs(a.scrollTop - b.scrollTop) < 1;
 
-	// Read and Source, Save and the draft state. Each control exists only when the shown document
-	// has the Source editor; a host without it keeps the lock control and its own saving.
+	// Read and Source, Save and the draft state.
 	api.createSourceUI = (ctx, navigation, status) => {
 		const { app, controller, host } = ctx,
 			source = ctx.source;
@@ -17,32 +16,19 @@
 			saveButton = button("Save", "save", () => void views.save(), { key: "cmd+S", className: "save-btn" });
 		saveButton.id = "b-save";
 		saveButton.dataset.role = "save";
-		get("#b-edit").before(switcher, saveButton);
+		get("#b-find").before(switcher, saveButton);
 		read.addEventListener("click", () => views.toggle(false));
 		write.addEventListener("click", () => views.toggle(true));
 		let dirty: boolean | undefined,
 			last: ReaderSaveState | undefined,
 			saving = false;
 		let left: Left | null = null;
-		const capable = () => !!source?.capable;
 		// Read and Source are one document in two surfaces: one control is on.
-		function drawSwitch(on: boolean, open: boolean) {
-			switcher.hidden = !on;
-			saveButton.hidden = !on;
-			get("#b-edit").hidden = on;
-			read.setAttribute("aria-pressed", String(on && !open));
-			write.setAttribute("aria-pressed", String(on && open));
-			if (on && !open) app.dataset.surface = "read";
-			else if (!on && app.dataset.surface === "read") delete app.dataset.surface;
-		}
 		function draw() {
-			const on = capable();
-			drawSwitch(on, !!source?.shown);
-			if (!on) {
-				delete app.dataset.dirty;
-				delete status.dataset.dirty;
-				return;
-			}
+			const open = source.shown;
+			read.setAttribute("aria-pressed", String(!open));
+			write.setAttribute("aria-pressed", String(open));
+			if (!open) app.dataset.surface = "read";
 			const state = last?.state;
 			saveButton.disabled = saving || !(dirty === true || state === "conflict" || state === "retrying");
 			saveButton.setAttribute("aria-busy", String(saving));
@@ -58,15 +44,15 @@
 			retrying: ["Not saved, retry Save", "info"],
 		};
 		// The state of a page the host has not reported on: the place it was opened from says it.
-		function unreported(state: string) {
-			if (state === "saving") return { label: "Saving", glyph: "clock" };
+		function unreported() {
 			const place = ctx.controller.payload?.meta.location;
 			if (place?.kind === "none") return { label: "Not saved yet", glyph: "pen" };
 			if (place?.kind === "revision") return { label: `Saved, revision ${place.revision}`, glyph: "check" };
 			return { label: "Saved", glyph: "check" };
 		}
-		function stateWords(state: string, reported: boolean | undefined, revision: number | undefined) {
-			if (reported === undefined) return unreported(state);
+		function stateWords(message: ReaderSaveState | undefined) {
+			if (!message) return unreported();
+			const { state, dirty: reported, revision } = message;
 			if (!reported && ctx.controller.payload?.meta.location?.kind === "none")
 				return { label: "Not saved yet", glyph: "pen" };
 			const [label, glyph] =
@@ -76,7 +62,7 @@
 		}
 		function showState(message: ReaderSaveState | undefined) {
 			const state = message?.state ?? "saved",
-				{ label, glyph } = stateWords(state, message?.dirty, message?.revision);
+				{ label, glyph } = stateWords(message);
 			status.dataset.state = state;
 			status.title = message?.detail ? `${label}: ${message.detail}` : label;
 			status.setAttribute("aria-label", status.title);
@@ -85,7 +71,6 @@
 		// The reading position passes to Source: a place left before, the selected passage, or the
 		// first passage in view.
 		function arrive(again: Left | null, start: number) {
-			if (!source) return;
 			if (again) {
 				source.scrollTop = again.scrollTop;
 				source.reveal({ start: again.position, end: again.position });
@@ -94,19 +79,17 @@
 			source.reveal({ start, end: start }, { top: true });
 		}
 		function open() {
-			if (!source) return false;
 			queueMicrotask(() => fitNotices());
 			// Read is measured before Source covers it: the passage the person sees at the top.
 			const where = navigation.where(),
 				again = left && same(left.read, where) ? left : null,
-				start = ctx.editor.selection()?.start ?? where.blockStart;
+				start = ctx.reading.selection()?.start ?? where.blockStart;
 			if (!source.show()) return false;
 			arrive(again, start);
 			draw();
 			return true;
 		}
 		function close() {
-			if (!source) return false;
 			const top = source.topOffset(),
 				scroll = source.scrollTop,
 				position = source.position() ?? 0;
@@ -130,25 +113,21 @@
 			else ctx.removeNotice("save-result");
 		}
 		const views: ReaderSourceUI = {
-			get capable() {
-				return capable();
-			},
 			get dirty() {
 				return dirty;
 			},
 			toggle(value) {
-				if (!capable() || !source) return false;
 				const next = value ?? !source.shown;
 				if (next === source.shown) return true;
 				return next ? open() : close();
 			},
 			edit(range) {
-				if (!open() || !source) return false;
+				if (!source.shown && !open()) return false;
 				if (range) source.reveal(range, { centre: true });
 				return true;
 			},
 			async save() {
-				if (!capable() || saving) return;
+				if (saving) return;
 				saving = true;
 				draw();
 				try {
@@ -163,12 +142,10 @@
 				}
 			},
 			saved(message) {
-				if (!capable()) return false;
 				last = message;
-				if (message.dirty !== undefined) dirty = message.dirty;
+				dirty = message.dirty;
 				draw();
 				showState(message);
-				return true;
 			},
 			reset() {
 				last = undefined;
@@ -176,9 +153,7 @@
 				saving = false;
 				left = null;
 				draw();
-				if (!capable()) return false;
 				showState(undefined);
-				return true;
 			},
 			sync() {
 				draw();
@@ -192,21 +167,21 @@
 		const notices = get("#notices");
 		let noticeHeight = -1;
 		function keepCaret() {
-			if (!source?.shown) return;
+			if (!source.shown) return;
 			const selected = source.selection(),
 				at = source.position();
 			if (selected) source.reveal({ start: selected.start, end: selected.end }, { keep: true });
 			else if (at !== null) source.reveal({ start: at, end: at }, { keep: true });
 		}
 		function fitNotices() {
-			const shown = !!source?.shown && notices.childElementCount > 0,
+			const shown = source.shown && notices.childElementCount > 0,
 				height = shown ? Math.ceil(notices.getBoundingClientRect().height) : 0;
 			if (height === noticeHeight) return;
 			// The text keeps its place on screen: the field scrolls by the room the notices take.
 			const delta = noticeHeight < 0 ? 0 : height - noticeHeight;
 			noticeHeight = height;
 			app.style.setProperty("--notices-h", `${height}px`);
-			if (source?.shown && delta) source.scrollTop = Math.max(0, source.scrollTop + delta);
+			if (source.shown && delta) source.scrollTop = Math.max(0, source.scrollTop + delta);
 			keepCaret();
 		}
 		const noticeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => fitNotices()) : undefined;
@@ -223,22 +198,19 @@
 
 	// The place of the document: one quiet line under the command bar, in Read and in Source. The
 	// path takes the free width and its last two components stay whole; Copy path follows it; the
-	// save state in words sits at the right. A host without the Source editor keeps the state in
-	// the bar and shows no line.
+	// save state in words sits at the right.
 	api.createLocationUI = (ctx, dirty) => {
-		const app = ctx.app,
-			bar = get(".bar"),
+		const bar = get(".bar"),
 			status = get('[data-role="status"]'),
-			statusHome = { parent: status.parentElement, next: status.nextSibling },
 			directory = el("span", { class: "dir" }),
 			tail = el("span", { class: "tail" }),
 			text = el("span", { class: "location", id: "location", "data-role": "location" }, directory, tail),
 			copyButton = button("Copy path", "", () => void views.copy(), { className: "copy-path" }),
-			line = el("div", { class: "place-line", id: "place-line", "data-role": "place-line", hidden: "" });
+			line = el("div", { class: "place-line", id: "place-line", "data-role": "place-line" });
 		copyButton.id = "b-copy-path";
 		copyButton.dataset.role = "copy-path";
 		copyButton.dataset.key = "cmd+option+C";
-		line.append(text, copyButton, el("span", { class: "spacer" }));
+		line.append(text, copyButton, el("span", { class: "spacer" }), status);
 		bar.after(line);
 		const off: (() => void)[] = [];
 		let place: ReaderLocation | undefined;
@@ -248,11 +220,6 @@
 				keep = Math.min(2, parts.length);
 			const end = parts.slice(-keep).join("/");
 			return { head: path.slice(0, path.length - end.length), end };
-		}
-		function placeStatus(inLine: boolean) {
-			if (inLine && status.parentElement !== line) line.append(status);
-			if (!inLine && status.parentElement === line && statusHome.parent)
-				statusHome.parent.insertBefore(status, statusHome.next);
 		}
 		function describe(current: ReaderLocation | undefined) {
 			if (!current || current.kind === "none") {
@@ -278,10 +245,6 @@
 			copyButton.title = `Copy path ${current.path}`;
 		}
 		function draw() {
-			const capable = !!ctx.source?.capable;
-			line.hidden = !capable;
-			app.toggleAttribute("data-place-line", capable);
-			placeStatus(capable);
 			describe(place);
 			copyButton.setAttribute("aria-label", copyButton.title || "Copy path");
 		}
@@ -323,7 +286,6 @@
 			dispose() {
 				for (const fn of off) fn();
 				off.splice(0);
-				placeStatus(false);
 				line.remove();
 			},
 		};

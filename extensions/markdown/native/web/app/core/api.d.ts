@@ -29,14 +29,13 @@ declare global {
 		meta: {
 			documentKey: string;
 			capturedSource: boolean;
-			/** Where the host keeps the document, or why it has no place yet. Absent from older hosts. */
+			/** Where the host keeps the document, or why it has no place yet. A draft that no host
+			 * workspace describes has none. */
 			location?: ReaderLocation;
 			[key: string]: unknown;
 		};
 		blocks: ReaderMappedBlock[];
-		settings: { lock: "reading" | "writing"; [key: string]: unknown };
-		/** Present when the host owns whole-document Source editing with explicit Save. */
-		sourceEditor?: 1;
+		settings: Record<string, unknown>;
 		[key: string]: unknown;
 	}
 	type ReaderLocation =
@@ -56,7 +55,6 @@ declare global {
 	interface ReaderHistoryRecord {
 		id: string;
 		origin: "person" | "agent";
-		blockId: string | null;
 		group: string;
 		at: number;
 		edits: ReaderEdit[];
@@ -65,7 +63,6 @@ declare global {
 	interface ReaderRedoRecord {
 		operationId?: string;
 		origin: "person" | "agent";
-		blockId: string | null;
 		steps: ReaderEdit[][];
 		conflict?: string;
 	}
@@ -81,7 +78,6 @@ declare global {
 	interface ReaderApplyOptions {
 		threadId?: string;
 		now?: number;
-		blockId?: string | null;
 		id?: string;
 		groupMs?: number;
 		baseGeneration?: number;
@@ -89,17 +85,17 @@ declare global {
 	interface ReaderExactDocument {
 		source: string;
 		generation: number;
-		active: ({ blockId: string | null } & ReaderRange) | null;
+		active: ReaderRange | null;
 		composing: boolean;
 		caretPresent: boolean;
 		records: ReaderHistoryRecord[];
 		redos: ReaderRedoRecord[];
 		listeners: Set<(change: ReaderCoreChange) => void>;
-		setActive(key: string | null, range: ReaderRange | null): void;
+		setActive(range: ReaderRange | null): void;
 		heldRange(now?: number): ReaderRange | null;
 		apply(edits: ReaderEdit[], origin: "person" | "agent", options?: ReaderApplyOptions): ReaderOperationResult;
-		undo(block?: string | null): ReaderOperationResult | null;
-		redo(block?: string | null): ReaderOperationResult | null;
+		undo(): ReaderOperationResult | null;
+		redo(): ReaderOperationResult | null;
 		undoAgent(id: string): ReaderOperationResult;
 		seal(): void;
 	}
@@ -136,11 +132,11 @@ declare global {
 			host: ReaderCoreHost,
 			options?: { document?: ReaderCoreDocument; now?: () => number },
 		): ReaderController;
-		createEditor(
+		createReadingView(
 			controller: ReaderController,
 			root: HTMLElement,
 			options?: { scroll?: HTMLElement; source?: ReaderSourceEditor },
-		): ReaderEditor;
+		): ReaderReadingView;
 		createSourceEditor(controller: ReaderController, options?: ReaderSourceEditorOptions): ReaderSourceEditor;
 		/** The layout of the Source highlight layer. */
 		sourceLayout: {
@@ -203,8 +199,8 @@ declare global {
 	interface ReaderSaveState {
 		presentation: string;
 		state: "saving" | "saved" | "retrying" | "conflict";
-		/** True while the shown draft differs from its destination. Absent from a host that autosaves. */
-		dirty?: boolean;
+		/** True while the shown draft differs from its destination. */
+		dirty: boolean;
 		revision?: number;
 		detail?: string;
 	}
@@ -217,7 +213,7 @@ declare global {
 		claims: ReaderClaim[];
 		state: Record<string, unknown>;
 		hold: ReaderRange | null;
-		active: ({ blockId: string | null } & ReaderRange) | null;
+		active: ReaderRange | null;
 		beforeChange: ReaderCoreChange;
 		change: ReaderCoreChange;
 		agentChange: ReaderCoreChange;
@@ -229,15 +225,12 @@ declare global {
 		command: ReaderPageCommand;
 		settings: Record<string, unknown>;
 		selection: ReaderSelection | null;
-		link: { href: string | null; element: Element };
 		view: null;
 		history: { undo: ReaderHistoryDescription | null; redo: ReaderHistoryDescription | null };
 		agentOperations: ReaderAgentOperation[];
 	}
 	interface ReaderController {
 		readonly compositionTarget: EventTarget | null;
-		/** True when the shown document declares the whole-document Source editor. */
-		readonly sourceEditor: boolean;
 		host: ReaderCoreHost;
 		doc: ReaderExactDocument | null;
 		payload: ReaderCoreDocument | null;
@@ -256,11 +249,10 @@ declare global {
 		emit<K extends keyof ReaderControllerEvents>(type: K, detail: ReaderControllerEvents[K]): void;
 		replace(payload: ReaderCoreDocument): boolean;
 		setLock(lock: "reading" | "writing"): void;
-		change(edits: ReaderEdit[], options?: { blockId?: string | null; now?: number }): ReaderOperationResult;
+		change(edits: ReaderEdit[], options?: { now?: number }): ReaderOperationResult;
 		undo(): ReaderOperationResult | null | undefined;
 		redo(): ReaderOperationResult | null | undefined;
 		undoAgent(id: string): ReaderOperationResult | undefined;
-		activate(key: string | null): void;
 		/** Holds a passage of the whole document, or frees it with null. */
 		hold(range: ReaderRange | null): void;
 		state(patch?: Record<string, unknown>): void;
@@ -285,7 +277,6 @@ declare global {
 	}
 	/** The whole-document Source surface: one native text field over a display-only highlight layer. */
 	interface ReaderSourceEditor {
-		readonly capable: boolean;
 		readonly shown: boolean;
 		readonly composing: boolean;
 		/** The whole source as one display text, where each line break is one unit. */
@@ -319,24 +310,9 @@ declare global {
 		release(): boolean;
 		dispose(): void;
 	}
-	interface ReaderEditor {
-		open(
-			key: string,
-			point?: { x: number; y: number } | number,
-			options?: { oneOff?: boolean; selection?: ReaderRange },
-		): boolean;
-		close(): boolean;
-		releaseHold(): boolean;
-		dispose(): void;
+	interface ReaderReadingView {
+		/** The selection of the shown surface with exact source offsets, or null. */
 		selection(): ReaderSelection | null;
-		replaceSelection(text: string): boolean;
-		/** Inserts plain text at the caret or over the selection, as the paste key does. */
-		paste(text: string): boolean;
-		/** Removes the selection as the cut key does and returns its text, or null. */
-		cut(): string | null;
-		hasCaret(): boolean;
-		format(command: string | { command: string; level?: number }): boolean;
-		toggleTask(key: string, offset?: number): boolean;
 		index(): {
 			key: string;
 			text: string;
@@ -346,6 +322,6 @@ declare global {
 		}[];
 		find(query: string): { key: string; start: number; end: number; ranges: Range[] }[];
 		highlight(name: string, ranges: Range[]): void;
-		restyles: number;
+		dispose(): void;
 	}
 }

@@ -111,14 +111,13 @@ final class ReaderSurface: NSView {
         case "redo": return pageState["canRedo"] as? Bool == true
         case "back": return pageState["canBack"] as? Bool == true
         case "forward": return pageState["canForward"] as? Bool == true
-        case "format": return pageState["lock"] as? String == "writing" && pageState["activeBlock"] is [String: Any]
         case "askSelection", "copyPassage": return pageState["hasSelection"] as? Bool == true
         default: return pageReady
         }
     }
 
     private func signalReviewChange() {
-        Task { [weak self] in _ = try? await self?.model.sendEnvelope(["v": 1, "type": "reviewChanged"]) }
+        Task { [weak self] in _ = try? await self?.model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "reviewChanged"]) }
     }
 
     private func reviewPresentationReady(_ workspace: EditorWorkspace) {
@@ -176,7 +175,7 @@ final class ReaderSurface: NSView {
                 self.pendingAgent = (operation, attempt, deadline, { continuation.resume(returning: $0) })
                 Task {
                     do {
-                        var envelope: [String: Any] = ["v": 1, "type": "agentApply", "operationId": operation,
+                        var envelope: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "agentApply", "operationId": operation,
                             "baseGeneration": generation, "basePresentation": presentation, "edits": edits.map(Self.editPayload)]
                         if let workspace = self.workspace, let key = workspace.logicalDocumentKey,
                            let thread = workspace.collaboration?.currentAdmittedThreadId(for: key) { envelope["threadId"] = thread }
@@ -194,18 +193,18 @@ final class ReaderSurface: NSView {
             }
         }
         workspace.webClaim = { [weak self] id, ranges, label, expiresAtMilliseconds in
-            var message: [String: Any] = ["v": 1, "type": "claim", "claimId": id,
+            var message: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "claim", "claimId": id,
                 "ranges": ranges.map { ["start": $0.location, "end": NSMaxRange($0)] },
                 "expiresAt": expiresAtMilliseconds]
             if let label { message["label"] = label }
             Task { _ = try? await self?.model.sendEnvelope(message) }
         }
         workspace.webHeldRefusal = { [weak self] in
-            Task { _ = try? await self?.model.sendEnvelope(["v": 1, "type": "notice", "tone": "agent",
+            Task { _ = try? await self?.model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "notice", "tone": "agent",
                 "text": "The agent wants to change this passage.", "actions": [["id": "releaseHold", "label": "Let it"]]]) }
         }
         workspace.webRelease = { [weak self] id in
-            Task { _ = try? await self?.model.sendEnvelope(["v": 1, "type": "release", "claimId": id]) }
+            Task { _ = try? await self?.model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "release", "claimId": id]) }
         }
         for document in workspace.documents {
             document.onResolverChange = { [weak self, weak document] in
@@ -228,7 +227,7 @@ final class ReaderSurface: NSView {
                     Task { await self.retainReview(request, in: workspace) }
                 } else if status == "failed" { workspace.reviewComments.refused(request) }
             }
-            var message: [String: Any] = ["v": 1, "type": "promptState", "documentKey": key.uuidString, "requestId": id, "threadId": thread, "state": status]
+            var message: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "promptState", "documentKey": key.uuidString, "requestId": id, "threadId": thread, "state": status]
             if let detail { message["detail"] = detail }
             Task { _ = try? await self?.model.sendEnvelope(message) }
         }
@@ -396,7 +395,7 @@ final class ReaderSurface: NSView {
     }
 
     private func refuseChange(_ change: WebPageChange, presentation: String) async {
-        _ = try? await model.sendEnvelope(["v": 1, "type": "refused", "presentation": presentation,
+        _ = try? await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "refused", "presentation": presentation,
             "generation": change.generation])
         if let operation = change.operationId { finishAgent(operation, result: .refused(reason: "stale")) }
     }
@@ -418,7 +417,7 @@ final class ReaderSurface: NSView {
                 meta: wasReading || pageMatchesWorkspace ? metadata(document) : nil,
                 resolver: document.assetResolver, draftId: document.session.record.id)
             guard installed(presentation), workspace.active === document else { throw BridgeFailure.invalid }
-            var envelope: [String: Any] = ["v": 1, "type": "ack", "presentation": presentation, "generation": ack.generation,
+            var envelope: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "ack", "presentation": presentation, "generation": ack.generation,
                 "digest": ack.digest]
             if wasReading { envelope["meta"] = metadata(document) }
             guard try await model.sendEnvelope(envelope) as? Bool == true else { throw BridgeFailure.invalid }
@@ -704,11 +703,11 @@ final class ReaderSurface: NSView {
         guard let workspace, model.page.documentReady else { return }
         if let status = workspace.collaboration?.connectionStatus, status != shownConnection {
             shownConnection = status
-            _ = try? await model.sendEnvelope(["v": 1, "type": "connectionState", "detail": status])
+            _ = try? await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "connectionState", "detail": status])
         }
         if let notice = workspace.notice, workspace.noticeSerial != shownNotice {
             shownNotice = workspace.noticeSerial
-            _ = try? await model.sendEnvelope(["v": 1, "type": "notice", "tone": "warn", "text": notice, "actions": []])
+            _ = try? await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "notice", "tone": "warn", "text": notice, "actions": []])
         }
         await updateDestination(in: workspace)
         reviewPresentationReady(workspace)
@@ -724,7 +723,7 @@ final class ReaderSurface: NSView {
         let save = SaveState(presentation: presentation, state: state, detail: detail, revision: revision, dirty: dirty)
         guard save != shownSave else { return }
         shownSave = save
-        var envelope: [String: Any] = ["v": 1, "type": "saveState", "presentation": presentation, "state": state]
+        var envelope: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "saveState", "presentation": presentation, "state": state]
         envelope["detail"] = detail; envelope["revision"] = revision; envelope["dirty"] = dirty
         _ = try? await model.sendEnvelope(envelope)
     }

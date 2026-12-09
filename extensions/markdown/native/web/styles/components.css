@@ -29,7 +29,6 @@
     &:disabled { color: var(--ink-3); background: none; }
   }
   .notice .count { margin-left: 6px; color: var(--ink-3); font: 600 12px/1 var(--font); font-variant-numeric: tabular-nums; }
-  .btn-i.edit-lock[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-text); }
 
   .btn-i.agent { color: var(--agent-text); }
   .btn-i .dot {
@@ -258,7 +257,6 @@
     .ask { color: oklch(85% 0.1 300); }
     .sep { width: 1px; height: 18px; background: rgb(255 255 255 / .16); margin: 0 3px; }
   }
-  #app[data-mode='writing'] .seltools .selection-edit { display: none; }
   /* The reader's own context menu, in the selection strip's dark family. */
   .context-menu {
     position: absolute; z-index: 40; min-width: min(232px, calc(100cqw - 12px)); max-width: min(300px, calc(100cqw - 12px));
@@ -277,15 +275,6 @@
       &[aria-disabled="true"] { color: rgb(255 255 255 / .38); .key { color: rgb(255 255 255 / .28); } }
     }
     .sep { height: 1px; margin: 5px calc(-1 * var(--sp-1)); background: rgb(255 255 255 / .12); }
-  }
-  .link-card {
-    position: absolute; z-index: 22; max-width: calc(100cqw - 24px);
-    align-items: center; gap: 12px; padding: 8px 10px;
-    background: var(--raised); border-radius: var(--r); box-shadow: var(--shadow), var(--edge);
-    font: 12px/1.4 var(--mono); color: var(--ink-2);
-    &:not([hidden]) { display: flex; }
-    span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    button { flex: none; height: var(--ctl-s); padding: 0 10px; border-radius: var(--r-s); background: var(--accent-soft); color: var(--accent-text); font: 600 12px/1 var(--font); }
   }
 
   /* Ask the agent: a card tethered to the passage. */
@@ -600,7 +589,6 @@
   .view-done { height:var(--ctl);padding:0 14px;border-radius:var(--r);background:var(--hover);font:600 13px/1 var(--font);color:var(--heading); }
   .view-done:hover { background:var(--pressed); }
   .overlay-body { padding:24px max(24px,calc((100% - 760px)/2));overflow:auto;flex:1;min-height:0; }
-  .source-text { white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:13px/1.65 var(--mono);color:var(--ink-2); }
   .facts { display:grid;grid-template-columns:max-content minmax(0,1fr);gap:10px 24px;font:13.5px/1.5 var(--font); }
   .facts dt { color:var(--ink-3); }.facts dd { margin:0;overflow-wrap:anywhere; }
   .review-summary { color:var(--ink-2);font-size:13px; }

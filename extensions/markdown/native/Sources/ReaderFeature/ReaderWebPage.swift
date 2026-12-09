@@ -206,13 +206,15 @@ public final class ReaderWebPage: NSObject, WKNavigationDelegate, WKScriptMessag
                 else if let onMessage, let fields = message.body as? [String: Any] { result = try await onMessage(fields) }
                 else { result = [:] }
                 var reply = result
-                reply["v"] = 1; reply["type"] = "reply"; reply["ok"] = true
+                reply["v"] = ReaderBridgeCodec.envelopeVersion; reply["type"] = "reply"; reply["ok"] = true
                 if let id = decoded.id { reply["id"] = id }
                 try ReaderBridgeCodec.validateReply(reply, request: decoded)
                 replyHandler(reply, nil)
             } catch {
+                // A page of another install ends this page's load; the reader says what happened.
+                if error as? ReaderBridgeError == .version { fail(error) }
                 let detail = String(decoding: error.localizedDescription.utf8.prefix(4096), as: UTF8.self)
-                var reply: [String: Any] = ["v": 1, "type": "reply", "ok": false, "error": detail]
+                var reply: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "reply", "ok": false, "error": detail]
                 if let id = request?.id { reply["id"] = id }
                 if let request {
                     do { try ReaderBridgeCodec.validateReply(reply, request: request) }

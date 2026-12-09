@@ -6,7 +6,7 @@
 	api.createCommands = (parts) => {
 		const {
 			controller,
-			editor,
+			reading,
 			source,
 			sourceUI,
 			navigation,
@@ -21,18 +21,6 @@
 			copyPassage,
 			closeTopLayer,
 		} = parts;
-		// The lock that a page command asks for, or the other lock when it names none.
-		function setLock(requested: unknown) {
-			const named = requested === "reading" || requested === "writing";
-			// With the Source editor, Read and Source take the place of the lock.
-			if (sourceUI?.capable) {
-				const shown = named ? requested === "writing" : undefined;
-				return sourceUI.toggle(shown);
-			}
-			const other: "reading" | "writing" = controller.lock === "reading" ? "writing" : "reading";
-			controller.setLock(named ? (requested as "reading" | "writing") : other);
-		}
-
 		// The history of the document, or the history of a focused text field of the page.
 		function historyStep(kind: "undo" | "redo", whole: boolean) {
 			if (!whole && editField(kind)) return;
@@ -55,8 +43,6 @@
 		function commands(args: Record<string, unknown>): Record<string, () => void> {
 			const view = (name: string) => () => views.show(name, args);
 			return {
-				// With the Source editor, Read and Source take the place of the lock.
-				toggleLock: () => setLock(args.lock),
 				toggleOutline: () => navigation.toggleOutline(),
 				find: () => navigation.find(args),
 				replace: () => navigation.find({ ...args, replace: true }),
@@ -65,9 +51,6 @@
 				// The Source field has the history of the document, not the history of a text field.
 				undo: () => historyStep("undo", !!args.document),
 				redo: () => historyStep("redo", !!args.document),
-				format: () => {
-					if (controller.lock === "writing") editor.format(args as { command: string; level?: number });
-				},
 				askSelection: () => askSelection(),
 				askDocument: () => ask.open(),
 				copyMarkdown,
@@ -75,8 +58,9 @@
 				open: () => views.open(),
 				showReview: () => views.show("review", reviewBase(args)),
 				showDetails: view("details"),
-				showSource: () => showSource(),
-				save: () => void sourceUI?.save(),
+				// Without an argument the command passes between Read and Source.
+				showSource: () => sourceUI.toggle(typeof args.shown === "boolean" ? args.shown : undefined),
+				save: () => void sourceUI.save(),
 				showLibrary: view("library"),
 				inspectImage: view("image"),
 				imageZoom: () => views.imageZoom(String(args.mode ?? "fit")),
@@ -96,19 +80,14 @@
 			commands(args)[name]?.();
 		}
 		function askSelection() {
-			const selected = editor.selection();
+			const selected = reading.selection();
 			if (selected) ask.open(selected);
 			else toast("Select text to ask about it.");
-		}
-		// With the Source editor, the source is the editable surface, not a read-only view.
-		function showSource() {
-			if (sourceUI?.capable) sourceUI.toggle();
-			else views.show("source");
 		}
 		function selectAll() {
 			const field = textField();
 			if (field) return field.select();
-			if (source?.shown) return source.selectAll();
+			if (source.shown) return source.selectAll();
 			const range = document.createRange();
 			range.selectNodeContents(doc);
 			const selected = getSelection();
@@ -119,7 +98,7 @@
 		return command;
 	};
 
-	api.createUI = (host, controller, editor, source) => {
+	api.createUI = (host, controller, reading, source) => {
 		// The commands exist after the parts of the page; the controls call them when a person acts.
 		let command: ReturnType<typeof api.createCommands>;
 		const app = get("#app"),
@@ -129,7 +108,6 @@
 			notices = get("#notices"),
 			strip = get("#seltools");
 		const off: (() => void)[] = [];
-		let linkAnchor: { top: number; scrollTop: number } | null = null;
 		let toastTimer: ReturnType<typeof setTimeout> | undefined,
 			tipTimer: ReturnType<typeof setTimeout> | undefined,
 			selection: ReaderSelection | null = null,
@@ -141,11 +119,6 @@
 		const glyph = el("span", { class: "kind", id: "kind", "data-kind": "published" }, icon("doc")),
 			name = el("span", { class: "name", id: "doc-title" }, "Markdown Reader");
 		title.replaceChildren(glyph, name, icon("chev"));
-		const lock = button("Edit", "pen", () => command("toggleLock"), { iconOnly: true, key: "cmd+E" });
-		lock.classList.add("edit-lock");
-		lock.id = "b-edit";
-		lock.dataset.role = "lock";
-		lock.setAttribute("aria-pressed", "false");
 		const outline = button("Contents", "outline", () => command("toggleOutline"), {
 			iconOnly: true,
 			key: "cmd+control+S",
@@ -186,7 +159,6 @@
 			status,
 			connection,
 			history,
-			lock,
 			find,
 			appearance,
 			askButton,
@@ -296,7 +268,7 @@
 		const context: ReaderUIContext = {
 			host,
 			controller,
-			editor,
+			reading,
 			app,
 			page,
 			doc,
@@ -319,14 +291,14 @@
 			ask = api.createAskUI(context, navigation),
 			views = api.createViewsUI(context, navigation),
 			contextMenu = api.createContextMenu(context, (id, c) => runMenu(id, c));
-		// Read and Source, Save and the draft state, when the document has the Source editor.
-		const sourceUI = source ? api.createSourceUI(context, navigation, status) : undefined,
-			// The path of the document and Copy path, when the host reports where the document lives.
-			locationUI = api.createLocationUI(context, () => sourceUI?.dirty);
+		// Read and Source, Save and the draft state.
+		const sourceUI = api.createSourceUI(context, navigation, status),
+			// The path of the document, Copy path and the save state.
+			locationUI = api.createLocationUI(context, () => sourceUI.dirty);
 		// The commands close over the parts above, so they exist after them.
 		command = api.createCommands({
 			controller,
-			editor,
+			reading,
 			source,
 			sourceUI,
 			navigation,
@@ -383,23 +355,10 @@
 			node.setAttribute("aria-label", description);
 			node.replaceChildren(icon(glyph), el("span", { class: "save-word" }, label));
 		}
-		function saveStatus(state: ReaderSaveState["state"], detail?: string) {
-			const label = { saving: "Saving", saved: "Saved", retrying: "Retrying save", conflict: "Autosave stopped" }[
-				state
-			];
-			status.dataset.state = state;
-			statusLabel(status, state === "saved" ? "check" : "info", label, detail ? `${label}: ${detail}` : label);
-		}
 		listen(status, "click", () => notice(status.title, "info", [], "save-detail"));
 		listen(connection, "click", () => notice(connection.title, "info", [], "connection-detail"));
-		function lockState() {
-			const writing = controller.lock === "writing";
+		function surfaceState() {
 			app.dataset.mode = controller.lock;
-			lock.setAttribute("aria-pressed", String(writing));
-			const label = writing ? "Done editing" : "Edit";
-			lock.setAttribute("aria-label", label);
-			lock.dataset.tip = label;
-			lock.querySelector("svg")?.replaceWith(icon(writing ? "check" : "pen"));
 			showKind();
 			hideSelection();
 		}
@@ -418,18 +377,20 @@
 			return `${verb} ${change} in ${section}`;
 		}
 		function historyState() {
-			const next = controller.nextHistory();
-			undo.disabled = !next.undo;
-			redo.disabled = !next.redo;
+			// Undo and Redo are edits: Read shows no history controls.
+			const next = controller.nextHistory(),
+				reading = controller.lock === "reading";
+			undo.disabled = reading || !next.undo;
+			redo.disabled = reading || !next.redo;
 			undo.dataset.tip = historyLabel(next.undo, "Undo");
 			redo.dataset.tip = historyLabel(next.redo, "Redo");
 			undo.setAttribute("aria-label", undo.dataset.tip);
 			redo.setAttribute("aria-label", redo.dataset.tip);
-			// Idle controls take no room; they sit left of the edit control, which therefore stays put.
-			history.classList.toggle("idle", controller.lock === "reading" && !next.undo && !next.redo);
+			// Idle controls take no room.
+			history.classList.toggle("idle", reading);
 		}
 		function copyPassage() {
-			const selected = editor.selection() ?? selection;
+			const selected = reading.selection() ?? selection;
 			if (!selected || !controller.doc) {
 				toast("Select a passage first");
 				return;
@@ -449,12 +410,11 @@
 		function hideSelection() {
 			strip.removeAttribute("data-open");
 		}
-		function editSelection(format?: string) {
-			const selected = editor.selection() ?? selection;
-			if (!selected) return false;
-			// A host with the Source editor takes the document edits in Source, not in the block.
-			if (sourceUI?.capable) return editInSource(selected);
-			return editBlock(selected, format);
+		// Read takes no edit: Edit opens Source at the selection or at a passage.
+		function editInSource(range?: ReaderRange) {
+			const opened = sourceUI.edit(range);
+			hideSelection();
+			return opened;
 		}
 		function selectionButtons(selected: ReaderSelection) {
 			const askSelected = button("Ask", "spark", () => ask.open(selected), { className: "ask" });
@@ -465,52 +425,15 @@
 				el("span", { class: "sep" }),
 				button("Copy with source", "copy", copyPassage, { className: "copy-selection" }),
 			);
-			if (source?.shown) return;
-			if (controller.lock === "reading" || sourceUI?.capable) {
-				strip.append(button("Edit", "pen", () => editSelection(), { className: "selection-edit" }));
-				return;
-			}
-			if (!controller.blocks.some((b) => b.start <= selected.start && b.end >= selected.end)) return;
-			for (const [format, key] of [
-				["bold", "cmd+B"],
-				["italic", "cmd+I"],
-				["code", "cmd+shift+K"],
-				["link", "cmd+K"],
-			])
-				strip.append(
-					button(format[0].toUpperCase() + format.slice(1), format, () => editSelection(format), {
-						iconOnly: true,
-						key,
-					}),
-				);
-		}
-		// A selection inside one block opens that block at the selection.
-		function editBlock(selected: ReaderSelection, format?: string) {
-			const block = controller.blocks.find((b) => b.start <= selected.start && b.end >= selected.end);
-			if (!block) return refuseBlockEdit();
-			const oneOff = controller.lock === "reading",
-				map = new api.exact.LineMap(controller.doc?.source.slice(block.start, block.end) ?? ""),
-				at = api.sourceModel.sourceToDisplay(map, selected.start - block.start);
-			const opened = editor.open(block.key, at, {
-				oneOff,
-				selection: { start: selected.start, end: selected.end },
-			});
-			if (opened && format) editor.format(format);
-			if (opened) hideSelection();
-			return opened;
-		}
-		function refuseBlockEdit() {
-			toast("Select text within one block to edit it here.");
-			return false;
+			if (source.shown) return;
+			const edit = button("Edit", "pen", () => editInSource(selected), { className: "selection-edit" });
+			edit.dataset.tip = "Edit in Source";
+			edit.dataset.key = "cmd+E";
+			strip.append(edit);
 		}
 		// A selection above the bar or below the page has no place for its tools.
 		function offPage(rect: DOMRect) {
 			return rect.bottom < api.uiDOM.chromeBottom() || rect.top > app.getBoundingClientRect().bottom;
-		}
-		function editInSource(selected: ReaderSelection) {
-			const opened = sourceUI?.edit(selected) ?? false;
-			hideSelection();
-			return opened;
 		}
 		function selectionRect() {
 			const s = getSelection();
@@ -521,7 +444,7 @@
 			selection = selected;
 			// Selecting is the most common edit in Source, so no strip floats over it there: Ask stays on
 			// its key and the bar, Copy with source in the menus.
-			if (!selected || contextMenu.isOpen() || source?.shown) return hideSelection();
+			if (!selected || contextMenu.isOpen() || source.shown) return hideSelection();
 			const rect = selectionRect();
 			if (!rect || offPage(rect)) return hideSelection();
 			const box = app.getBoundingClientRect();
@@ -595,24 +518,19 @@
 			field.dispatchEvent(new Event("input", { bubbles: true }));
 			return true;
 		}
-		// Escape closes the topmost layer: menus over the page, then the open block, then views.
+		// Escape closes the topmost layer: menus over the page, then views.
 		function closeTopLayer() {
 			if (contextMenu.close()) return true;
 			const menus = [...document.querySelectorAll<HTMLElement>("[popover]:popover-open")];
 			for (const layer of menus) layer.hidePopover();
 			if (menus.length) return true;
-			if (!source?.shown && controller.doc?.active) {
-				editor.close();
-				get("#linkcard").hidden = true;
-				return true;
-			}
 			// Source is the last layer above the page: Escape returns to Read before the terminal.
 			return (
 				views.close() ||
 				ask.close() ||
 				navigation.closeSheet() ||
 				navigation.closeFind() ||
-				(source?.shown === true && sourceUI?.toggle(false) === true)
+				(source.shown && sourceUI.toggle(false))
 			);
 		}
 		// Actions of the page's context menu. Clipboard actions use the host, as the keys' own
@@ -649,25 +567,6 @@
 			if (!action) return false;
 			await action();
 			return true;
-		}
-		function formatAction(id: string) {
-			const command =
-				id === "heading" ? { command: "heading", level: 2 } : id === "bodyText" ? { command: "heading", level: 0 } : id;
-			if (!editor.hasCaret() && !editSelection()) return;
-			editor.format(command);
-		}
-		function editHere(c: ReaderMenuContext) {
-			const key = c.block?.dataset.block;
-			if (!key) return;
-			if (sourceUI?.capable) {
-				const block = controller.blocks.find((b) => b.key === key);
-				if (block) sourceUI.edit({ start: block.start, end: block.start });
-				return;
-			}
-			const oneOff = controller.lock === "reading";
-			const hit = document.elementFromPoint(c.point.x, c.point.y);
-			if (hit && codeViews.edit(hit, { oneOff })) return;
-			editor.open(key, { x: c.point.x, y: c.point.y }, { oneOff });
 		}
 		function inspectionImage(target: Element, anchor: HTMLAnchorElement | null) {
 			if (!anchor) return target.closest<HTMLElement>("img[data-image]");
@@ -706,11 +605,6 @@
 					ask.openAt(c.point.x, c.point.y);
 				},
 				copy: () => copyText(getSelection()?.toString() ?? ""),
-				cut: () => copyText(editor.cut() ?? "", "Cut"),
-				paste: async () => {
-					const text = await clipboardText();
-					if (text !== null) editor.paste(text);
-				},
 				copyPassage: () => copyPassage(),
 				openLink: () => {
 					if (c.link) followLink(c.link);
@@ -724,14 +618,13 @@
 						c.block?.querySelector<HTMLButtonElement>('[data-role="code-copy"]')?.click();
 				},
 				copyTable: () => copyBlockSource(c.block),
-				editSelection: () => void editSelection(),
-				editHere: () => editHere(c),
 				find: () => command("find"),
-				toggleLock: () => command("toggleLock"),
+				editInSource: () => {
+					const block = controller.blocks.find((b) => b.key === c.block?.dataset.block);
+					editInSource(c.selection ?? (block ? { start: block.start, end: block.start } : undefined));
+				},
 			};
-			const action = actions[id];
-			if (action) await action();
-			else formatAction(id);
+			await actions[id]?.();
 		}
 		function claims() {
 			for (const node of doc.querySelectorAll<HTMLElement>("[data-claim-label]")) {
@@ -741,9 +634,9 @@
 			const ranges: Range[] = [];
 			for (const claim of controller.claims.values())
 				ranges.push(...claim.ranges.flatMap((range) => paintClaim(range, claim.label)));
-			editor.highlight("agent-claim", ranges);
+			reading.highlight("agent-claim", ranges);
 			// Source shows the same claimed passages, and keeps the same hold against them.
-			source?.markClaims([...controller.claims.values()].flatMap((claim) => claim.ranges));
+			source.markClaims([...controller.claims.values()].flatMap((claim) => claim.ranges));
 		}
 		function paintClaim(range: ReaderRange, label?: string): Range[] {
 			const block = [...doc.children].find(
@@ -751,7 +644,7 @@
 					Number((n as HTMLElement).dataset.start) <= range.start &&
 					Number((n as HTMLElement).dataset.end) >= range.start,
 			) as HTMLElement | undefined;
-			if (!block || block.dataset.role === "block-editor") return [];
+			if (!block) return [];
 			block.classList.add("agent-claimed");
 			block.dataset.claimLabel = label ?? "Agent is working here";
 			const painted = document.createRange();
@@ -775,11 +668,7 @@
 					// The Source field is the document itself, not a text field of the page controls.
 					field = !!target?.closest('[data-role="source-input"]'),
 					input = !field && !!target?.closest("input,textarea,select");
-				const found = api.uiLogic.keyCommand(event, {
-					writing: controller.lock === "writing" && !field,
-					input,
-					source: !!source?.capable,
-				});
+				const found = api.uiLogic.keyCommand(event, { input });
 				if (!found) return;
 				event.preventDefault();
 				event.stopImmediatePropagation();
@@ -787,19 +676,7 @@
 			}) as EventListener,
 			true,
 		);
-		listen(
-			page,
-			"scroll",
-			() => {
-				hideSelection();
-				const card = get("#linkcard");
-				if (card.hidden || !linkAnchor) return;
-				const top = linkAnchor.top + linkAnchor.scrollTop - page.scrollTop;
-				card.hidden = top < 50 || top + card.offsetHeight > app.clientHeight - 8;
-				card.style.top = `${top}px`;
-			},
-			{ passive: true },
-		);
+		listen(page, "scroll", () => hideSelection(), { passive: true });
 		listen(
 			doc,
 			"click",
@@ -814,7 +691,7 @@
 					return;
 				}
 				const link = target.closest<HTMLAnchorElement>('a[href^="#"]');
-				if (link && controller.lock === "reading") {
+				if (link) {
 					event.preventDefault();
 					event.stopImmediatePropagation();
 					followLink(link);
@@ -861,13 +738,12 @@
 		});
 		off.push(
 			controller.on("lock", () => {
-				lockState();
+				surfaceState();
 				historyState();
-				sourceUI?.sync();
+				sourceUI.sync();
 			}),
 			controller.on("history", historyState),
 			controller.on("change", (change) => {
-				get("#linkcard").hidden = true;
 				if (!change.historyAction) return;
 				const description = { origin: change.origin, blockStart: change.edits[0]?.start ?? 0 };
 				toast(historyLabel(description, change.historyAction === "redo" ? "Redid" : "Undid"));
@@ -877,14 +753,11 @@
 				codeViews.decorate();
 				claims();
 			}),
-			controller.on("agentOperations", () => sourceUI?.sync()),
+			controller.on("agentOperations", () => sourceUI.sync()),
 			controller.on("claims", claims),
 			controller.on("ack", showKind),
 			controller.on("documentMetadata", showKind),
-			controller.on("command", (m) => {
-				// The block editor owns native format commands; local keys still use command().
-				if (m.name !== "format") command(m.name, m.args);
-			}),
+			controller.on("command", (m) => command(m.name, m.args)),
 			controller.on("error", (error) => notice(`The reader did not complete the change: ${String(error)}`, "warn")),
 			controller.on("notice", (m) => {
 				if (m.actions?.some((action) => action.id === "releaseHold")) ask.noteHeld();
@@ -901,15 +774,25 @@
 				);
 			}),
 			controller.on("document", () => {
-				get("#linkcard").hidden = true;
-				linkAnchor = null;
 				notices.replaceChildren();
 				selection = null;
-				if (!sourceUI?.reset()) saveStatus("saved");
+				sourceUI.reset();
 				codeViews.decorate();
 			}),
 		);
+		// A page and an executable from different installs cannot work together. The page says so in
+		// place of the reader and stops.
+		function refuseVersion() {
+			document.body.replaceChildren(
+				el(
+					"main",
+					{ class: "version-refused", role: "alert", "data-role": "version-refused" },
+					el("p", {}, "The reader was updated. Close this pane, or quit Markdown Reader, and open it again."),
+				),
+			);
+		}
 		off.push(
+			host.on("versionRefused", refuseVersion),
 			host.on("connectionState", (value) => {
 				const { detail } = value as { detail: string };
 				removeNotice("connection-detail");
@@ -917,36 +800,16 @@
 				connection.hidden = false;
 			}),
 			controller.on("saveState", (msg) => {
-				if (!sourceUI?.saved(msg)) saveStatus(msg.state, msg.detail);
+				sourceUI.saved(msg);
 				removeNotice("save-detail");
 				if (msg.state === "conflict")
 					notice(
-						msg.detail ??
-							(sourceUI?.capable
-								? "Save stopped because of a conflict. Your changes stay in this draft as unsaved."
-								: "Autosave stopped because of a conflict."),
+						msg.detail ?? "Save stopped because of a conflict. Your changes stay in this draft as unsaved.",
 						"warn",
 						[{ label: "Show other version", run: () => views.open() }],
 						"conflict",
 					);
 				else removeNotice("conflict");
-			}),
-			controller.on("link", (value) => {
-				if (!value.href) return;
-				const card = get("#linkcard");
-				card.replaceChildren(
-					el("span", {}, value.href),
-					button("Open", "", () => {
-						void hostCommand("openLink", { href: value.href });
-					}),
-				);
-				const r = value.element.getBoundingClientRect(),
-					box = app.getBoundingClientRect();
-				card.hidden = false;
-				card.style.left = `${Math.max(12, Math.min(r.left - box.left, box.width - card.offsetWidth - 12))}px`;
-				const top = Math.max(50, r.top - box.top - card.offsetHeight - 8);
-				linkAnchor = { top, scrollTop: page.scrollTop };
-				card.style.top = `${top}px`;
 			}),
 		);
 		historyState();
@@ -961,7 +824,7 @@
 				contextMenu.dispose();
 				ask.dispose();
 				views.dispose();
-				sourceUI?.dispose();
+				sourceUI.dispose();
 				locationUI.dispose();
 				clearTimeout(toastTimer);
 				clearTimeout(tipTimer);

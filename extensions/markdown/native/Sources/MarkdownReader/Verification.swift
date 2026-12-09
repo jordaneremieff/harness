@@ -27,7 +27,7 @@ struct Verification {
 
     static let pageCheckNames = [
         "latest-explicit-open-wins", "find-across-inline-formatting", "code-copy-crlf", "table-column-geometry", "wide-code-and-tables", "layout-fits-every-pane-size",
-        "document-script-inert-under-csp", "reading-lock-blocks-edit", "host-without-source-keeps-block-editor", "reading-edits-restore-lock",
+        "document-script-inert-under-csp", "read-takes-no-edit", "other-envelope-version-refused", "read-edit-opens-source",
         "document-shortcuts-copy-and-refresh", "palette-and-menu-keys", "bridge-typing-exact-line-endings",
         "published-writing-undo-matches-source", "escape-layers-notices-and-focus", "agent-hold-change-panel-find-and-code", "ask-card-keeps-newest-exchange-in-view", "ask-card-and-tray-fit-together", "ask-batch-sends-one-prompt", "ask-marks-reopen-cards-and-command-d", "text-fields-keep-editing-keys", "ask-from-open-block-and-let-it", "ask-sends-from-stored-live-pane", "narrow-writing-bar-keeps-save-icon", "agent-change-keeps-reading-position", "context-menu-ask-floats-beside-selection", "page-context-menu-replaces-system-menu", "real-keys-and-clicks-reach-find-and-menu", "selection-strip-clears-selection-under-bar", "triple-click-selection-before-heading-and-earlier-ask", "find-close-clears-highlights",
         "no-remote-requests", "asset-scheme-containment", "image-inspection-deadline", "find-moves-selection",
@@ -74,9 +74,9 @@ struct Verification {
                 await run("wide-code-and-tables") { await context.wideBlocks(keep: &keep) }
                 await run("layout-fits-every-pane-size") { await context.layoutAcrossPaneSizes(keep: &keep) }
                 await run("document-script-inert-under-csp") { await context.contentScript(keep: &keep) }
-                await run("reading-lock-blocks-edit") { await context.readingLock(keep: &keep) }
-                await run("host-without-source-keeps-block-editor") { await context.hostWithoutSource(keep: &keep) }
-                await run("reading-edits-restore-lock") { await context.readingEdits(keep: &keep) }
+                await run("read-takes-no-edit") { await context.readTakesNoEdit(keep: &keep) }
+                await run("other-envelope-version-refused") { await context.otherVersionRefused(images: nil, keep: &keep) }
+                await run("read-edit-opens-source") { await context.readEditOpensSource(keep: &keep) }
                 await run("document-shortcuts-copy-and-refresh") { await context.documentShortcuts(keep: &keep) }
                 await run("palette-and-menu-keys") { await context.paletteAndMenuKeys(keep: &keep) }
                 await run("bridge-typing-exact-line-endings") { await context.typing(keep: &keep) }
@@ -404,12 +404,12 @@ struct Context {
     func installProbeHTML(_ html: String, model: ReaderModel) async throws {
         try CheckRunner.requireReady(model)
         _ = try await model.sendEnvelope([
-            "v": 1, "type": "document", "presentation": UUID().uuidString, "generation": model.sourceGeneration,
+            "v": ReaderBridgeCodec.envelopeVersion, "type": "document", "presentation": UUID().uuidString, "generation": model.sourceGeneration,
             "meta": ["documentKey": UUID().uuidString, "documentId": "check", "kind": "localFile", "title": "Security check", "shortId": "check",
                      "revision": NSNull(), "revisions": [], "digest": model.snapshot?.digest ?? "",
                      "provenance": "Offscreen check", "capturedSource": false] as [String: Any],
             "source": "Security check", "blocks": [["key": "check-probe", "start": 0, "end": 14, "type": "paragraph", "html": html]],
-            "headings": [], "settings": ["lock": "reading", "textSize": PageSettings().textSizeMultiplier, "textSizeSteps": PageSettings.textSizeMultipliers, "codeWrap": false, "appearance": "system", "outlineWidth": 200, "outlineOpen": false] as [String: Any],
+            "headings": [], "settings": ["textSize": PageSettings().textSizeMultiplier, "textSizeSteps": PageSettings.textSizeMultipliers, "codeWrap": false, "appearance": "system", "outlineWidth": 200, "outlineOpen": false] as [String: Any],
             "chrome": "pane", "live": false,
         ])
     }
@@ -470,63 +470,97 @@ struct Context {
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 
-    func readingLock(keep: inout [NSWindow]) async -> Verification.Check {
-        let name = "reading-lock-blocks-edit"
+    /// Read takes no edit: a click, typing, a deletion, a paste and Undo leave the source as it was,
+    /// nothing in the document is editable, the page menu offers one edit item, and that item and
+    /// Command-E open Source.
+    func readTakesNoEdit(keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "read-takes-no-edit"
         do {
-            let source = "# Lock\n\nA paragraph stays read-only.\n"
-            let model = try await openFile("lock.md", source, keep: &keep)
+            let source = "# Read\n\nA paragraph stays as it is.\n\n- [ ] A task\n"
+            let model = try await openFile("read.md", source, keep: &keep)
             try CheckRunner.requireReady(model)
-            await model.sendCommand("toggleLock", args: ["lock": "reading"])
-            let noEditor = await js(model, """
-            const block = document.querySelector('[data-role="document"] [data-block][data-start]');
-            if (!block) return false;
-            block.click();
-            return !document.querySelector('[data-role="block-editor"]')
-              && !document.querySelector('[data-role="document"] [contenteditable="plaintext-only"]');
-            """) as? Bool == true
-            let exact = Data(model.source.utf8) == Data(source.utf8)
-            return .init(name: name, pass: noEditor && exact, detail: "Reading has no block editor: \(noEditor); source unchanged: \(exact)")
-        } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
-    }
-
-    /// An older native host sends no Source capability, and after an in-place app replacement it
-    /// loads this page. That page keeps the host's Edit control and block editor and shows neither
-    /// the Read and Source switch nor Save.
-    func hostWithoutSource(keep: inout [NSWindow]) async -> Verification.Check {
-        let name = "host-without-source-keeps-block-editor"
-        do {
-            let source = "# Older host\n\nA paragraph to open.\n"
-            let model = try await openFile("older-host.md", source, keep: &keep)
-            let withheld = await withholdSourceCapability(model)
-            try await model.sendDocument(source: model.source, generation: model.sourceGeneration)
-            await model.sendCommand("toggleLock", args: ["lock": "writing"])
-            let controls = await js(model, """
-            await new Promise(r => setTimeout(r, 100));
-            const shown = (id) => { const e = document.getElementById(id); return !!e && !e.hidden && getComputedStyle(e).display !== 'none'; };
-            return [shown('b-edit'), shown('surface-switch'), shown('b-save'), document.getElementById('app').dataset.surface ?? ''];
-            """) as? [Any] ?? []
-            let opened = await js(model, """
+            await model.sendCommand("showSource", args: ["shown": false])
+            let gestures = await js(model, """
             const block = [...document.querySelectorAll('[data-role="document"] [data-block]')].find(b => b.textContent.includes('A paragraph'));
-            if (!block) return false;
-            const rect = block.getBoundingClientRect();
-            const point = { bubbles: true, cancelable: true, button: 0, clientX: rect.left + 4, clientY: rect.top + rect.height / 2 };
+            const box = document.querySelector('[data-role="document"] input[type=checkbox]');
+            if (!block || !box) return [];
+            const r = block.getBoundingClientRect(), point = { bubbles: true, cancelable: true, button: 0, clientX: r.left + 4, clientY: r.top + r.height / 2 };
             block.dispatchEvent(new PointerEvent('pointerdown', { ...point, buttons: 1, pointerType: 'mouse', isPrimary: true }));
             block.dispatchEvent(new PointerEvent('pointerup', { ...point, pointerType: 'mouse', isPrimary: true }));
             block.dispatchEvent(new MouseEvent('click', point));
-            await new Promise(r => setTimeout(r, 30));
-            return !!document.querySelector('[data-role="block-editor"]') && document.getElementById('source').hidden;
-            """) as? Bool == true
+            box.click();
+            const range = document.createRange(); range.selectNodeContents(block.querySelector('p'));
+            getSelection().removeAllRanges(); getSelection().addRange(range);
+            for (const key of ['x', 'Backspace', 'Enter']) block.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+            document.execCommand('insertText', false, 'typed');
+            document.execCommand('delete');
+            const data = new DataTransfer(); data.setData('text/plain', 'pasted');
+            block.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+            block.dispatchEvent(new ClipboardEvent('cut', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }));
+            await new Promise(r => setTimeout(r, 50));
+            block.dispatchEvent(new MouseEvent('contextmenu', { ...point, button: 2 }));
+            const menu = document.querySelector('[data-role="context-menu"]');
+            const items = menu.hidden ? [] : [...menu.querySelectorAll('.item')].map(i => i.dataset.id);
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            return [!!document.querySelector('[data-role="document"] [contenteditable]'), document.getElementById('app').dataset.surface ?? '', box.checked, items];
+            """) as? [Any] ?? []
+            await model.sendCommand("undo")
+            await model.sendCommand("redo")
+            let exact = Data(model.source.utf8) == Data(source.utf8)
+            let items = gestures.count == 4 ? gestures[3] as? [String] ?? [] : []
+            let readOnly = gestures.count == 4 && gestures[0] as? Bool == false && gestures[1] as? String == "read" && gestures[2] as? Bool == false
+            let editing: Set<String> = ["cut", "paste", "bold", "italic", "code", "link", "heading", "bodyText", "bulletList", "numberedList", "taskList", "quote", "toggleLock", "editSelection", "editHere"]
+            let menuOK = items.contains("editInSource") && items.filter { $0 == "editInSource" }.count == 1 && editing.isDisjoint(with: items)
+            let menuOpens = await js(model, """
+            const block = [...document.querySelectorAll('[data-role="document"] [data-block]')].find(b => b.textContent.includes('A paragraph'));
+            const r = block.getBoundingClientRect();
+            getSelection().removeAllRanges();
+            block.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 4, clientY: r.top + r.height / 2 }));
+            document.querySelector('[data-role="context-menu"] [data-id="editInSource"]').click();
+            await new Promise(r => setTimeout(r, 50));
+            const f = document.getElementById('source-input');
+            return [document.getElementById('app').dataset.surface ?? '', f.selectionStart, f.value.indexOf('A paragraph')];
+            """) as? [Any] ?? []
+            await closeSource(model)
+            _ = await js(model, "document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', metaKey: true, bubbles: true, cancelable: true })); return true;")
+            let keyOpens = await wait(seconds: 3) { await surfaceShown(model) == "source" }
             await model.close()
-            let pass = withheld && controls.count == 4 && controls[0] as? Bool == true && controls[1] as? Bool == false
-                && controls[2] as? Bool == false && controls[3] as? String == "" && opened
-            return .init(name: name, pass: pass, detail: "capability withheld \(withheld); [Edit, Read and Source switch, Save, surface] \(controls); Writing click opened the block editor, Source hidden \(opened)")
+            let opensAt = menuOpens.count == 3 && menuOpens[0] as? String == "source" && menuOpens[1] as? Int == menuOpens[2] as? Int
+            let pass = readOnly && exact && menuOK && opensAt && keyOpens
+            return .init(name: name, pass: pass, detail: "[editable element, surface, task box checked, menu] after click, keys, typing, paste, cut: \(gestures); source unchanged after Undo and Redo: \(exact); one Edit in Source and no edit item: \(menuOK); Edit in Source opens Source at the passage [surface, caret, passage]: \(menuOpens); Command-E opens Source: \(keyOpens)")
+        } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
+    }
+
+    /// A page and an executable from different installs refuse each other's envelopes. The page
+    /// shows one sentence in place of the reader, and the native shell answers a page envelope of
+    /// another version with the same sentence.
+    func otherVersionRefused(images: URL?, keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "other-envelope-version-refused"
+        let sentence = "The reader was updated. Close this pane, or quit Markdown Reader, and open it again."
+        do {
+            let model = try await openFile("version.md", "# Version\n\nA paragraph.\n", keep: &keep)
+            try CheckRunner.requireReady(model)
+            let native = await js(model, "return await window.webkit.messageHandlers.reader.postMessage({ v: 1, type: 'ready' });") as? [String: Any] ?? [:]
+            let nativeOK = native["ok"] as? Bool == false && native["error"] as? String == sentence
+                && native["v"] as? Int == ReaderBridgeCodec.envelopeVersion
+            let accepted = await js(model, "return reader.receive({ v: 1, type: 'notice', tone: 'info', text: 'Another version', actions: [] });") as? Bool
+            let shown = await js(model, """
+            const main = document.querySelector('[data-role="version-refused"]');
+            return [main?.textContent ?? '', !!document.getElementById('app'), main?.getAttribute('role') ?? ''];
+            """) as? [Any] ?? []
+            let after = await js(model, "return reader.receive({ v: 2, type: 'notice', tone: 'info', text: 'Current', actions: [] });") as? Bool
+            let pass = nativeOK && accepted == false && shown.count == 3 && shown[0] as? String == sentence
+                && shown[1] as? Bool == false && shown[2] as? String == "alert" && after == false
+            let image = await capture(model, images, "refusal-light")
+            await model.close()
+            return .init(name: name, pass: pass, detail: "native reply to a page envelope v1: \(native); page took the v1 envelope: \(accepted.map(String.init) ?? "nil"); page shows [text, reader left, role]: \(shown); later current envelope taken: \(after.map(String.init) ?? "nil")\(image.isEmpty ? "" : "; image \(image)")")
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 
     /// Edit on a Read selection across two blocks opens Source with that exact passage selected;
     /// Replace all there is exact, and Escape closes find, then Source, back to Read.
-    func readingEdits(keep: inout [NSWindow]) async -> Verification.Check {
-        let name = "reading-edits-restore-lock"
+    func readEditOpensSource(keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "read-edit-opens-source"
         do {
             let original = "# Reading edits\n\nİx x first paragraph.\n\nA second paragraph.\n"
             let file = workspace.appendingPathComponent("reading-edits.md")
@@ -548,7 +582,7 @@ struct Context {
             const edit = document.querySelector('[data-open] .selection-edit');
             if (!edit) return false;
             edit.click();
-            return !document.querySelector('[data-role="block-editor"]');
+            return !document.querySelector('[data-role="document"] [contenteditable]');
             """) as? Bool == true
             let inSource = await wait(seconds: 3) { await surfaceShown(model) == "source" }
             let passage = await sourceField(model).selected
@@ -563,7 +597,7 @@ struct Context {
             await model.close()
             let pass = selected && inSource && passage == "x x first paragraph.\n\nA se" && replaced && mirrored && findClosedFirst && read && reading
             return .init(name: name, pass: pass,
-                         detail: "cross-block Edit opened no block \(selected), opened Source \(inSource) with \(passage.debugDescription) selected; Replace all clicked: \(replaced); exact replacement: \(mirrored); Escape closed find first \(findClosedFirst), then Source \(read); final lock Reading: \(reading)")
+                         detail: "cross-block Edit made nothing in Read editable \(selected), opened Source \(inSource) with \(passage.debugDescription) selected; Replace all clicked: \(replaced); exact replacement: \(mirrored); Escape closed find first \(findClosedFirst), then Source \(read); page reports Read: \(reading)")
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 
@@ -789,10 +823,10 @@ struct Context {
             _ = await js(model, escape)
             let returnedOnce = await wait(seconds: 3) { returned == 1 }
             let order = first?["menu"] as? Bool == false && first?["block"] as? Bool == true && second?["block"] as? Bool == false
-            for _ in 0..<3 { _ = try await model.sendEnvelope(["v": 1, "type": "notice", "tone": "warn", "text": "Repeated notice", "actions": []]) }
+            for _ in 0..<3 { _ = try await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "notice", "tone": "warn", "text": "Repeated notice", "actions": []]) }
             let repeated = await js(model, "return [...document.querySelectorAll('[data-role=\"notice\"]')].map(n => n.textContent.trim());") as? [String] ?? []
-            for index in 1...4 { _ = try await model.sendEnvelope(["v": 1, "type": "notice", "tone": "info", "text": "Notice \(index)", "actions": []]) }
-            _ = try await model.sendEnvelope(["v": 1, "type": "notice", "tone": "warn", "text": "Repeated notice", "actions": []])
+            for index in 1...4 { _ = try await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "notice", "tone": "info", "text": "Notice \(index)", "actions": []]) }
+            _ = try await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "notice", "tone": "warn", "text": "Repeated notice", "actions": []])
             let notices = await js(model, "return [...document.querySelectorAll('[data-role=\"notice\"]')].map(n => n.textContent.trim());") as? [String] ?? []
             let collapsed = repeated.count == 1 && repeated.first?.contains("×3") == true
                 && notices.count == 3 && notices.filter { $0.contains("Repeated notice") }.count == 1
@@ -955,9 +989,9 @@ struct Context {
             func answer(_ index: Int, _ text: String) async throws {
                 let prompt = prompts[index]
                 for state in ["sent", "working"] {
-                    _ = try await model.sendEnvelope(["v": 1, "type": "promptState", "requestId": prompt.request, "threadId": prompt.thread, "state": state])
+                    _ = try await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "promptState", "requestId": prompt.request, "threadId": prompt.thread, "state": state])
                 }
-                _ = try await model.sendEnvelope(["v": 1, "type": "promptState", "requestId": prompt.request, "threadId": prompt.thread, "state": "answered", "detail": text])
+                _ = try await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "promptState", "requestId": prompt.request, "threadId": prompt.thread, "state": "answered", "detail": text])
             }
             let opened = await js(model, """
             document.getElementById('b-ask').click();
@@ -1209,7 +1243,7 @@ struct Context {
             }
             let reply = "Both batch comments are addressed."
             if sent, deferred, prompts.count == 1, let request = prompt["requestId"] as? String, let thread = prompt["threadId"] as? String {
-                _ = try await model.sendEnvelope(["v": 1, "type": "promptState", "requestId": request, "threadId": thread, "state": "answered", "detail": reply])
+                _ = try await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "promptState", "requestId": request, "threadId": thread, "state": "answered", "detail": reply])
             }
             let answered = await js(model, """
             const card = document.querySelector('.ask-card[data-open]');
@@ -1251,7 +1285,7 @@ struct Context {
             keep.append(window)
             await model.open(origin: nil)
             try await CheckRunner.preparePageForCheck(model)
-            await model.sendCommand("toggleLock", args: ["lock": "reading"])
+            await model.sendCommand("showSource", args: ["shown": false])
             window.makeFirstResponder(model.page.webView)
             let view = model.page.webView
             func key(_ code: UInt16, _ characters: String, flags: NSEvent.ModifierFlags = []) async {
@@ -1329,7 +1363,7 @@ struct Context {
                 _ = await wait(seconds: 2) { prompts.count == count }
                 guard prompts.count == count, let request = prompts[count - 1]["requestId"] as? String,
                       let thread = prompts[count - 1]["threadId"] as? String else { return }
-                _ = try await model.sendEnvelope(["v": 1, "type": "promptState", "requestId": request, "threadId": thread, "state": "answered", "detail": reply])
+                _ = try await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "promptState", "requestId": request, "threadId": thread, "state": "answered", "detail": reply])
             }
             // Command-D opens the card about the selected passage; the question is sent and answered.
             let first = await ask("about this sentence", message: "Is this sentence needed?", button: ".ask-primary")
@@ -1427,7 +1461,7 @@ struct Context {
             let sourceOpen = await openSource(model)
             let inField = await sourceRect(model, "word here")
             if inField.count == 4 { await click([inField[0] + 4, (inField[1] + inField[3]) / 2]) }
-            let sourceClick = await js(model, "return [document.getElementById('app').dataset.surface === 'source', !!document.querySelector('.ask-card[data-open]'), !!document.querySelector('[data-role=\"block-editor\"]')];") as? [Bool] ?? []
+            let sourceClick = await js(model, "return [document.getElementById('app').dataset.surface === 'source', !!document.querySelector('.ask-card[data-open]'), !!document.querySelector('[data-role=\"document\"] [contenteditable]')];") as? [Bool] ?? []
             await model.close()
             let commandOK = first.selected && first.done && first.card.count == 6 && first.card[1] == "about this sentence" && first.card[3] == "true"
             let questionOK = located && closedQuestion && askedMarks == ["about this sentence"]
@@ -1545,7 +1579,7 @@ struct Context {
             let landedA = await wait(seconds: 3) { (await js(model, "return [...document.querySelectorAll('[data-role=\"notice\"]')].some(n => n.textContent.includes('The agent changed') && n.textContent.includes('Show changes') && n.textContent.includes('Undo'));") as? Bool) == true }
             // (b) A held refusal while the request works, then the request ends, then Let it.
             if let first = prompts.first {
-                _ = try await model.sendEnvelope(["v": 1, "type": "promptState", "requestId": first.request, "threadId": first.thread, "state": "working"])
+                _ = try await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "promptState", "requestId": first.request, "threadId": first.thread, "state": "working"])
             }
             let typedB = await openAndType("Other passage.")
             // The person's typing settles first: while the page still applies it, the agent gets a plain
@@ -1556,7 +1590,7 @@ struct Context {
             let heldB = await apply("Other passage. Note", "Other passage changed.")
             let noticeB = await wait(seconds: 3) { (await js(model, "return [...document.querySelectorAll('[data-role=\"notice\"]')].some(n => n.textContent.includes('The agent wants to change this passage'));") as? Bool) == true }
             if let first = prompts.first {
-                _ = try await model.sendEnvelope(["v": 1, "type": "promptState", "requestId": first.request, "threadId": first.thread, "state": "answered", "detail": "No change applied: the passage is open."])
+                _ = try await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "promptState", "requestId": first.request, "threadId": first.thread, "state": "answered", "detail": "No change applied: the passage is open."])
             }
             let pressed = await js(model, """
             const notice = [...document.querySelectorAll('[data-role="notice"]')].find(n => n.textContent.includes('The agent wants to change this passage'));
@@ -1586,7 +1620,7 @@ struct Context {
             keep.append(CheckRunner.offscreenWindow(page: model.page, width: 452, height: 700))
             await model.open(origin: nil)
             try await CheckRunner.preparePageForCheck(model)
-            await model.sendCommand("toggleLock", args: ["lock": "writing"])
+            await model.sendCommand("showSource", args: ["shown": true])
             let size = await js(model, """
             await new Promise(r => setTimeout(r, 50));
             const status = document.querySelector('[data-role="status"]');
@@ -1943,7 +1977,7 @@ struct Context {
                 model.page.webView.willOpenMenu(menu, with: event)
                 let nativeEmpty = menu.items.isEmpty
                 CheckRunner.checkPasteboard.clearContents()
-                await model.sendCommand("toggleLock", args: ["lock": "reading"])
+                await model.sendCommand("showSource", args: ["shown": false])
                 let probe = """
                 globalThis.menuProbe = (selector, text, at) => {
                   const scope = document.querySelector(selector);
@@ -1988,7 +2022,7 @@ struct Context {
                 // Reading with a selection.
                 _ = await js(model, "selectText('beta gamma'); await new Promise(r => setTimeout(r, 120)); return true;")
                 let readingSelection = await probeAt("[data-role=\"document\"]", text: "beta gamma")
-                let readingOK = items(readingSelection).first == "ask" && items(readingSelection).contains("copy") && items(readingSelection).contains("copyPassage") && items(readingSelection).contains("editSelection") && readingSelection["strip"] as? Bool == false
+                let readingOK = items(readingSelection).first == "ask" && items(readingSelection).contains("copy") && items(readingSelection).contains("copyPassage") && items(readingSelection).contains("editInSource") && !items(readingSelection).contains("cut") && !items(readingSelection).contains("paste") && readingSelection["strip"] as? Bool == false
                 // Keyboard: Down to Ask, Down to Copy, Return copies the selection through the host.
                 _ = await js(model, "for (const key of ['ArrowDown', 'ArrowDown', 'Enter']) window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); await new Promise(r => setTimeout(r, 80)); return true;")
                 let copied = await wait(seconds: 2) { CheckRunner.checkPasteboard.string(forType: .string) == "beta gamma" }
@@ -2073,7 +2107,7 @@ struct Context {
             }
             defer { observers.forEach(NotificationCenter.default.removeObserver) }
             try await prepareActiveDraft(editor, on: model, source: source)
-            await model.sendCommand("toggleLock", args: ["lock": "reading"])
+            await model.sendCommand("showSource", args: ["shown": false])
             window.makeFirstResponder(model.page.webView)
             let view = model.page.webView
             func key(_ code: UInt16, _ characters: String, flags: NSEvent.ModifierFlags = []) async {
@@ -2291,7 +2325,7 @@ struct Context {
             let window = CheckRunner.offscreenWindow(page: model.page, width: 775, height: 880, focused: true)
             keep.append(window)
             try await prepareActiveDraft(editor, on: model, source: source)
-            await model.sendCommand("toggleLock", args: ["lock": "reading"])
+            await model.sendCommand("showSource", args: ["shown": false])
             window.makeFirstResponder(model.page.webView)
             let view = model.page.webView
             func click(_ x: Double, _ y: Double, down: NSEvent.EventType, up: NSEvent.EventType, count: Int = 1) async {
@@ -2926,7 +2960,7 @@ struct Context {
     }
     const outline = document.getElementById('outline'), outlineBox = shown(outline);
     if (outlineBox && getComputedStyle(outline).position !== 'absolute' && outlineBox.top < barBox.bottom - 0.5) out.push('the docked outline reaches behind the bar');
-    const floating = document.querySelectorAll('[popover]:popover-open, dialog[open], #askcard[data-open], #seltools[data-open], .context-menu, #toast:not([hidden]), #linkcard:not([hidden]), #jumps > *, #notices > *');
+    const floating = document.querySelectorAll('[popover]:popover-open, dialog[open], #askcard[data-open], #seltools[data-open], .context-menu, #toast:not([hidden]), #jumps > *, #notices > *');
     for (const e of floating) {
       const r = shown(e);
       if (r && !inside(r, { left: 0, top: 0, right: vw, bottom: vh })) out.push('leaves the window: ' + label(e) + ' ' + [r.left, r.top, r.right, r.bottom].map(Math.round).join(','));
@@ -3007,13 +3041,13 @@ struct Context {
                 }
                 await model.sendCommand("find", args: ["query": "passage"])
                 await probe(size, "find")
-                await model.sendCommand("toggleLock", args: ["lock": "writing"])
+                await model.sendCommand("showSource", args: ["shown": true])
                 await probe(size, "writing with find")
                 _ = await js(model, "document.querySelector('[aria-label=\"Replace\"]')?.click(); return true;")
                 await probe(size, "writing with replace")
                 _ = await js(model, "document.querySelector('[aria-label=\"Replace\"]')?.click(); document.querySelector('[aria-label=\"Close find\"]')?.click(); return true;")
                 await probe(size, "writing")
-                await model.sendCommand("toggleLock", args: ["lock": "reading"])
+                await model.sendCommand("showSource", args: ["shown": false])
             }
             await model.close()
             if findings.isEmpty {
@@ -3115,8 +3149,8 @@ struct Context {
                 """) as? [Any] ?? []
             let keyed = keys.count == 5 && keys[0] as? String == "YAML / TOML" && keys[1] as? Bool == false && keys[2] as? String == "text"
                 && keys[3] as? Bool == true && keys[4] as? Int == 0
-            // Edit Here on a rendered view opens Source with the caret at the start of its block; a
-            // click on the view in Read opens nothing; Escape returns to Read.
+            // Edit in Source on a rendered view opens Source with the caret at the start of its block;
+            // a click on the view in Read opens nothing; Escape returns to Read.
             let showRendered = "document.querySelectorAll('figure.code')[1].querySelector('[data-role=\"code-show-rendered\"]').click(); return true;"
             _ = await js(model, showRendered)
             _ = await wait(seconds: 3) { (await js(model, "return document.querySelectorAll('figure.code')[1].hasAttribute('data-rendered');") as? Bool) == true }
@@ -3125,12 +3159,12 @@ struct Context {
                 const p = document.querySelector('[data-role="code-rendered"] p'), r = p.getBoundingClientRect();
                 p.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, clientX: r.left + 4, clientY: r.top + r.height / 2 }));
                 await new Promise(r => setTimeout(r, 100));
-                return [document.getElementById('app').dataset.surface ?? '', !!document.querySelector('[data-role="block-editor"]')];
+                return [document.getElementById('app').dataset.surface ?? '', !!document.querySelector('[data-role="document"] [contenteditable]')];
                 """) as? [Any] ?? []
             _ = await js(model, """
                 const p = document.querySelector('[data-role="code-rendered"] p'), r = p.getBoundingClientRect();
                 p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 4, clientY: r.top + r.height / 2 }));
-                document.querySelector('[data-role="context-menu"] [data-id="editHere"]').click();
+                document.querySelector('[data-role="context-menu"] [data-id="editInSource"]').click();
                 return true;
                 """)
             let sourceOpened = await wait(seconds: 3) { await surfaceShown(model) == "source" }
@@ -3141,7 +3175,7 @@ struct Context {
                 && sourceOpened && menuOpen.count == 3 && menuOpen[2] > 0 && menuOpen[0] == menuOpen[2] && menuOpen[1] == menuOpen[2] && backToReading
             let pass = syntax && plain == 0 && switcher == [true, false] && rendered && linkRefused && copied && cleanCopy && label?.count == 0 && found?.count == 1
                 && revealed && keyed && edits && model.snapshot?.source == source
-            return .init(name: name, pass: pass, detail: "chosen syntax: \(chosen); plain spans: \(plain ?? -1); view switch hidden: \(switcher); rendered: \(view); link refused: \(linkRefused); copy exact: \(copied); selected text \(selected.debugDescription); find of a label: \(label?.count ?? -1); find count: \(found?.count ?? -1); source revealed: \(revealed); menu keys: \(keys); click in Read [surface, block editor]: \(clickedOpen); Edit Here opened Source \(sourceOpened) [caret start, end, block start]: \(menuOpen); Escape back to Read: \(backToReading)")
+            return .init(name: name, pass: pass, detail: "chosen syntax: \(chosen); plain spans: \(plain ?? -1); view switch hidden: \(switcher); rendered: \(view); link refused: \(linkRefused); copy exact: \(copied); selected text \(selected.debugDescription); find of a label: \(label?.count ?? -1); find count: \(found?.count ?? -1); source revealed: \(revealed); menu keys: \(keys); click in Read [surface, editable element]: \(clickedOpen); Edit in Source opened Source \(sourceOpened) [caret start, end, block start]: \(menuOpen); Escape back to Read: \(backToReading)")
         } catch {
             return .init(name: name, pass: false, detail: String(describing: error))
         }

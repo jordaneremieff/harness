@@ -2,7 +2,7 @@
 	const api = (globalThis as unknown as { reader: ReaderCoreAPI }).reader;
 	const { element: el, button, get } = api.uiDOM;
 	api.createNavigation = (ctx) => {
-		const { app, page, doc, controller, editor } = ctx,
+		const { app, page, doc, controller, reading } = ctx,
 			toc = get("#outline");
 		const filter = el("input", {
 			placeholder: "Filter headings",
@@ -100,7 +100,7 @@
 			return blockElements.get(start) ?? [...blockElements.values()].find((node) => Number(node.dataset.end) >= start);
 		}
 		function overlayBody() {
-			return get("#overlay").querySelector<HTMLElement>(".review-doc,.source-text");
+			return get("#overlay").querySelector<HTMLElement>(".review-doc");
 		}
 		function overlayMatches(query: string) {
 			const root = overlayBody();
@@ -126,7 +126,7 @@
 			const range = matches[index]?.ranges?.[0];
 			if (!range) {
 				// A match of the Source field comes into view only from outside it.
-				if (ctx.source?.shown && matches[index]) ctx.source.reveal(sourceRange(matches[index]));
+				if (ctx.source.shown && matches[index]) ctx.source.reveal(sourceRange(matches[index]));
 				return;
 			}
 			if (overlayBody()) return;
@@ -220,14 +220,14 @@
 		function revealMatch() {
 			const range = matches[index]?.ranges?.[0];
 			if (range) findScroll(range);
-			else ctx.source?.reveal(sourceRange(matches[index]), { centre: true });
+			else ctx.source.reveal(sourceRange(matches[index]), { centre: true });
 		}
 		// The Source field has no text nodes: its matches are marks of the highlight layer.
 		function paintSourceMatches() {
-			const shown = !!ctx.source?.shown;
-			editor.highlight("find", shown ? [] : matches.flatMap((m) => m.ranges ?? []));
-			editor.highlight("find-current", shown ? [] : (matches[index]?.ranges ?? []));
-			if (shown) ctx.source?.markFind(asSource(matches), currentSource(matches[index]));
+			const shown = ctx.source.shown;
+			reading.highlight("find", shown ? [] : matches.flatMap((m) => m.ranges ?? []));
+			reading.highlight("find-current", shown ? [] : (matches[index]?.ranges ?? []));
+			if (shown) ctx.source.markFind(asSource(matches), currentSource(matches[index]));
 		}
 		function paintFind(scroll = false) {
 			paintSourceMatches();
@@ -240,8 +240,8 @@
 		// The matches of the query in the text on screen: a view, the Source field, or the page.
 		function currentMatches(query: string): Match[] {
 			if (overlayBody()) return overlayMatches(query);
-			if (ctx.source?.shown) return ctx.source.find(query);
-			return editor.find(query);
+			if (ctx.source.shown) return ctx.source.find(query);
+			return reading.find(query);
 		}
 		function setWidth(width: number, save = true) {
 			const value = Math.min(460, Math.max(120, width));
@@ -297,55 +297,28 @@
 			const shown = narrow() ? app.dataset.sheet === "open" : app.dataset.outline !== "closed";
 			get("#b-outline").setAttribute("aria-pressed", String(shown));
 		}
-		function sourceEdit(match: Match, source: string): ReaderEdit | null {
-			let start: number | null, end: number | null;
-			if (match.sourceStart !== undefined) {
-				start = match.sourceStart;
-				end = match.sourceEnd ?? match.sourceStart;
-			} else return blockEdit(match, source);
-			if (start == null || end == null) return null;
-			return { start, end, text: replacement.value, expected: source.slice(start, end) };
-		}
-		function blockEdit(match: Match, source: string): ReaderEdit | null {
-			const b = controller.blocks.find((b) => b.key === match.key);
-			if (!b) return null;
-			const node = block(b.start);
-			if (!node) return null;
-			let start: number | null, end: number | null;
-			if (controller.doc?.active?.blockId === b.key) {
-				const map = new api.exact.LineMap(source.slice(b.start, b.end));
-				start = b.start + map.toSource(match.start);
-				end = b.start + map.toSource(match.end);
-			} else {
-				const map = api.sourceModel.map(b, source, node);
-				start = map.boundaries[match.start];
-				end = map.boundaries[match.end];
-			}
-			if (start == null || end == null) return null;
-			return { start, end, text: replacement.value, expected: source.slice(start, end) };
-		}
+		// Source finds the matches of the replacement, each with its exact source range.
 		function replacementEdits(source: string) {
-			const edits: ReaderEdit[] = [];
-			for (const match of matches) {
-				const edit = sourceEdit(match, source);
-				if (!edit) {
-					ctx.notice("The rendered match has no exact source range. Open its block to replace it.", "warn");
-					return null;
-				}
-				edits.push(edit);
-			}
-			return edits;
+			return matches.flatMap((match): ReaderEdit[] => {
+				if (match.sourceStart === undefined) return [];
+				const start = match.sourceStart,
+					end = match.sourceEnd ?? start;
+				return [{ start, end, text: replacement.value, expected: source.slice(start, end) }];
+			});
+		}
+		function inSource() {
+			if (ctx.source.shown) return true;
+			ctx.command("showSource");
+			if (!ctx.source.shown) return false;
+			nav.refreshFind();
+			return true;
 		}
 		function applyReplacement(doc: ReaderExactDocument, edits: ReaderEdit[]) {
-			if (!editor.close()) return null;
-			const returnToReading = controller.lock === "reading";
-			controller.setLock("writing");
 			doc.seal();
 			try {
 				return controller.change(edits);
 			} finally {
 				doc.seal();
-				if (returnToReading) controller.setLock("reading");
 			}
 		}
 		function outlineSettings(patch: Record<string, unknown>) {
@@ -374,17 +347,17 @@
 			},
 			updateCurrent() {
 				// In Source, a heading has the position of its first character in the field.
-				const inSource = !!ctx.source?.shown,
+				const inSource = ctx.source.shown,
 					headings = ctx.headings(),
 					positions = headings.map((h) => ({
 						start: h.start,
 						top: inSource
-							? (ctx.source?.bounds({ start: h.start, end: h.start })?.top ?? Infinity)
+							? (ctx.source.bounds({ start: h.start, end: h.start })?.top ?? Infinity)
 							: (block(h.start)?.getBoundingClientRect().top ?? Infinity),
 					}));
 				const at = api.uiLogic.currentHeading(
 						positions,
-						inSource ? (ctx.source?.viewTop() ?? 0) : page.getBoundingClientRect().top + 74,
+						inSource ? (ctx.source.viewTop() ?? 0) : page.getBoundingClientRect().top + 74,
 					),
 					start = headings[at]?.start;
 				for (const row of rows.querySelectorAll<HTMLElement>("[data-heading-start]")) {
@@ -408,7 +381,7 @@
 				if (args.replace && !app.dataset.overlay) app.setAttribute("data-replace", "");
 				if (typeof args.query === "string") field.value = args.query;
 				else {
-					const selection = editor.selection();
+					const selection = reading.selection();
 					if (selection && selection.text.length < 80 && !selection.text.includes("\n")) field.value = selection.text;
 				}
 				nav.refreshFind();
@@ -420,9 +393,9 @@
 				findOpen = false;
 				app.removeAttribute("data-find");
 				app.removeAttribute("data-replace");
-				editor.highlight("find", []);
-				editor.highlight("find-current", []);
-				ctx.source?.markFind([], null);
+				reading.highlight("find", []);
+				reading.highlight("find-current", []);
+				ctx.source.markFind([], null);
 				hitCounts();
 				publishFind();
 				return true;
@@ -442,15 +415,16 @@
 				index = Math.min(index, Math.max(0, matches.length - 1));
 				paintFind();
 			},
+			// Read takes no edit: a replacement opens Source, and Source replaces the matches.
 			replace() {
-				if (!controller.doc || app.dataset.overlay) return;
+				if (!controller.doc || app.dataset.overlay || !inSource()) return;
 				const edits = replacementEdits(controller.doc.source);
 				if (!edits?.length) return;
 				if (applyReplacement(controller.doc, edits)?.status === "ok")
 					ctx.toast(`Replaced ${edits.length} ${edits.length === 1 ? "match" : "matches"}`);
 			},
 			jump(start) {
-				if (ctx.source?.shown) {
+				if (ctx.source.shown) {
 					saveJump();
 					ctx.source.reveal({ start, end: start }, { centre: true });
 					nav.updateCurrent();

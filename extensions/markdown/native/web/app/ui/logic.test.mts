@@ -8,8 +8,8 @@ import { runInNewContext } from "node:vm";
 const reader = {} as ReaderCoreAPI;
 runInNewContext(stripTypeScriptTypes(readFileSync(new URL("./logic.ts", import.meta.url), "utf8")), { reader });
 const logic = reader.uiLogic;
-const key = (key: string, writing = false, extra: Partial<ReaderKey> = {}, input = false) =>
-	logic.keyCommand({ key, metaKey: true, ...extra }, { writing, input });
+const key = (key: string, extra: Partial<ReaderKey> = {}, input = false) =>
+	logic.keyCommand({ key, metaKey: true, ...extra }, { input });
 
 function rootView(source: string): ReaderPassageView {
 	return { blocks: [{ key: "p", start: 0, end: source.length, type: "paragraph" }] };
@@ -233,7 +233,8 @@ test("the mirrored Mac keys select one command for each context", () => {
 	for (const [keyName, name] of [
 		["f", "find"],
 		["o", "open"],
-		["e", "toggleLock"],
+		["e", "showSource"],
+		["s", "save"],
 		["g", "findNext"],
 		["=", "zoomIn"],
 		["-", "zoomOut"],
@@ -242,38 +243,37 @@ test("the mirrored Mac keys select one command for each context", () => {
 		["]", "forward"],
 	])
 		assert.equal(key(keyName)?.name, name);
-	assert.equal(key("g", false, { shiftKey: true })?.name, "findPrevious");
-	assert.equal(key("f", false, { altKey: true })?.name, "replace");
-	assert.equal(key("s", false, { ctrlKey: true })?.name, "toggleOutline");
+	assert.equal(key("g", { shiftKey: true })?.name, "findPrevious");
+	assert.equal(key("f", { altKey: true })?.name, "replace");
+	assert.equal(key("s", { ctrlKey: true })?.name, "toggleOutline");
 	assert.equal(key("d")?.name, "askSelection");
-	assert.equal(key("d", true)?.name, "askSelection");
-	assert.equal(key("d", false, {}, true)?.name, "askSelection");
-	assert.equal(key("m", false, { shiftKey: true }), null);
-	assert.equal(key("m", false, { altKey: true })?.name, "askDocument");
-	assert.equal(key("c", false, { shiftKey: true })?.name, "copyMarkdown");
-	assert.equal(key("c", false, { altKey: true })?.name, "copyPassage");
+	assert.equal(key("d")?.name, "askSelection");
+	assert.equal(key("d", {}, true)?.name, "askSelection");
+	assert.equal(key("m", { shiftKey: true }), null);
+	assert.equal(key("m", { altKey: true })?.name, "askDocument");
+	assert.equal(key("c", { shiftKey: true })?.name, "copyMarkdown");
+	assert.equal(key("c", { altKey: true })?.name, "copyPassage");
 });
 
-test("writing format shortcuts do not displace reading navigation", () => {
+test("Read keeps the navigation keys and has no format keys", () => {
 	assert.equal(key("i")?.name, "showDetails");
-	assert.equal(key("i", true)?.args?.command, "italic");
 	assert.equal(key("k")?.name, "open");
-	assert.equal(key("k", true)?.args?.command, "link");
-	assert.equal(key("k", true, { shiftKey: true })?.args?.command, "code");
-	assert.equal(key("b", true)?.args?.command, "bold");
+	assert.equal(key("k", { shiftKey: true }), null);
+	assert.equal(key("b"), null);
+	assert.equal(key("u", { altKey: true })?.name, "showSource");
 });
 
 test("composition and ordinary text controls retain their editing keys", () => {
-	assert.equal(key("f", true, { isComposing: true }), null);
-	assert.equal(key("z", true, {}, true)?.name, "undo");
-	assert.equal(key("z", false, { shiftKey: true }, true)?.name, "redo");
-	assert.equal(key("a", true, {}, true)?.name, "selectAll");
-	assert.equal(key("z", false, { isComposing: true }, true), null);
-	assert.equal(key("i", true, {}, true), null);
-	assert.equal(key("k", true, {}, true), null);
-	assert.equal(key("f", false, {}, true)?.name, "find");
+	assert.equal(key("f", { isComposing: true }), null);
+	assert.equal(key("z", {}, true)?.name, "undo");
+	assert.equal(key("z", { shiftKey: true }, true)?.name, "redo");
+	assert.equal(key("a", {}, true)?.name, "selectAll");
+	assert.equal(key("z", { isComposing: true }, true), null);
+	assert.equal(key("i", {}, true), null);
+	assert.equal(key("k", {}, true), null);
+	assert.equal(key("f", {}, true)?.name, "find");
 	assert.equal(key("q"), null);
-	assert.equal(key("x", false, { metaKey: false }), null);
+	assert.equal(key("x", { metaKey: false }), null);
 });
 
 test("text zoom follows host steps and resets to the base size", () => {
@@ -455,12 +455,8 @@ test("the ask card covers its anchor rather than crowding out its controls", () 
 
 const target = (partial: Partial<ReaderMenuTarget>): ReaderMenuTarget => ({
 	area: "document",
-	lock: "reading",
 	selection: false,
-	selectionInOneBlock: false,
-	editor: false,
 	block: true,
-	heading: false,
 	image: false,
 	imageAlt: false,
 	code: false,
@@ -472,65 +468,16 @@ const target = (partial: Partial<ReaderMenuTarget>): ReaderMenuTarget => ({
 const ids = (t: ReaderMenuTarget) =>
 	Array.from(logic.contextMenuItems(t), (e) => (e.separator ? "|" : e.enabled ? e.id : `(${e.id})`));
 
-test("the context menu offers the actions that apply where the person clicks", () => {
-	assert.deepEqual(ids(target({ selection: true, selectionInOneBlock: true })), [
-		"ask",
-		"|",
-		"copy",
-		"copyPassage",
-		"|",
-		"editSelection",
-		"find",
-		"toggleLock",
-	]);
-	assert.deepEqual(ids(target({})), ["askDocument", "|", "editHere", "find", "toggleLock"]);
+test("the context menu offers reading actions and one edit item that opens Source", () => {
+	assert.deepEqual(ids(target({ selection: true })), ["ask", "|", "copy", "copyPassage", "|", "find", "editInSource"]);
+	assert.deepEqual(ids(target({})), ["askDocument", "|", "find", "editInSource"]);
+	assert.equal(logic.contextMenuItems(target({})).at(-1)?.label, "Edit in Source");
 	assert.deepEqual(ids(target({ annotation: "comment" })).slice(0, 3), ["openAnnotation", "askDocument", "|"]);
 	assert.deepEqual(
 		Array.from(logic.contextMenuItems(target({ annotation: "question", selection: true })).slice(0, 2), (e) => e.label),
 		["Open Question", "Ask about this"],
 	);
 	assert.equal(logic.contextMenuItems(target({ annotation: "comment" }))[0].label, "Open Comment");
-	assert.deepEqual(ids(target({ lock: "writing", editor: true })), [
-		"askDocument",
-		"|",
-		"(cut)",
-		"(copy)",
-		"paste",
-		"|",
-		"bold",
-		"italic",
-		"code",
-		"link",
-		"|",
-		"heading",
-		"bulletList",
-		"numberedList",
-		"taskList",
-		"quote",
-		"|",
-		"find",
-		"toggleLock",
-	]);
-	assert.deepEqual(
-		ids(target({ lock: "writing", editor: true, selection: true, selectionInOneBlock: true, heading: true })).slice(
-			0,
-			7,
-		),
-		["ask", "|", "cut", "copy", "paste", "copyPassage", "|"],
-	);
-	assert.ok(ids(target({ lock: "writing", editor: true, heading: true })).includes("bodyText"));
-	assert.deepEqual(ids(target({ lock: "writing", selection: true, selectionInOneBlock: false })), [
-		"ask",
-		"|",
-		"cut",
-		"copy",
-		"paste",
-		"copyPassage",
-		"|",
-		"editSelection",
-		"find",
-		"toggleLock",
-	]);
 	assert.deepEqual(ids(target({ link: { internal: false } })).slice(0, 5), [
 		"askDocument",
 		"|",
@@ -549,15 +496,14 @@ test("the context menu offers the actions that apply where the person clicks", (
 		"paste",
 	]);
 	assert.deepEqual(ids(target({ area: "other" })), []);
-	const keys = Object.fromEntries(
-		logic
-			.contextMenuItems(target({ lock: "writing", editor: true, selection: true, selectionInOneBlock: true }))
-			.map((e) => [e.id, e.key]),
+	const document = new Set(
+		logic.contextMenuItems(target({ selection: true, image: true, link: { internal: false } })).map((e) => e.id),
 	);
+	for (const edit of ["cut", "paste", "bold", "italic", "heading", "toggleLock", "editSelection", "editHere"])
+		assert.equal(document.has(edit), false, `Read offers no ${edit}`);
+	const keys = Object.fromEntries(logic.contextMenuItems(target({ selection: true })).map((e) => [e.id, e.key]));
 	assert.equal(keys.ask, "cmd+D");
-	assert.equal(keys.cut, "cmd+X");
-	assert.equal(keys.paste, "cmd+V");
-	assert.equal(keys.bold, "cmd+B");
+	assert.equal(keys.editInSource, "cmd+E");
 });
 
 test("the context menu opens at the pointer and stays inside the pane", () => {

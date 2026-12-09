@@ -10,7 +10,6 @@
 	interface RecordEntry {
 		id: string;
 		origin: "person" | "agent";
-		blockId: string | null;
 		group: string;
 		at: number;
 		boundary?: boolean;
@@ -21,14 +20,12 @@
 	interface Redo {
 		operationId?: string;
 		origin: "person" | "agent";
-		blockId: string | null;
 		steps: ReaderEdit[][];
 		conflict?: string;
 	}
 	interface Options {
 		threadId?: string;
 		now?: number;
-		blockId?: string | null;
 		id?: string;
 		groupMs?: number;
 		baseGeneration?: number;
@@ -126,20 +123,17 @@
 		records: RecordEntry[] = [];
 		redos: Redo[] = [];
 		listeners = new Set<(change: ReaderCoreChange) => void>();
-		active: ({ blockId: string | null } & ReaderRange) | null = null;
+		active: ReaderRange | null = null;
 		composing = false;
 		lastPerson = -Infinity;
-		personTimes = new Map<string | null, number>();
 		caretPresent = false;
 		claims = new Map<string, { ranges: ReaderRange[]; expiresAt: number }>();
 		constructor(source: string, generation = 0) {
 			this.source = source;
 			this.generation = generation;
 		}
-		setActive(blockId: string | null, range: ReaderRange | null) {
-			this.lastPerson = this.personTimes.get(blockId) ?? -Infinity;
-			// A null block ID with a range holds a passage of the whole document.
-			this.active = range ? { blockId, ...range } : null;
+		setActive(range: ReaderRange | null) {
+			this.active = range ? { ...range } : null;
 			this.caretPresent = !!range;
 		}
 		heldRange(_now = Date.now()) {
@@ -227,7 +221,6 @@
 		shouldGroup(
 			origin: "person" | "agent",
 			last: RecordEntry | undefined,
-			blockId: string | null,
 			now: number,
 			groupMs: number,
 			wordBoundary: boolean,
@@ -237,7 +230,6 @@
 				origin === "person" &&
 				!!last &&
 				!last.sealed &&
-				last.blockId === blockId &&
 				now - last.at < groupMs &&
 				!wordBoundary &&
 				!last.boundary &&
@@ -254,12 +246,7 @@
 		}
 		apply(edits: ReaderEdit[], origin: "person" | "agent", options: Options = {}) {
 			const now = options.now ?? Date.now();
-			const {
-				blockId = this.active?.blockId ?? null,
-				id = `op-${this.nextId++}`,
-				groupMs = 1000,
-				baseGeneration = this.generation,
-			} = options;
+			const { id = `op-${this.nextId++}`, groupMs = 1000, baseGeneration = this.generation } = options;
 			const refusal = this.refuseApply(edits, origin, baseGeneration, now);
 			if (refusal) return refusal;
 			const result = applyEdits(this.source, edits);
@@ -268,23 +255,21 @@
 				wordBoundary = edits.some((e) => /\s/.test(e.text + e.expected));
 			const inverse = this.inverseAfter(last);
 			const adjacent = this.adjacentTo(last, inverse, edits);
-			const grouped = this.shouldGroup(origin, last, blockId, now, groupMs, wordBoundary, adjacent);
+			const grouped = this.shouldGroup(origin, last, now, groupMs, wordBoundary, adjacent);
 			const record: RecordEntry = {
 				id,
 				origin,
-				blockId,
 				group: grouped && last ? last.group : id,
 				at: now,
 				boundary: wordBoundary,
 				edits: result.edits,
 				inverse: result.inverse,
 			};
-			this.redos = this.redos.filter((g) => !(origin === "person" && g.blockId === blockId));
+			if (origin === "person") this.redos = [];
 			this.rebaseRedos(result.edits);
 			this.records.push(record);
 			if (origin === "person") {
 				this.lastPerson = now;
-				this.personTimes.set(blockId, now);
 			}
 			this.publish(result, origin, id, null, options.threadId);
 			return { status: "ok", id, ...result };
@@ -340,8 +325,8 @@
 			}
 			return { status: "ok", events };
 		}
-		undo(blockId: string | null = this.active?.blockId ?? null) {
-			const target = this.records.findLast((r) => blockId === null || (r.origin === "person" && r.blockId === blockId));
+		undo() {
+			const target = this.records.at(-1);
 			if (!target) return null;
 			const members = this.records.filter((r) => r.group === target.group),
 				r = this.undoIds(
@@ -354,7 +339,6 @@
 				this.redos.push({
 					...(target.origin === "agent" ? { operationId: target.id } : {}),
 					origin: target.origin,
-					blockId: target.blockId,
 					steps: r.events
 						.slice()
 						.reverse()
@@ -367,8 +351,8 @@
 			if (r?.origin !== "agent") return { status: "refused", reason: "No applied agent operation has that ID." };
 			return this.undoIds([id]);
 		}
-		redo(blockId: string | null = this.active?.blockId ?? null) {
-			const i = this.redos.findLastIndex((g) => blockId === null || (g.origin === "person" && g.blockId === blockId));
+		redo() {
+			const i = this.redos.length - 1;
 			if (i < 0) return null;
 			const g = this.redos[i];
 			if (g.conflict) return { status: "refused", reason: g.conflict };
@@ -392,7 +376,6 @@
 					id,
 					group,
 					origin: g.origin,
-					blockId: g.blockId,
 					at: 0,
 					sealed: true,
 					edits: r.edits,

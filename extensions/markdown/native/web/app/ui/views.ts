@@ -356,10 +356,6 @@
 		}
 		async function content(view: string, args: Record<string, unknown>) {
 			const body = el("div", { class: `overlay-body ${view}-view` });
-			if (view === "source") {
-				body.append(el("pre", { class: "source-text" }, controller.doc?.source ?? ""));
-				return body;
-			}
 			if (view === "library") {
 				void libraryView(body, args.collection);
 				return body;
@@ -539,7 +535,9 @@
 					stored = typeof meta.revision === "number";
 				menu.replaceChildren(
 					menuHead(meta, revisions),
-					item(controller.lock === "writing" ? "Done" : "Edit", "pen", () => ctx.command("toggleLock"), "cmd+E"),
+					controller.lock === "writing"
+						? item("Read", "doc", () => ctx.command("showSource"), "cmd+E")
+						: item("Edit in Source", "pen", () => ctx.command("showSource"), "cmd+E"),
 					item(
 						"Review changes",
 						"compare",
@@ -571,12 +569,6 @@
 					exportItem("Archive with records…", "archive", "archive", stored),
 					el("div", { class: "sep" }),
 					item("Details", "info", () => views.show("details"), "cmd+I"),
-					item(
-						"Markdown source",
-						"code",
-						// With the Source editor, the source is the editable surface, not a read-only view.
-						ctx.source?.capable ? () => ctx.command("showSource") : () => views.show("source"),
-					),
 					item("Text and appearance…", "text", () => panel.showPopover()),
 					el("div", { class: "sep" }),
 					item("Open…", "open", () => views.open(), "cmd+O"),
@@ -701,10 +693,6 @@
 				void fillOpen("");
 			},
 			show(view, args = {}) {
-				if (view === "source" && ctx.source?.capable) {
-					ctx.command("showSource");
-					return;
-				}
 				const token = ++sequence,
 					previousKind = kind;
 				kind = view;
@@ -719,7 +707,6 @@
 									review: "Review changes",
 									details: "Document details",
 									image: "Image",
-									source: "Markdown source",
 									library: "Library",
 								}[view] ?? view,
 							),
@@ -748,7 +735,7 @@
 				overlay.replaceChildren();
 				delete app.dataset.overlay;
 				// Source stays a view of the page for the host while a layer above it closes.
-				controller.state({ overlay: ctx.source?.shown ? "source" : null });
+				controller.state({ overlay: ctx.source.shown ? "source" : null });
 				navigation.refreshFind();
 				return true;
 			},

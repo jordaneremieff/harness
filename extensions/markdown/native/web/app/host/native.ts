@@ -140,9 +140,17 @@
 		}
 		ensure(bytes(metadata) <= META, "Reader metadata exceeds its byte limit.");
 	}
+	// The version of the envelope that the page and the native shell both speak. Each half refuses
+	// every other version, so a page and an executable from different installs never mix.
+	const ENVELOPE = 2;
+	// An envelope of another version: the page and the native shell came from different installs.
+	function otherVersion(value: unknown) {
+		const v = value && typeof value === "object" ? (value as Fields).v : undefined;
+		return Number.isSafeInteger(v) && v !== ENVELOPE;
+	}
 	function envelope(value: unknown): ReaderHostMessage {
 		const m = object(value);
-		ensure(m.v === 1 && string(m.type, 80) && optional(m.id, (v) => string(v, 200)), "Unknown reader envelope.");
+		ensure(m.v === ENVELOPE && string(m.type, 80) && optional(m.id, (v) => string(v, 200)), "Unknown reader envelope.");
 		return m as ReaderHostMessage;
 	}
 	function range(value: unknown, max = SOURCE) {
@@ -227,7 +235,6 @@
 					(key) => s[key] !== undefined,
 				),
 			);
-		ensure(optional(s.lock, (v) => one(v, ["reading", "writing"])) && (!complete || s.lock !== undefined));
 		ensure(
 			optional(s.textSize, multiplier) &&
 				optional(s.textSizeSteps, sizeSteps) &&
@@ -268,7 +275,6 @@
 		}
 	}
 	function documentMessage(m: Fields) {
-		ensure(optional(m.sourceEditor, (v) => v === 1));
 		ensure(typeof m.source === "string" && string(m.source, SOURCE, true) && integer(m.generation));
 		ensure(string(m.presentation, 200));
 		if (m.base !== undefined) {
@@ -319,7 +325,6 @@
 		"zoomOut",
 		"zoomReset",
 		"toggleOutline",
-		"toggleLock",
 		"askSelection",
 		"askDocument",
 		"copyMarkdown",
@@ -327,7 +332,6 @@
 		"open",
 		"selectAll",
 		"escape",
-		"format",
 		"applySettings",
 		"refreshRender",
 		"showReview",
@@ -341,8 +345,7 @@
 	function nativeCommand(m: Fields) {
 		ensure(one(m.name, pageCommands));
 		const args = m.args === undefined ? {} : object(m.args);
-		if (m.name === "format") ensure(one(args.command, ["bold", "italic", "link", "indent", "outdent"]));
-		if (m.name === "toggleLock") ensure(optional(args.lock, (v) => one(v, ["reading", "writing"])));
+		if (m.name === "showSource") ensure(optional(args.shown, (v) => typeof v === "boolean"));
 		if (m.name === "applySettings") settings(args);
 		if (m.name === "imageZoom") ensure(one(args.mode, ["fit", "actual"]));
 		if (m.name === "inspectImage") ensure(integer(args.index) && optional(args.zoom, (v) => one(v, ["fit", "actual"])));
@@ -396,8 +399,7 @@
 			ensure(
 				one(m.state, ["saving", "saved", "retrying", "conflict"]) && optional(m.detail, (v) => string(v, 8192, true)),
 			);
-			// The unsaved state of the draft is additive; a host without it omits the field.
-			ensure(optional(m.dirty, (v) => typeof v === "boolean"));
+			ensure(typeof m.dirty === "boolean");
 		},
 		command: nativeCommand,
 		notice(m) {
@@ -545,7 +547,10 @@
 			if (m.range !== undefined) range(m.range);
 		},
 		render: (m) => ensure(integer(m.generation) && optional(m.full, (v) => typeof v === "boolean")),
-		lock: (m) => ensure(one(m.lock, ["reading", "writing"]) && typeof m.copy === "boolean"),
+		lock: (m) => {
+			keys(m, ["v", "type", "lock"]);
+			ensure(one(m.lock, ["reading", "writing"]));
+		},
 		prompt,
 		command: hostCommand,
 		query,
@@ -792,7 +797,17 @@
 			for (const allow of handlers.get("beforeDocument") ?? []) if (allow(message) === false) return false;
 			return true;
 		}
+		// Another version of the envelope ends the page: its document and controls stay unusable,
+		// and the page says what happened.
+		let refused = false;
+		function refuseVersion(value: unknown) {
+			if (refused || !otherVersion(value)) return refused;
+			refused = true;
+			for (const fn of handlers.get("versionRefused") ?? []) fn({});
+			return true;
+		}
 		function prepare(value: unknown) {
+			if (refuseVersion(value)) return null;
 			try {
 				const message = native(value);
 				return message.type === "document" && !allowsDocument(message) ? null : message;
@@ -842,9 +857,11 @@
 				return () => set.delete(handler);
 			},
 			send(type, fields = {}) {
-				const result = post(page({ ...fields, v: 1, type }));
-				if (result && typeof (result as PromiseLike<unknown>).then === "function")
-					void Promise.resolve(result).catch((error) => console.warn(`[reader] ${String(error)}`));
+				if (refused) return;
+				const result = post(page({ ...fields, v: ENVELOPE, type }));
+				// The reply of the native shell, if any, still names its envelope version.
+				if (result !== undefined)
+					void Promise.resolve(result).then(refuseVersion, (error) => console.warn(`[reader] ${String(error)}`));
 			},
 			request(type, fields = {}) {
 				const id = `reader-${hostId}-${++sequence}`;
@@ -855,11 +872,13 @@
 					};
 					pending.add(fail);
 					try {
-						const value = post(page({ ...fields, v: 1, type, id }));
+						if (refused) throw new Error("The reader was updated.");
+						const value = post(page({ ...fields, v: ENVELOPE, type, id }));
 						Promise.resolve(value).then(
 							(result) => {
 								if (disposed) return;
 								try {
+									if (refuseVersion(result)) throw new Error("The reader was updated.");
 									const validated = reply(result, id, type, fields);
 									pending.delete(fail);
 									resolve(validated);

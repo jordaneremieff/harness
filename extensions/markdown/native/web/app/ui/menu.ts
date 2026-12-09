@@ -3,9 +3,9 @@
 	const { element: el } = api.uiDOM;
 	// The reader's own context menu. The page never lets WebKit show its menu: a secondary click
 	// on the page opens this menu, or nothing where no action applies. It does not take focus, so
-	// an open block keeps its caret and selection; keys reach it through a window listener.
+	// the selection stays; keys reach it through a window listener.
 	api.createContextMenu = (ctx, run) => {
-		const { app, page, doc, controller, editor } = ctx;
+		const { app, page, doc, controller, reading } = ctx;
 		const menu = el("div", { class: "context-menu", role: "menu", "data-role": "context-menu", hidden: "" });
 		app.append(menu);
 		let entries: ReaderMenuEntry[] = [],
@@ -28,8 +28,7 @@
 		}
 		function describeInput(field: HTMLInputElement | HTMLTextAreaElement, x: number, y: number): ReaderMenuContext {
 			// The Source field edits the document: its selection also takes the document actions.
-			const selection =
-				ctx.source?.shown && field.matches('[data-role="source-input"]') ? ctx.source.selection() : null;
+			const selection = ctx.source.shown && field.matches('[data-role="source-input"]') ? ctx.source.selection() : null;
 			return {
 				point: { x, y },
 				input: field,
@@ -65,18 +64,13 @@
 		) {
 			const link = documentLink(target),
 				image = target.closest<HTMLElement>("[data-image]"),
-				inEditor = block?.dataset.role === "block-editor",
 				type = blockType(block),
 				internal = (link?.getAttribute("href") ?? "").startsWith("#");
 			return menuTarget({
 				area: "document",
 				selection: !!selection,
-				selectionInOneBlock:
-					!!selection && controller.blocks.some((b) => b.start <= selection.start && b.end >= selection.end),
-				editor: inEditor && editor.hasCaret(),
 				block: !!block,
-				heading: type.startsWith("heading"),
-				link: link && !inEditor ? { internal } : undefined,
+				link: link ? { internal } : undefined,
 				annotation: ctx.annotationAt?.(point.x, point.y) ?? undefined,
 				image: !!image,
 				imageAlt: !!(image?.getAttribute("alt") || image?.getAttribute("aria-label")),
@@ -89,7 +83,7 @@
 			if (field) return describeInput(field, x, y);
 			// Controls have no menu; a rendered view of a block is read like the block itself.
 			if (!doc.contains(target) || target.closest("[data-reader-control]:not([data-reader-view])")) return null;
-			const selection = editor.selection(),
+			const selection = reading.selection(),
 				block = target.closest<HTMLElement>("[data-block]"),
 				link = documentLink(target);
 			return {
@@ -97,7 +91,7 @@
 				input: null,
 				selection,
 				block,
-				link: block?.dataset.role === "block-editor" ? null : link,
+				link,
 				image: target.closest<HTMLElement>("[data-image]"),
 				target: documentTarget(target, selection, block, { x, y }),
 			};
@@ -105,12 +99,8 @@
 		function menuTarget(partial: Partial<ReaderMenuTarget>): ReaderMenuTarget {
 			return {
 				area: "other",
-				lock: controller.lock,
 				selection: false,
-				selectionInOneBlock: false,
-				editor: false,
 				block: false,
-				heading: false,
 				image: false,
 				imageAlt: false,
 				code: false,

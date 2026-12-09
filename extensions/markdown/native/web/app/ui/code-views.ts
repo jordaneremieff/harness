@@ -113,7 +113,7 @@
 				switcher,
 				copyButton(() => codeOf(figure)),
 			);
-			// A press on a control keeps the selection and any open block's caret.
+			// A press on a control keeps the selection.
 			bar.addEventListener("pointerdown", (event) => event.preventDefault());
 			figure.append(bar);
 			figure.toggleAttribute("data-controls", true);
@@ -217,7 +217,7 @@
 			item.append(icon("check"), el("span", { class: "lbl" }, label));
 			item.querySelector("svg")?.classList.add("tick");
 			if (meta) item.append(el("span", { class: "meta" }, meta));
-			// A press keeps the focus where it is, so an open block keeps its caret.
+			// A press keeps the focus where it is.
 			item.addEventListener("pointerdown", (event) => event.preventDefault());
 			item.addEventListener("pointermove", () => setActive(menuItems().indexOf(item)));
 			item.addEventListener("click", () => {
@@ -311,28 +311,8 @@
 			}) as EventListener,
 			true,
 		);
-		// The rendered view has no source positions. Editing it opens its block at the first
-		// character of the code, or at the block's start when no code text maps to the source.
-		function codeStart(block: HTMLElement, data: ReaderMappedBlock, source: string, figure: HTMLElement) {
-			const code = figure.querySelector(":scope > pre > code") ?? figure,
-				first = api.sourceModel.textNodes(code)[0],
-				at = first ? api.sourceModel.offset(block, first, 0) : null,
-				exact = at === null ? null : api.sourceModel.map(data, source, block).boundaries[at];
-			if (exact === null || exact === undefined) return 0;
-			const map = new api.exact.LineMap(source.slice(data.start, data.end), api.exact.dominantEnding(source));
-			return api.sourceModel.sourceToDisplay(map, exact - data.start);
-		}
-		function editView(target: Element, openOptions: { oneOff?: boolean }) {
-			const figure = target.closest("[data-reader-view]")?.closest<HTMLElement>("figure.code"),
-				block = figure?.closest<HTMLElement>("[data-block]"),
-				data = controller.blocks.find((b) => b.key === block?.dataset.block),
-				source = controller.doc?.source;
-			if (!figure || !block || !data || source === undefined) return false;
-			return ctx.editor.open(data.key, codeStart(block, data, source, figure), openOptions);
-		}
-		// The rendered view is never edited in place. Its web links open as document links do, after
-		// the host asks; fragment links and task boxes do nothing. In Writing, a click elsewhere in it
-		// opens its block, as a click on any other block does; a drag only selects.
+		// The rendered view is never edited. Its web links open as document links do, after the host
+		// asks; fragment links and task boxes do nothing.
 		function followViewLink(event: MouseEvent, target: Element) {
 			const link = target.closest("a[href]");
 			if (!link && !target.closest("input")) return false;
@@ -347,9 +327,7 @@
 			"click",
 			((event: MouseEvent) => {
 				const target = event.target instanceof Element ? event.target : null;
-				if (!target?.closest("[data-reader-view]") || followViewLink(event, target)) return;
-				if (controller.lock !== "writing" || getSelection()?.isCollapsed === false) return;
-				if (editView(target, {})) event.stopImmediatePropagation();
+				if (target?.closest("[data-reader-view]")) followViewLink(event, target);
 			}) as EventListener,
 			true,
 		);
@@ -380,9 +358,7 @@
 			decorate() {
 				// A block drawn again takes the menu's button with it.
 				if (opened && !opened.isConnected) closeMenu();
-				const blocks = [...doc.querySelectorAll<HTMLElement>("[data-block]")].filter(
-					(block) => block.dataset.role !== "block-editor",
-				);
+				const blocks = [...doc.querySelectorAll<HTMLElement>("[data-block]")];
 				for (const block of blocks) copyOtherCode(block);
 				if (blocks.map(decorateBlock).some(Boolean)) options.onChange?.();
 			},
@@ -395,7 +371,6 @@
 				setView(figure, { rendered: false });
 				display(figure, false);
 			},
-			edit: editView,
 			copy(target) {
 				const figure = (target.closest("[data-reader-view]") ?? target).closest("figure.code");
 				const copy = figure?.querySelector<HTMLButtonElement>(

@@ -138,9 +138,9 @@ struct CheckRunner {
         guard let current = prompt() else { throw CheckError.unavailable("The question did not reach the export.") }
         let (request, thread) = current
         for state in ["sent", "working"] {
-            _ = try await model.sendEnvelope(["v": 1, "type": "promptState", "requestId": request, "threadId": thread, "state": state])
+            _ = try await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "promptState", "requestId": request, "threadId": thread, "state": state])
         }
-        _ = try await model.sendEnvelope(["v": 1, "type": "promptState", "requestId": request, "threadId": thread, "state": "answered", "detail": text])
+        _ = try await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "promptState", "requestId": request, "threadId": thread, "state": "answered", "detail": text])
         _ = try await model.page.callJavaScript("await new Promise(r => setTimeout(r, 200)); return true;")
     }
 

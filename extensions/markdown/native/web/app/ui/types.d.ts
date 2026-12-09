@@ -148,12 +148,8 @@ declare global {
 	}
 	interface ReaderMenuTarget {
 		area: "document" | "input" | "other";
-		lock: "reading" | "writing";
 		selection: boolean;
-		selectionInOneBlock: boolean;
-		editor: boolean;
 		block: boolean;
-		heading: boolean;
 		link?: { internal: boolean };
 		/** A pending comment or an asked question marks the clicked text. */
 		annotation?: "comment" | "question";
@@ -203,7 +199,7 @@ declare global {
 			pane: { width: number; height: number; top: number },
 		): { left: number; top: number; maxHeight: number; side: "below" | "above" | "over" };
 		zoomStep(current: number, steps: readonly number[], direction: number | null): number;
-		keyCommand(key: ReaderKey, context: { writing: boolean; input: boolean; source?: boolean }): ReaderUICommand | null;
+		keyCommand(key: ReaderKey, context: { input: boolean }): ReaderUICommand | null;
 		findStatus(count: number, index: number): string;
 		currentHeading(rows: { start: number; top: number }[], threshold: number): number;
 		promptTransition(old: ReaderAskState, next: ReaderAskState): ReaderAskState;
@@ -249,7 +245,7 @@ declare global {
 	interface ReaderUIContext {
 		host: ReaderCoreHost;
 		controller: ReaderController;
-		editor: ReaderEditor;
+		reading: ReaderReadingView;
 		app: HTMLElement;
 		page: HTMLElement;
 		doc: HTMLElement;
@@ -266,15 +262,15 @@ declare global {
 		/** The kind of mark at a point of the page, if a comment or a question marks the text there. */
 		annotationAt?(x: number, y: number): "comment" | "question" | null;
 		/** The whole-document Source surface. */
-		source?: ReaderSourceEditor;
+		source: ReaderSourceEditor;
 	}
 	type ReaderPosition = { blockStart: number; offsetY: number; scrollTop: number };
 	/** The parts of the page that its document commands act on. */
 	type ReaderCommandParts = {
 		controller: ReaderController;
-		editor: ReaderEditor;
-		source?: ReaderSourceEditor;
-		sourceUI?: ReaderSourceUI;
+		reading: ReaderReadingView;
+		source: ReaderSourceEditor;
+		sourceUI: ReaderSourceUI;
 		navigation: ReaderNavigation;
 		views: ReaderViewsUI;
 		ask: ReaderAskUI;
@@ -299,7 +295,6 @@ declare global {
 		dispose(): void;
 	}
 	interface ReaderSourceUI {
-		readonly capable: boolean;
 		/** Undefined until the host reports the unsaved state of the shown document. */
 		readonly dirty: boolean | undefined;
 		/** Passes between Read and Source. Without an argument it toggles. */
@@ -308,10 +303,10 @@ declare global {
 		edit(range?: ReaderRange): boolean;
 		/** The one command that writes the destination of the draft. */
 		save(): Promise<void>;
-		/** Shows the Save state of the host. False when the document has no Source editor. */
-		saved(message: ReaderSaveState): boolean;
-		/** Starts a new document without a known Save state. False when the document has no Source editor. */
-		reset(): boolean;
+		/** Shows the Save state of the host. */
+		saved(message: ReaderSaveState): void;
+		/** Starts a new document without a known Save state. */
+		reset(): void;
 		/** Aligns the controls with the shown surface. */
 		sync(): void;
 		dispose(): void;
@@ -320,8 +315,6 @@ declare global {
 		/** Adds the controls of new code blocks and applies each block's chosen view. */
 		decorate(): void;
 		reveal(node: Node): void;
-		/** Opens the block of a rendered code view at its code; false when no rendered view holds the element. */
-		edit(target: Element, options: { oneOff?: boolean }): boolean;
 		/** Copies the code of the block at an element; false when no fenced block holds it. */
 		copy(target: Element): boolean;
 		dispose(): void;
@@ -401,8 +394,8 @@ declare global {
 		createUI(
 			host: ReaderCoreHost,
 			controller: ReaderController,
-			editor: ReaderEditor,
-			source?: ReaderSourceEditor,
+			reading: ReaderReadingView,
+			source: ReaderSourceEditor,
 		): ReaderUI;
 		createSourceUI(context: ReaderUIContext, navigation: ReaderNavigation, status: HTMLElement): ReaderSourceUI;
 		createLocationUI(context: ReaderUIContext, dirty: () => boolean | undefined): ReaderLocationUI;
@@ -411,7 +404,7 @@ declare global {
 			host: ReaderCoreHost;
 			source: ReaderSourceEditor;
 			controller: ReaderController;
-			editor: ReaderEditor;
+			reading: ReaderReadingView;
 			ui: ReaderUI;
 			dispose(): void;
 		};

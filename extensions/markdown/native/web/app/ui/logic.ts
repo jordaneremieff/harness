@@ -6,20 +6,7 @@
 		const modifiers = [e.ctrlKey ? "ctrl" : "", e.altKey ? "alt" : "", e.shiftKey ? "shift" : ""].filter(Boolean);
 		return [...modifiers, e.key.toLowerCase()].join(":");
 	}
-	function editingKey(signature: string, writing: boolean): ReaderUICommand | null {
-		if (writing) {
-			const format: Record<string, string> = { b: "bold", i: "italic", k: "link", "shift:k": "code" };
-			if (format[signature]) return { name: "format", args: { command: format[signature] } };
-		}
-		return commandFor(
-			{ z: "undo", "shift:z": "redo", k: "open", r: "latest", i: "showDetails", a: "selectAll" },
-			signature,
-		);
-	}
-	function keyCommand(
-		e: ReaderKey,
-		context: { writing: boolean; input: boolean; source?: boolean },
-	): ReaderUICommand | null {
+	function keyCommand(e: ReaderKey, context: { input: boolean }): ReaderUICommand | null {
 		if (e.isComposing) return null;
 		if (e.key === "Escape") return { name: "escape" };
 		if (!e.metaKey) return null;
@@ -30,7 +17,9 @@
 					g: "findNext",
 					"shift:g": "findPrevious",
 					o: "open",
-					e: "toggleLock",
+					e: "showSource",
+					"alt:u": "showSource",
+					s: "save",
 					"=": "zoomIn",
 					"+": "zoomIn",
 					"shift:+": "zoomIn",
@@ -44,15 +33,16 @@
 					"alt:m": "askDocument",
 					"alt:c": "copyPassage",
 					"shift:c": "copyMarkdown",
-					// With the Source editor, Save and the surface switch are commands of the page.
-					...(context.source ? { s: "save", "alt:u": "showSource" } : {}),
 				},
 				signature,
 			);
 		if (command) return command;
 		// A text field keeps its own Undo, Redo and Select All; the commands act on the focused field.
 		if (context.input) return commandFor({ z: "undo", "shift:z": "redo", a: "selectAll" }, signature);
-		return editingKey(signature, context.writing);
+		return commandFor(
+			{ z: "undo", "shift:z": "redo", k: "open", r: "latest", i: "showDetails", a: "selectAll" },
+			signature,
+		);
 	}
 	function promptTransition(old: ReaderAskState, next: ReaderAskState): ReaderAskState {
 		if (old === "answered" || old === "unanswered") return old;
@@ -195,32 +185,9 @@
 		];
 	}
 	function clipboardGroup(t: ReaderMenuTarget) {
-		const passage = t.selection ? [menuItem("copyPassage", "Copy with Source", "cmd+option+C")] : [];
-		if (t.lock === "reading") return t.selection ? [menuItem("copy", "Copy", "cmd+C"), ...passage] : [];
-		return [
-			menuItem("cut", "Cut", "cmd+X", t.selection),
-			menuItem("copy", "Copy", "cmd+C", t.selection),
-			menuItem("paste", "Paste", "cmd+V", t.editor || t.selection),
-			...passage,
-		];
-	}
-	function formatGroups(t: ReaderMenuTarget) {
-		if (t.lock !== "writing" || !(t.editor || t.selectionInOneBlock)) return [];
-		return [
-			[
-				menuItem("bold", "Bold", "cmd+B"),
-				menuItem("italic", "Italic", "cmd+I"),
-				menuItem("code", "Code", "cmd+shift+K"),
-				menuItem("link", "Link", "cmd+K"),
-			],
-			[
-				t.heading ? menuItem("bodyText", "Body Text") : menuItem("heading", "Heading"),
-				menuItem("bulletList", "Bulleted List"),
-				menuItem("numberedList", "Numbered List"),
-				menuItem("taskList", "Task List"),
-				menuItem("quote", "Quote"),
-			],
-		];
+		return t.selection
+			? [menuItem("copy", "Copy", "cmd+C"), menuItem("copyPassage", "Copy with Source", "cmd+option+C")]
+			: [];
 	}
 	function linkItems(t: ReaderMenuTarget) {
 		if (!t.link) return [];
@@ -234,23 +201,17 @@
 					...(t.imageAlt ? [menuItem("copyImageText", "Copy Image Description")] : []),
 				]
 			: [];
-		const rendered = t.editor
-			? []
-			: [
-					...(t.code ? [menuItem("copyCode", "Copy Code")] : []),
-					...(t.table ? [menuItem("copyTable", "Copy Table as Markdown")] : []),
-				];
+		const rendered = [
+			...(t.code ? [menuItem("copyCode", "Copy Code")] : []),
+			...(t.table ? [menuItem("copyTable", "Copy Table as Markdown")] : []),
+		];
 		return [...linkItems(t), ...image, ...rendered];
 	}
+	// Read takes no edit. Its one edit item opens Source at the selection or at the clicked passage.
 	function documentGroup(t: ReaderMenuTarget) {
-		const edit =
-			t.block && !t.editor
-				? [t.selection ? menuItem("editSelection", "Edit Selection") : menuItem("editHere", "Edit Here")]
-				: [];
 		return [
-			...edit,
 			menuItem("find", t.selection ? "Find Selection" : "Find…", "cmd+F"),
-			menuItem("toggleLock", t.lock === "writing" ? "Done Editing" : "Edit Document", "cmd+E"),
+			menuItem("editInSource", "Edit in Source", "cmd+E"),
 		];
 	}
 	function documentGroups(t: ReaderMenuTarget) {
@@ -260,7 +221,7 @@
 		const mark = t.annotation
 			? [menuItem("openAnnotation", t.annotation === "comment" ? "Open Comment" : "Open Question")]
 			: [];
-		return [[...mark, ask], clipboardGroup(t), ...formatGroups(t), targetGroup(t), documentGroup(t)];
+		return [[...mark, ask], clipboardGroup(t), targetGroup(t), documentGroup(t)];
 	}
 	function contextMenuItems(t: ReaderMenuTarget): ReaderMenuEntry[] {
 		const groups = t.area === "input" ? inputGroups(t) : t.area === "document" ? documentGroups(t) : [];

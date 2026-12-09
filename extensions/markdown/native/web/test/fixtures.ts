@@ -101,7 +101,6 @@
 			blocks: render(source),
 			headings: [],
 			settings: {
-				lock: "reading",
 				textSize: 1,
 				textSizeSteps: [0.8, 0.9, 1, 1.1, 1.2, 1.4],
 				codeWrap: true,

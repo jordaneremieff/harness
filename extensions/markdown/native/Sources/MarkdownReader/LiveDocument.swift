@@ -191,7 +191,7 @@ extension EditorWorkspace {
         let fields: [[String: Any]] = edits.map { ["start": $0.range.location, "end": NSMaxRange($0.range),
             "text": $0.replacement, "expected": $0.expected] }
         do {
-            _ = try ReaderBridgeCodec.decode(body: ["v": 1, "type": "edits", "origin": "agent",
+            _ = try ReaderBridgeCodec.decode(body: ["v": ReaderBridgeCodec.envelopeVersion, "type": "edits", "origin": "agent",
                 "operationId": UUID().uuidString, "presentation": UUID().uuidString,
                 "baseGeneration": record.generation, "generation": record.generation + 1, "edits": fields])
         } catch { throw LiveMergeFailure.editLimit }

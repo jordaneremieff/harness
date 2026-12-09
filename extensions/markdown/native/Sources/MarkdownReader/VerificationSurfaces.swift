@@ -5,21 +5,21 @@ import ReaderFeature
 /// field over a highlight layer; its offsets here are display offsets, where each line break is
 /// one unit, as in the field's own value.
 extension Context {
-    /// Opens Source by the page command that a host with the Source editor maps to it.
+    /// Opens Source by its page command.
     @discardableResult
     func openSource(_ model: ReaderModel) async -> Bool {
-        await model.sendCommand("toggleLock", args: ["lock": "writing"])
+        await model.sendCommand("showSource", args: ["shown": true])
         return await wait(seconds: 3) { await surfaceShown(model) == "source" }
     }
 
     /// Returns to Read by the same page command.
     @discardableResult
     func closeSource(_ model: ReaderModel) async -> Bool {
-        await model.sendCommand("toggleLock", args: ["lock": "reading"])
+        await model.sendCommand("showSource", args: ["shown": false])
         return await wait(seconds: 3) { await surfaceShown(model) == "read" }
     }
 
-    /// The surface that the page reports: "read", "source", or empty for a host without Source.
+    /// The surface that the page reports: "read" or "source".
     func surfaceShown(_ model: ReaderModel) async -> String {
         await js(model, "return document.getElementById('app')?.dataset.surface ?? '';") as? String ?? ""
     }
@@ -80,19 +80,6 @@ extension Context {
         const r = (whole ? null : range.getClientRects()[0]) ?? range.getBoundingClientRect();
         return [r.left, r.top, r.right, r.bottom];
         """, ["text": text, "occurrence": occurrence, "whole": whole]) as? [Double] ?? []
-    }
-
-    /// Delivers the next document envelopes without the Source capability, as an older native
-    /// host does after an in-place app replacement loads the new page.
-    func withholdSourceCapability(_ model: ReaderModel) async -> Bool {
-        await js(model, """
-        const receive = reader.receive;
-        reader.receive = (m) => {
-          if (m && m.type === 'document' && 'sourceEditor' in m) { m = { ...m }; delete m.sourceEditor; }
-          return receive(m);
-        };
-        return true;
-        """) as? Bool == true
     }
 }
 

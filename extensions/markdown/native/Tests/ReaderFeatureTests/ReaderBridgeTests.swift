@@ -5,7 +5,7 @@ import Testing
 
 @Suite struct ReaderBridgeTests {
     private func envelope(_ type: String, _ fields: [String: Any] = [:]) -> [String: Any] {
-        fields.merging(["v": 1, "type": type]) { _, envelope in envelope }
+        fields.merging(["v": ReaderBridgeCodec.envelopeVersion, "type": type]) { _, envelope in envelope }
     }
 
     @Test func incomingShapesAndStrictPrimitives() throws {
@@ -16,18 +16,29 @@ import Testing
         #expect(render.fields["v"] == nil)
         for bad: [String: Any] in [
             ["v": true, "type": "render", "generation": 0],
-            ["v": 2, "type": "render", "generation": 0],
-            ["v": 1, "type": "unknown"],
-            ["v": 1, "type": "format"],
-            ["v": 1, "type": "render", "generation": false],
-            ["v": 1, "type": "render", "generation": 0.5],
-            ["v": 1, "type": "render", "generation": -1],
-            ["v": 1, "type": "render", "generation": ReaderBridgeCodec.maxInteger + 1],
-            ["v": 1, "type": "render", "generation": 0, "unexpected": true],
-            ["v": 1, "type": "render", "generation": 0, "id": 4],
+            ["v": 1, "type": "render", "generation": 0],
+            ["v": ReaderBridgeCodec.envelopeVersion, "type": "unknown"],
+            ["v": ReaderBridgeCodec.envelopeVersion, "type": "format"],
+            ["v": ReaderBridgeCodec.envelopeVersion, "type": "render", "generation": false],
+            ["v": ReaderBridgeCodec.envelopeVersion, "type": "render", "generation": 0.5],
+            ["v": ReaderBridgeCodec.envelopeVersion, "type": "render", "generation": -1],
+            ["v": ReaderBridgeCodec.envelopeVersion, "type": "render", "generation": ReaderBridgeCodec.maxInteger + 1],
+            ["v": ReaderBridgeCodec.envelopeVersion, "type": "render", "generation": 0, "unexpected": true],
+            ["v": ReaderBridgeCodec.envelopeVersion, "type": "render", "generation": 0, "id": 4],
         ] {
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: bad) }
         }
+        for version in [1, 3] {
+            #expect(throws: ReaderBridgeError.version) {
+                try ReaderBridgeCodec.decode(body: ["v": version, "type": "ready"])
+            }
+        }
+        #expect(ReaderBridgeError.version.localizedDescription
+            == "The reader was updated. Close this pane, or quit Markdown Reader, and open it again.")
+        #expect(throws: (any Error).self) {
+            try ReaderBridgeCodec.decode(body: envelope("lock", ["lock": "writing", "copy": false]))
+        }
+        #expect(try ReaderBridgeCodec.decode(body: envelope("lock", ["lock": "writing"])).type == .lock)
         #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: [1, 2, 3]) }
     }
 
@@ -109,7 +120,7 @@ import Testing
         let overhead = try JSONSerialization.data(withJSONObject: [emptyBlock], options: [.withoutEscapingSlashes]).count
         var block = emptyBlock
         block["html"] = String(repeating: "a", count: ReaderBridgeCodec.renderedLimit - overhead)
-        var metadata: [String: Any] = ["v": 1, "type": "document", "generation": 0, "meta": ["title": ""]]
+        var metadata: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "document", "generation": 0, "meta": ["title": ""]]
         let metadataOverhead = try JSONSerialization.data(withJSONObject: metadata, options: [.withoutEscapingSlashes]).count
         metadata["meta"] = ["title": String(repeating: "t", count: ReaderBridgeCodec.messageLimit - metadataOverhead)]
         var document = metadata
@@ -142,7 +153,7 @@ import Testing
         let review = try ReaderBridgeCodec.decode(body: envelope("query", ["kind": "review", "against": "previous", "id": "request"]))
         let details = try ReaderBridgeCodec.decode(body: envelope("query", ["kind": "details", "id": "request"]))
         let large = String(repeating: "a", count: ReaderBridgeCodec.messageLimit + 1)
-        var rendered: [String: Any] = ["v": 1, "type": "reply", "id": "request", "ok": true,
+        var rendered: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "reply", "id": "request", "ok": true,
             "generation": 0, "blocks": [["key": "b", "html": large, "map": [[0, 1, 0, 1]]]]]
         try ReaderBridgeCodec.validateReply(rendered, request: render)
         #expect(throws: ReaderBridgeError.oversized) { try ReaderBridgeCodec.validateReply(rendered, request: details) }
@@ -152,7 +163,7 @@ import Testing
         rendered["blocks"] = [["html": String(repeating: "a", count: ReaderBridgeCodec.renderedLimit)]]
         #expect(throws: ReaderBridgeError.oversized) { try ReaderBridgeCodec.validateReply(rendered, request: render) }
 
-        var reviewed: [String: Any] = ["v": 1, "type": "reply", "id": "request", "ok": true,
+        var reviewed: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "reply", "id": "request", "ok": true,
             "summary": [:], "html": String(repeating: "\"", count: ReaderBridgeCodec.renderedLimit)]
         try ReaderBridgeCodec.validateReply(reviewed, request: review)
         reviewed["html"] = String(repeating: "a", count: ReaderBridgeCodec.renderedLimit + 1)
@@ -166,7 +177,7 @@ import Testing
         #expect(throws: ReaderBridgeError.oversized) { try ReaderBridgeCodec.validateReply(reviewed, request: review) }
 
         let markdown = try ReaderBridgeCodec.decode(body: envelope("query", ["kind": "markdown", "text": "# T", "id": "request"]))
-        var detached: [String: Any] = ["v": 1, "type": "reply", "id": "request", "ok": true, "html": large]
+        var detached: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "reply", "id": "request", "ok": true, "html": large]
         try ReaderBridgeCodec.validateReply(detached, request: markdown)
         detached["html"] = String(repeating: "a", count: ReaderBridgeCodec.renderedLimit + 1)
         #expect(throws: ReaderBridgeError.oversized) { try ReaderBridgeCodec.validateReply(detached, request: markdown) }
@@ -195,7 +206,7 @@ import Testing
             let change = try #require(decoded.change)
             try mirror.apply(change)
             #expect(mirror.source.utf8.elementsEqual(text.utf8))
-            try ReaderBridgeCodec.validateNativeEnvelope(["v": 1, "type": "agentApply", "operationId": "op",
+            try ReaderBridgeCodec.validateNativeEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "agentApply", "operationId": "op",
                 "baseGeneration": index, "edits": edits])
         }
         #expect(mirror.source.isEmpty)
@@ -206,7 +217,7 @@ import Testing
             try ReaderBridgeCodec.decode(body: envelope("edits", ["presentation": UUID().uuidString, "baseGeneration": 0, "generation": 1, "origin": "person", "edits": oversized]))
         }
         #expect(throws: ReaderBridgeError.oversized) {
-            try ReaderBridgeCodec.validateNativeEnvelope(["v": 1, "type": "agentApply", "operationId": "op", "baseGeneration": 0, "edits": oversized])
+            try ReaderBridgeCodec.validateNativeEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "agentApply", "operationId": "op", "baseGeneration": 0, "edits": oversized])
         }
         #expect(throws: ReaderBridgeError.oversized) {
             try ReaderBridgeCodec.decode(body: envelope("edits", ["presentation": UUID().uuidString, "baseGeneration": 0, "generation": 1, "origin": "person",
@@ -216,17 +227,17 @@ import Testing
     }
 
     @Test func ordinaryNativeEnvelopesAndRepliesKeepTheirTotalLimit() throws {
-        try ReaderBridgeCodec.validateNativeEnvelope(["v": 1, "type": "command", "name": "undo", "args": [:]])
+        try ReaderBridgeCodec.validateNativeEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "command", "name": "undo", "args": [:]])
         #expect(throws: ReaderBridgeError.oversized) {
-            try ReaderBridgeCodec.validateNativeEnvelope(["v": 1, "type": "notice", "text": String(repeating: "a", count: ReaderBridgeCodec.messageLimit)])
+            try ReaderBridgeCodec.validateNativeEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "notice", "text": String(repeating: "a", count: ReaderBridgeCodec.messageLimit)])
         }
-        for fields: [String: Any] in [["v": 2, "type": "command"], ["v": true, "type": "command"], ["v": 1, "type": "unknown"], ["v": 1, "type": "command", "args": ["value": Double.nan]]] {
+        for fields: [String: Any] in [["v": 1, "type": "command"], ["v": true, "type": "command"], ["v": ReaderBridgeCodec.envelopeVersion, "type": "unknown"], ["v": ReaderBridgeCodec.envelopeVersion, "type": "command", "args": ["value": Double.nan]]] {
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.validateNativeEnvelope(fields) }
         }
         let request = try ReaderBridgeCodec.decode(body: envelope("ready"))
-        try ReaderBridgeCodec.validateReply(["v": 1, "type": "reply", "ok": true], request: request)
+        try ReaderBridgeCodec.validateReply(["v": ReaderBridgeCodec.envelopeVersion, "type": "reply", "ok": true], request: request)
         #expect(throws: ReaderBridgeError.oversized) {
-            try ReaderBridgeCodec.validateReply(["v": 1, "type": "reply", "ok": true, "data": String(repeating: "a", count: ReaderBridgeCodec.messageLimit)], request: request)
+            try ReaderBridgeCodec.validateReply(["v": ReaderBridgeCodec.envelopeVersion, "type": "reply", "ok": true, "data": String(repeating: "a", count: ReaderBridgeCodec.messageLimit)], request: request)
         }
         #expect(throws: ReaderBridgeError.oversized) {
             try ReaderBridgeCodec.decode(body: envelope("command", ["name": "copy", "args": ["text": String(repeating: "a", count: ReaderBridgeCodec.messageLimit)]]))
@@ -266,14 +277,14 @@ import Testing
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("state", missing)) }
         }
         for name in ["back", "forward"] {
-            try ReaderBridgeCodec.validateNativeEnvelope(["v": 1, "type": "command", "name": name])
+            try ReaderBridgeCodec.validateNativeEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "command", "name": name])
         }
     }
 
     @Test func scrollAndRestorePositionShareOneExactShape() throws {
         var state: [String: Any] = ["lock": "reading", "canUndo": false, "canRedo": false,
             "canBack": false, "canForward": false, "hasSelection": false, "findOpen": false]
-        var document: [String: Any] = ["v": 1, "type": "document", "source": "", "blocks": [[String: Any]]()]
+        var document: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "document", "source": "", "blocks": [[String: Any]]()]
         try ReaderBridgeCodec.validateNativeEnvelope(document)
         let positions: [(Int, Double)] = [(0, 0), (27, -12.5), (ReaderBridgeCodec.sourceLimit + 1, 1e10),
             (ReaderBridgeCodec.maxInteger, Double.greatestFiniteMagnitude), (0, -Double.greatestFiniteMagnitude)]
