@@ -40,11 +40,11 @@ Some useful behaviour cannot be observed before a capability is available. A bou
 
 These conditions select an intervention that produces useful evidence, not a guaranteed useful feature. Low cost and reversibility alone are insufficient. Continuing operation or a larger investment requires a fresh decision grounded in the observed use, value and whole cost at that scope, or another applicable warrant or binding requirement. Positive evidence of new value need not be redescribed as a prior failure or omission. Make the decision under the applicable authority; this does not require a second operator approval or a separate evidence dossier. A trial does not silently earn continuing infrastructure.
 
-A binding capability or enforcement requirement can separately establish a minimum viable layer without Class A, B or C evidence. That requirement must be explicit, and lower layers must be incapable of satisfying it. Without one of these grounds, a plausible future use alone does not warrant construction.
+A binding capability or enforcement requirement, or a verified domain structure or workflow bottleneck under [Empirical Scope](principle-empirical-scope.md) whose benefit does not depend on an unresolved behavioural question, can separately establish a minimum viable layer without Class A, B or C evidence. A binding requirement must be explicit, and in each case lower layers must be incapable of satisfying it. Without one of these grounds, a plausible future use alone does not warrant construction.
 
 ## Move
 
-1. Name the failure, omission, exploratory question or binding requirement. State what grounds this decision and whether it concerns learning or continuing operation.
+1. Name the failure, omission, exploratory question, verified structure or bottleneck, or binding requirement. State what grounds this decision and whether it concerns learning or continuing operation.
 2. Locate the lowest sufficient layer. Check existing capabilities first. Explain why a lower-cost intervention cannot supply the required behaviour or observation.
 3. Run the bounded intervention. Preserve the authority and risk limits, make reversal possible where the consequences allow it, and name the result that changes the next decision.
 4. Observe actual use and consequences. Keep, revise or remove the intervention on that basis, including useful discoveries outside the initial hypothesis.
@@ -113,7 +113,8 @@ The heuristic distinguishes evidence sufficient to learn from evidence sufficien
 - **Coordination Phantom:** removes infrastructure whose collaboration preconditions are absent.
 - **Survival Selection:** uses what persists through actual work as stronger evidence than initial architectural intent.
 - **Coverage Calibration** and **Metric Reification:** help establish a defensible Class B baseline.
+- **[Empirical Scope](principle-empirical-scope.md):** prevents historical incident and omission counts from ranking or truncating verified domain structure, and reserves Class C probes for genuine behavioural unknowns.
 
 ## Summary
 
-Ground new infrastructure in an observed incident, a measured omission, a worthwhile question that requires a usable capability, or a binding requirement. Use the lowest sufficient layer. Decide separately what warrants learning, continued operation and greater commitment.
+Ground new infrastructure in an observed incident, a measured omission, a worthwhile question that requires a usable capability, a verified domain structure or workflow bottleneck, or a binding requirement. Use the lowest sufficient layer. Decide separately what warrants learning, continued operation and greater commitment.

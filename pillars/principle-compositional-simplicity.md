@@ -121,6 +121,7 @@ A beautiful abstraction can still produce poor observability, migration, or fail
 - **System Autonomy:** moves deterministic mechanism below a boundary only when doing so reduces total burden.
 - **Cognitive Stratification:** distinct lifecycle layers may justify distinct storage and authority models.
 - **Survival Selection:** observed persistence through transitions is evidence about what composes well.
+- **[Empirical Scope](principle-empirical-scope.md):** grounds shared structure in verified domain mechanics and workflow bottlenecks rather than waiting for repeated legacy workarounds.
 
 ## Summary
 

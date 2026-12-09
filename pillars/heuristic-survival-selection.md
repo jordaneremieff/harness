@@ -67,6 +67,7 @@ The key distinction is between **capability continuity** and **implementation co
 - **Compositional Simplicity:** low total maintenance cost is one reason useful structures survive.
 - **Metric Reification:** persistence must be interpreted with its conditions; a count of transitions alone is not a system property.
 - **Phantom Stewardship:** substrate lineage can reveal what persisted after an author or context disappeared.
+- **[Empirical Scope](principle-empirical-scope.md):** bounds selection evidence where a capability never existed or past friction suppressed the workflow.
 
 ## Summary
 
