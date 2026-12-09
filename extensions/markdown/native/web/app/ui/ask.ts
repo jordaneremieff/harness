@@ -337,10 +337,9 @@
 			if (body) positionBody(body);
 		}
 		function positionBody(body: HTMLElement) {
-			// In a very short pane the open card may cover the quiet place line, so its composer fits.
+			// The card stays below the place line; in a pane too short for it, the card scrolls.
 			const box = app.getBoundingClientRect(),
-				chrome = box.height <= 300 ? get(".bar").getBoundingClientRect().bottom : api.uiDOM.chromeBottom(),
-				top = chrome - box.top,
+				top = api.uiDOM.chromeBottom() - box.top,
 				bottom = tray.hidden ? box.height : tray.getBoundingClientRect().top - box.top;
 			if (card.hasAttribute("data-expanded")) return placeExpanded(box, top + 6, bottom);
 			const log = body.querySelector<HTMLElement>(".ask-messages"),
