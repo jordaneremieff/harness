@@ -25,7 +25,6 @@ export function parseBackendArgs(args: readonly string[]): { owner: string; cwd:
 
 async function run(args: readonly string[]): Promise<void> {
 	const { owner, cwd, agentDir: given } = parseBackendArgs(args);
-	if (given) process.env.PI_CODING_AGENT_DIR = given;
 	const [{ getAgentDir, getPackageDir }, { AgentManager }, client, preferences, { newAgentDefaults }, { AppSession }] =
 		await Promise.all([
 			import("@earendil-works/pi-coding-agent"),
@@ -36,7 +35,7 @@ async function run(args: readonly string[]): Promise<void> {
 			import("./app-session.ts"),
 		]);
 	const restoreWarnings = client.suppressProcessWarnings();
-	const agentDir = process.env.PI_AGENT_DIR ?? getAgentDir();
+	const agentDir = given ?? process.env.PI_AGENT_DIR ?? getAgentDir();
 	const root = resolve(process.env.PI_AGENT_SESSIONS_DIR ?? join(agentDir, "agent-sessions"));
 	mkdirSync(root, { recursive: true, mode: 0o700 });
 	const creation = await client.creationServices(agentDir);
@@ -74,6 +73,9 @@ async function run(args: readonly string[]): Promise<void> {
 }
 
 export async function appBackendMain(args = process.argv.slice(2)): Promise<void> {
+	// Pi's agent directory decides where the managed install is found and what the backend reads.
+	const given = parseBackendArgs(args).agentDir;
+	if (given) process.env.PI_CODING_AGENT_DIR = given;
 	const hook = installPeerResolver(managedRelease().anchor);
 	try {
 		await run(args);

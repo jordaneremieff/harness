@@ -42,17 +42,20 @@ final class Backend {
     }
 
     func start() throws {
+        // The main queue keeps chunks in arrival order, which separate tasks would not.
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let bytes = handle.availableData
-            Task { @MainActor in self?.receive(bytes) }
+            if bytes.isEmpty { handle.readabilityHandler = nil }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(bytes) } }
         }
         errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let bytes = handle.availableData
-            Task { @MainActor in self?.diagnose(bytes) }
+            if bytes.isEmpty { handle.readabilityHandler = nil }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.diagnose(bytes) } }
         }
         process.terminationHandler = { [weak self] process in
             let status = process.terminationStatus
-            Task { @MainActor in self?.ended(status) }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.ended(status) } }
         }
         try process.run()
     }
