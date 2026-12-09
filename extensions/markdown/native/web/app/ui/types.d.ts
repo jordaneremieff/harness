@@ -445,6 +445,12 @@ declare global {
 		createAskSessions(): ReaderAskSessions;
 		flushReviewDrafts(): Promise<boolean>;
 		createViewsUI(context: ReaderUIContext, navigation: ReaderNavigation): ReaderViewsUI;
+		/** Undo and Redo of each text field of a page, apart from WebKit's single page history. */
+		createFieldHistory(): {
+			/** Records the state before an edit of a field; typing runs coalesce into one step. */
+			record(field: HTMLInputElement | HTMLTextAreaElement, inputType: string): void;
+			step(field: HTMLInputElement | HTMLTextAreaElement, name: "undo" | "redo"): void;
+		};
 		createMenu<C extends ReaderMenuPlace>(options: ReaderMenuOptions<C>): ReaderContextMenu;
 		createContextMenu(
 			context: ReaderUIContext,
