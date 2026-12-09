@@ -767,6 +767,9 @@
 		}
 		function refreshBatch() {
 			if (!session.comments.length && !hasText(session.overall)) batchList.hidePopover();
+			// The field follows the batch while the list is closed too, so a sent overall comment
+			// never comes back as the start of the next one.
+			syncOverallField();
 			refreshTray();
 			if (batchList.matches(":popover-open")) drawBatchList();
 		}
