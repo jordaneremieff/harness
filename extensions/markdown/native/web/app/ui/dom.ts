@@ -243,8 +243,16 @@
 			setText(level, percent);
 			level.setAttribute("aria-label", `Zoom ${percent}, Default Text Size`);
 		}
-		if (smaller) smaller.disabled = !state.canOut;
-		if (bigger) bigger.disabled = !state.canIn;
+		// A step to the end of the range disables its button; the focus moves to the other one.
+		const ends: [HTMLButtonElement | null, boolean, HTMLButtonElement | null][] = [
+			[smaller, !state.canOut, bigger],
+			[bigger, !state.canIn, smaller],
+		];
+		for (const [button, end, other] of ends) {
+			if (!button) continue;
+			if (end && button === document.activeElement) other?.focus();
+			button.disabled = end;
+		}
 	}
 	// The chrome above the content is the bar and the place line under it; the line grows when a
 	// file name wraps, so #app takes the line's height for every offset that reads --bar-h.

@@ -13,6 +13,7 @@ class FakeText {
 		return this.data;
 	}
 }
+const focused: { element: FakeElement | null } = { element: null };
 class FakeElement {
 	attributes = new Map<string, string>();
 	children: (FakeElement | FakeText)[] = [];
@@ -43,6 +44,9 @@ class FakeElement {
 	set textContent(value: string) {
 		this.children = [new FakeText(value)];
 	}
+	focus() {
+		focused.element = this;
+	}
 	addEventListener(type: string, run: () => void) {
 		this.listeners.set(type, [...(this.listeners.get(type) ?? []), run]);
 	}
@@ -61,6 +65,9 @@ class FakeElement {
 
 function dom() {
 	const document = {
+		get activeElement() {
+			return focused.element;
+		},
 		createElement: (tag: string) => new FakeElement(tag),
 		createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
 	};
@@ -100,6 +107,14 @@ test("the zoom row shows the host's level and asks the host for one step", () =>
 	assert.equal(bigger.disabled, true);
 	ui.showZoom(row as unknown as ParentNode, { level: 0.75, canIn: true, canOut: true });
 	assert.equal(level.textContent, "75%");
+
+	// The button that reaches the end of the range hands the focus to the other one.
+	bigger.focus();
+	ui.showZoom(row as unknown as ParentNode, { level: 5, canIn: false, canOut: true });
+	assert.equal(bigger.disabled, true);
+	assert.equal(focused.element, smaller);
+	ui.showZoom(row as unknown as ParentNode, { level: 0.25, canIn: true, canOut: false });
+	assert.equal(focused.element, bigger);
 });
 
 test("both pages put the zoom row in their text and appearance panel and send the zoom command", () => {
