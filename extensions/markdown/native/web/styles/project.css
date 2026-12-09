@@ -248,7 +248,9 @@
   /* The head stays at the left while the code scrolls sideways. */
   .content-head { position: sticky; left: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 12px 16px 8px; }
   .content-head[hidden] { display: none; }
-  .diff-head { justify-content: space-between; }
+  /* The diff head stays at the top of the diff as the file scrolls, above the sticky number
+     columns, the marks and the Ask card; wrapped onto two rows it sticks as it is. */
+  .diff-head { top: 0; z-index: 5; justify-content: space-between; background: var(--paper); }
   /* The file's path wraps and the head grows; the status tile keeps to the path's first line, and
      the counts, Reviewed and Open in Files keep their own row below. */
   .diff-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; flex: 1 1 100%; font: 500 14px/20px var(--font); color: var(--heading); }

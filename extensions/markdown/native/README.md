@@ -394,8 +394,10 @@ below; a run of ten lines or fewer is one control, "Show 6 unchanged lines". Aft
 the gap row stays under the pointer and the lines on the far side of the gap keep their
 place. Revealed lines are ordinary lines with both numbers and syntax colour. The diff head
 has one control for the whole file: Show all lines, then Collapse to changes (Option-Command-A
-for both). Show all keeps the first line in view where it was; Collapse returns to the
-default context and keeps the first changed line in view where it was. Option-Down and Up
+for both). The head stays at the top of the diff as the file scrolls, so the control is
+always in reach; a reveal, Find, a hunk step or an opened comment brings its line below it. Show all keeps the first line in view where it was; Collapse returns to the
+default context and keeps the first changed line in view where it was, or with none in view
+the gap row that hides the first line in view. Option-Down and Up
 step one hunk at a time whatever is shown. The lines revealed in a file stay for the session
 for each comparison, across Refresh and a return to the file, while both sides of the file
 are unchanged; a changed file returns to the default context. Find searches every line of
