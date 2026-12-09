@@ -106,6 +106,7 @@
 			rows = tree ? model.visibleRows(tree, view) : [];
 			const at = keep ? rows.findIndex((row) => tree?.nodes[row.node].path === keep) : -1;
 			active = at >= 0 ? at : Math.min(active, Math.max(0, rows.length - 1));
+			options.onRows?.(rows);
 			list.set(rows.length);
 			describeActive();
 		}
@@ -219,6 +220,10 @@
 				list.reveal(active);
 			},
 			redraw: () => list.redraw(),
+			refresh() {
+				options.onRows?.(rows);
+				list.redraw();
+			},
 			focusFilter,
 			clear() {
 				filter.value = "";

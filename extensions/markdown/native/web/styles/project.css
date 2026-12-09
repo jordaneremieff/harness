@@ -3,7 +3,7 @@
    Latte, Frappé, Macchiato and Mocha. */
 @layer tokens {
   #app[data-project] {
-    --outline-w: 240px;
+    --outline-w: 340px;
     --row-h: 28px;
     /* Diff surfaces: a full-row tint, and a stronger tint for the changed words. */
     --diff-add: light-dark(color-mix(in srgb, var(--ok) 12%, var(--paper)), color-mix(in srgb, var(--ok) 10%, var(--paper)));
@@ -185,7 +185,7 @@
   .vlist-space { position: relative; }
   .tree-row {
     position: absolute; left: 8px; right: 8px; height: var(--row-h);
-    display: flex; align-items: center; gap: 4px; padding: 0 8px 0 calc(4px + var(--depth, 0) * 12px); border-radius: var(--r-s);
+    display: flex; align-items: center; gap: 4px; padding: 0 8px 0 calc(4px + var(--depth, 0) * 8px); border-radius: var(--r-s);
     font: 400 14px/1 var(--font); color: var(--ink); white-space: nowrap;
   }
   .tree-row:hover { background: var(--hover); }
@@ -200,19 +200,20 @@
   .tree-row .name.changed { color: var(--changed-ink); }
   /* A file git does not track yet: a quiet word after its name. */
   .tree-row .tag-new { flex: none; font: 500 12px/1 var(--font); color: var(--path-dim); }
-  /* The columns take the width of the widest count and fraction in the tree. */
-  .tree-row :is(.add, .del) { flex: none; width: var(--count-w, 4ch); text-align: right; font: 600 12px/1 var(--mono); font-variant-numeric: tabular-nums; }
-  .tree-row .add { margin-left: auto; color: var(--count-add); }
-  .tree-row .del { color: var(--count-del); }
-  /* A blank count gives its room to a long name before the name elides. */
-  .tree-row :is(.add, .del):empty { flex: 0 1000 auto; min-width: 0; }
+  /* Each column takes the width of the widest text it shows; a column with none takes no room. */
+  .tree-row :is(.add, .del) { flex: none; text-align: right; font: 600 12px/1 var(--mono); font-variant-numeric: tabular-nums; }
+  .tree-row .add { width: var(--add-w, 0ch); margin-left: auto; color: var(--count-add); }
+  .tree-row .del { width: var(--del-w, 0ch); color: var(--count-del); }
   .tree-row .cc:empty { display: none; }
-  .tree-row :is(.cc, .rv-cell) { margin-left: 4px; }
   .tree-row .rv-cell {
-    flex: none; width: max(14px, var(--rv-w, 3ch)); display: inline-flex; justify-content: flex-end;
+    flex: none; width: max(14px, var(--rv-w, 0ch)); margin-left: 4px; display: inline-flex; justify-content: flex-end;
     font: 500 12px/1 var(--mono); font-variant-numeric: tabular-nums;
   }
   .tree-row[data-kind="dir"] :is(.add, .del, .frac) { font-weight: 500; color: var(--path-dim); }
+  /* The drawer of a narrow window is narrower than the docked panel: the rows take more of it. */
+  @container app (width < 560px) {
+    .tree-row { left: 4px; right: 4px; padding-right: 4px; }
+  }
 
   /* Buttons with words inside the content. */
   .text-b {

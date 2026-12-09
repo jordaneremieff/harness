@@ -300,16 +300,18 @@ project window; the page's title menu offers the ten most recent roots, kept in
 files, each by name, an indent per level and a twisty on each folder. Up and Down move,
 Right opens a folder or enters it, Left closes it or goes to its parent, Enter opens, and
 typing fills the filter above the tree. The filter takes path fragments in any order and
-shows its matches with their folders open; clearing it restores the folders as they were.
-In Files, folders start closed. In Changes, the tree holds the changed files: folders start
+shows its matches with their folders open; clearing it restores the folders as they were. In
+Files, folders start closed. In Changes, the tree holds the changed files: folders start
 open, and a chain of folders with one child folder is one row (`a/b/c`). A file row has its
-status (A, M, D, R or T), its name, the added and removed counts in aligned columns and the
-Reviewed mark (Space toggles it); a renamed file sits under its new folder and a deleted file
-where it was. A closed folder shows the sums of its files' counts and how many of them are
-reviewed (`2/5`). Folders closed in a comparison stay closed for the session, across
-Refresh; a file that a refresh adds opens the folders above it. Option-Command-Down and Up
-move to the next and previous file in the tree's order, among the filter's matches, and open
-the folders above it; the row of the shown file stays selected and in view.
+status (A, M, D, R or T), its whole name, the added and removed counts in columns as wide as
+their widest text, and the Reviewed mark (Space toggles it); a renamed file sits under its
+new folder and a deleted file where it was. A closed folder shows the sums of its files'
+counts and how many of them are reviewed (`2/5`). Folders closed in a comparison stay closed
+for the session, across Refresh; a file that a refresh adds opens the folders above it.
+Option-Command-Down and Up move to the next and previous file in the tree's order, among the
+filter's matches, and open the folders above it; the row of the shown file stays selected
+and in view. The panel opens wide enough for a name of about 24 characters four folders
+deep; drag its edge to change the width, and double-click the edge to restore it.
 
 **Read-only by construction.** The page never writes under the root, and the reader never
 runs the folder's content. Git runs as `/usr/bin/git` with a fixed argument list, never

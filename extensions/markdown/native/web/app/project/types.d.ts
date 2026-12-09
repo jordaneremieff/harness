@@ -240,6 +240,8 @@ declare global {
 		selected(): string | undefined;
 		/** Opens a file: Enter or a click on its row. */
 		open(path: string): void;
+		/** Called with the rows before they are drawn, each time they change. */
+		onRows?(rows: readonly ProjectTreeRow[]): void;
 		/** A key of the view's own, on the active row; true when it handled the key. */
 		key?(event: KeyboardEvent, node: ProjectTreeNode): boolean;
 	}
@@ -252,6 +254,8 @@ declare global {
 		/** Opens the folders above a path, makes its row the active one and scrolls the panel to it. */
 		reveal(path: string): void;
 		redraw(): void;
+		/** Redraws after the view's own data changed: `onRows` runs again first. */
+		refresh(): void;
 		focusFilter(text?: string): void;
 		/** Empties the filter and forgets the folders closed under it. */
 		clear(): void;

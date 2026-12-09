@@ -675,6 +675,29 @@ final class ProjectCheckSession {
         + (r.querySelector('.name')?.textContent ?? '') + (r.querySelector('.tile[data-status]')?.dataset.status ?? '')).join('|');
     """
 
+    /// The file names in the Changes tree that do not show whole, or "none" and the least spare
+    /// room. A name's natural width comes from an unconstrained copy in its own row, as an elided
+    /// box reports no overflow.
+    static let elidedNames = """
+    const names = [...document.querySelectorAll('#changes-list .tree-row[data-kind="file"] .name')];
+    if (!names.length) return 'no rows';
+    const room = names.map(n => {
+        const copy = n.cloneNode(true);
+        copy.style.cssText = 'position:absolute;visibility:hidden;flex:none;width:auto;max-width:none;min-width:0;overflow:visible';
+        n.parentElement.append(copy);
+        const need = copy.getBoundingClientRect().width; copy.remove();
+        const box = n.getBoundingClientRect(), next = n.nextElementSibling?.getBoundingClientRect();
+        // The free space after a name that fits: up to the next column, less the row's gap.
+        const free = next ? next.left - box.right - 4 : 0;
+        return { name: n.textContent, need, has: box.width, free };
+    });
+    // A box even a fraction of a pixel short of its text shows the ellipsis.
+    const cut = room.filter(r => r.need > r.has + 0.001);
+    if (cut.length) return cut.map(r => `${r.name} needs ${r.need.toFixed(1)} px, has ${r.has.toFixed(1)}`).join(', ');
+    const least = room.reduce((a, b) => (b.has - b.need + b.free < a.has - a.need + a.free ? b : a));
+    return `none (least spare ${(least.has - least.need + least.free).toFixed(1)} px, ${least.name})`;
+    """
+
     /// The facts of the first Changes tree row with this name.
     func treeRow(_ name: String) async -> [String: String] {
         let script = """
@@ -751,25 +774,41 @@ final class ProjectCheckSession {
     func changesTree(images: URL?) async -> (checks: [Verification.Check], images: [String]) {
         var checks: [Verification.Check] = []
         var written: [String] = []
+        // A 24-character name four folders deep (src, core, render, view) is a typical deep row.
         let added = ["lib/parse/deep/index.ts": "export const index = 1;\n", "lib/parse/deep/reader.ts": "export const read = () => 1;\n",
-                     "src/core/index.ts": "export * from \"./controller\";\n"]
+                     "src/core/index.ts": "export * from \"./controller\";\n",
+                     "src/core/render/view/column-width-planners.ts": "export const plan = [];\n",
+                     "src/core/render/table-layout.ts": "export const layout = {};\n"]
         for (path, text) in added { try? ProjectFixture.write(fixture.root, path, text) }
         defer {
-            for path in ["lib", "src/core/index.ts", "src/core/later.ts"] { try? FileManager.default.removeItem(atPath: fixture.root + "/" + path) }
+            for path in ["lib", "src/core/index.ts", "src/core/later.ts", "src/core/render"] {
+                try? FileManager.default.removeItem(atPath: fixture.root + "/" + path)
+            }
         }
         _ = await navigate(ProjectSubject(root: fixture.root, view: .changes, path: "src/core/controller.ts", compare: .uncommitted))
         _ = await js("document.getElementById('changes-list').focus(); return true;")
         await refreshKey()
 
-        let nested = "d1:lib/parse/deep|f2:index.tsA|f2:reader.tsA|d1:notes|f2:renamed.txtR|d1:src|d2:core|f3:controller.tsM|f3:index.tsA|f2:new.tsA|f1:old.txtD"
+        let nested = "d1:lib/parse/deep|f2:index.tsA|f2:reader.tsA|d1:notes|f2:renamed.txtR|d1:src|d2:core|d3:render|d4:view"
+            + "|f5:column-width-planners.tsA|f4:table-layout.tsA|f3:controller.tsM|f3:index.tsA|f2:new.tsA|f1:old.txtD"
         let structured = await wait(seconds: 5) { await text(Self.treeRows) == nested }
         let shownRows = await text(Self.treeRows)
         let role = await text("return document.getElementById('changes-list').getAttribute('role') ?? '';")
         let selectedKept = (await treeRow("controller.ts"))["selected"] == "true"
+        // Every file name shows whole at the default panel width, and in the narrow drawer.
+        await panelSettled()
+        let cutWide = await text(Self.elidedNames)
+        await width(420)
+        _ = await click("#b-outline")
+        await panelSettled()
+        let cutDrawer = await text(Self.elidedNames)
+        await key(53, "\u{1b}")
+        await width(820)
+        let fileRows = await number(Self.changeRows)
         written += await treeImages("nested", to: images)
         checks.append(.init(name: "changes-tree-structure",
-            pass: structured && role == "tree" && selectedKept,
-            detail: "rows \(shownRows); role \(role); controller.ts still selected after Refresh \(selectedKept)"))
+            pass: structured && role == "tree" && selectedKept && fileRows == 9 && cutWide.hasPrefix("none") && cutDrawer.hasPrefix("none"),
+            detail: "rows \(shownRows); role \(role); controller.ts still selected after Refresh \(selectedKept); file names cut at 820 px: \(cutWide); in the 420 px drawer: \(cutDrawer)"))
 
         // The sums of a closed folder: the counts of its files and how many are reviewed.
         let listed = (await request("projectCompare", ["compare": ["kind": "uncommitted"]]))["files"] as? [[String: Any]] ?? []
@@ -789,7 +828,7 @@ final class ProjectCheckSession {
         let hidden = await number(Self.changeRows) == 4
         written += await treeImages("collapsed", to: images)
         checks.append(.init(name: "changes-tree-folder-sums-and-reviewed",
-            pass: marked && closed && hidden && folder["add"] == wantAdd && folder["del"] == wantDel && folder["frac"] == "2/\(under.count)" && under.count == 3,
+            pass: marked && closed && hidden && folder["add"] == wantAdd && folder["del"] == wantDel && folder["frac"] == "2/\(under.count)" && under.count == 5,
             detail: "marked controller.ts and new.ts \(marked); src closed \(closed), file rows hidden \(hidden); src shows \(folder["add"] ?? "") \(folder["del"] ?? "") \(folder["frac"] ?? ""), wanted \(wantAdd) \(wantDel) 2/\(under.count)"))
 
         // Right opens the active folder and Left closes it; a click opens and closes it.
@@ -804,7 +843,7 @@ final class ProjectCheckSession {
         let leftClosed = await treeRow("src")["expanded"] == "false"
         let foldedRows = await number("return document.querySelectorAll('#changes-list .tree-row').length;")
         checks.append(.init(name: "changes-tree-collapse-by-click-and-keys",
-            pass: closed && clickOpened && clickClosed && rightOpened && leftClosed && openRows == 11 && foldedRows == 7,
+            pass: closed && clickOpened && clickClosed && rightOpened && leftClosed && openRows == 15 && foldedRows == 7,
             detail: "click closes \(closed), opens \(clickOpened), closes \(clickClosed); Right opens \(rightOpened) (\(openRows) rows); Left closes \(leftClosed) (\(foldedRows) rows)"))
 
         // The next file in the tree's order is inside the closed folder: it opens.
@@ -812,15 +851,15 @@ final class ProjectCheckSession {
         let onRename = await wait(seconds: 5) { await text(Self.location).hasSuffix("renamed.txt") }
         await key(125, Self.down, flags: [.option, .command])
         let nextShown = await wait(seconds: 5) {
-            let place = await text(Self.location), row = await treeRow("controller.ts")
-            return place.hasSuffix("controller.ts") && row["selected"] == "true"
+            let place = await text(Self.location), row = await treeRow("column-width-planners.ts")
+            return place.hasSuffix("column-width-planners.ts") && row["selected"] == "true"
         }
         let reopened = await treeRow("src")["expanded"] == "true"
         await key(126, Self.up, flags: [.option, .command])
         let previousShown = await wait(seconds: 5) { await treeRow("renamed.txt")["selected"] == "true" }
         checks.append(.init(name: "changes-tree-next-file-opens-a-closed-folder",
             pass: onRename && nextShown && reopened && previousShown,
-            detail: "renamed.txt shown \(onRename); Option-Command-Down shows controller.ts \(nextShown) and opens src \(reopened); Option-Command-Up back \(previousShown)"))
+            detail: "renamed.txt shown \(onRename); Option-Command-Down shows column-width-planners.ts \(nextShown) and opens src \(reopened); Option-Command-Up back \(previousShown)"))
 
         // The filter shows its matches with their folders open; clearing it restores the closed ones.
         await clickRow("src")
@@ -842,7 +881,8 @@ final class ProjectCheckSession {
         try? ProjectFixture.write(fixture.root, "src/core/later.ts", "export const later = true;\n")
         _ = await js("document.getElementById('changes-list').focus(); return true;")
         await refreshKey()
-        let kept = "d1:lib/parse/deep|d1:notes|f2:renamed.txtR|d1:src|d2:core|f3:controller.tsM|f3:index.tsA|f3:later.tsA|f2:new.tsA|f1:old.txtD"
+        let kept = "d1:lib/parse/deep|d1:notes|f2:renamed.txtR|d1:src|d2:core|d3:render|d4:view|f5:column-width-planners.tsA"
+            + "|f4:table-layout.tsA|f3:controller.tsM|f3:index.tsA|f3:later.tsA|f2:new.tsA|f1:old.txtD"
         let refreshed = await wait(seconds: 5) { await text(Self.treeRows) == kept }
         let afterRefresh = await text(Self.treeRows)
         checks.append(.init(name: "changes-tree-state-kept-across-refresh",

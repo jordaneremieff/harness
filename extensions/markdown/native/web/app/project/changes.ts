@@ -59,15 +59,31 @@
 				removed = file.removed ? `\u2212${file.removed}` : "";
 			return [el("span", { class: "add" }, file.binary ? "bin" : added), el("span", { class: "del" }, removed)];
 		}
-		/** Sizes the columns to the widest count and the widest reviewed fraction of the tree. */
-		function widenColumns() {
-			const widest = [...files, ...sums].reduce((max, item) => Math.max(max, item.added ?? 0, item.removed ?? 0), 0),
-				most = String(files.length).length;
-			listBox.style.setProperty("--count-w", `${Math.max(3, String(widest).length + 1)}ch`);
-			listBox.style.setProperty("--rv-w", `${2 * most + 1}ch`);
+		/**
+		 * Sizes the count and Reviewed columns to the widest text they show: the counts of every file,
+		 * and the sums and reviewed fraction of each closed folder in view. A column with no text
+		 * takes no room, which a file name needs.
+		 */
+		function widenColumns(rows: readonly ProjectTreeRow[]) {
+			const width = { add: 0, del: 0, rv: 0 };
+			const measure = (item: { added?: number; removed?: number; binary?: boolean }) => {
+				const added = item.binary ? 3 : item.added ? String(item.added).length + 1 : 0;
+				width.add = Math.max(width.add, added);
+				width.del = Math.max(width.del, item.removed ? String(item.removed).length + 1 : 0);
+			};
+			for (const file of files) measure(file);
+			for (const row of rows) {
+				const sum = row.open ? undefined : sums[row.node];
+				if (!sum?.files) continue;
+				measure(sum);
+				width.rv = Math.max(width.rv, `${sum.reviewed}/${sum.files}`.length);
+			}
+			listBox.style.setProperty("--add-w", `${width.add}ch`);
+			listBox.style.setProperty("--del-w", `${width.del}ch`);
+			listBox.style.setProperty("--rv-w", `${width.rv}ch`);
 		}
-		function resum() {
-			sums = filesTree.tree ? model.folderSums(filesTree.tree, files, isReviewed) : [];
+		function resum(tree = filesTree.tree) {
+			sums = tree ? model.folderSums(tree, files, isReviewed) : [];
 		}
 		/** The file name whole, then its folder in the quiet colour, which elides at its end. */
 		function namedPath(path: string) {
@@ -150,6 +166,7 @@
 			view,
 			selected: () => selected,
 			open: (path) => void select(path),
+			onRows: widenColumns,
 			cells(node, row) {
 				const file = byPath.get(node.path);
 				return node.kind === "dir" || !file ? folderCells(node, row) : fileCells(file);
@@ -160,9 +177,10 @@
 				return true;
 			},
 		});
+		/** Redraws the rows after a Reviewed mark changed, which changes the sums. */
 		function redrawTree() {
 			resum();
-			filesTree.redraw();
+			filesTree.refresh();
 		}
 
 		// The diff rows. Numbers and the sign are generated content of empty spans, so a copy takes
@@ -415,15 +433,12 @@
 			kept.set(key, { toggled, paths: new Set(byPath.keys()) });
 			view.toggled = toggled;
 			view.collapsed.clear();
-			filesTree.set(
-				model.buildTree(
-					files.map((file) => ({ path: file.path, kind: "file" as const })),
-					true,
-				),
+			const tree = model.buildTree(
+				files.map((file) => ({ path: file.path, kind: "file" as const })),
+				true,
 			);
-			resum();
-			widenColumns();
-			filesTree.redraw();
+			resum(tree);
+			filesTree.set(tree);
 		}
 		async function load(next: ProjectCompare, path?: string) {
 			const ticket = ++loadTicket;

@@ -536,7 +536,10 @@
 		listen(window, "focus", () => void check());
 
 		get("#scrim").addEventListener("click", () => closeDrawer());
-		const grip = get("#grip");
+		const grip = get("#grip"),
+			// The panel's default width is the stylesheet's; a double click on the grip returns to it.
+			panelWidth = Number.parseFloat(getComputedStyle(app).getPropertyValue("--outline-w"));
+		grip.setAttribute("aria-valuenow", String(panelWidth));
 		function setWidth(width: number) {
 			const value = Math.round(Math.max(180, Math.min(460, width)));
 			app.style.setProperty("--outline-w", `${value}px`);
@@ -557,7 +560,7 @@
 		};
 		grip.addEventListener("pointerup", stop);
 		grip.addEventListener("pointercancel", stop);
-		grip.addEventListener("dblclick", () => setWidth(240));
+		grip.addEventListener("dblclick", () => setWidth(panelWidth));
 		grip.addEventListener("keydown", (event) => {
 			if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 			event.preventDefault();
