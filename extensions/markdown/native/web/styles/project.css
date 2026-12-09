@@ -10,6 +10,10 @@
     --diff-del: color-mix(in srgb, var(--err) 10%, var(--paper));
     --diff-add-word: light-dark(color-mix(in srgb, var(--ok) 22%, var(--paper)), color-mix(in srgb, var(--ok) 16%, var(--paper)));
     --diff-del-word: color-mix(in srgb, var(--err) 18%, var(--paper));
+    /* Lines chosen for a comment: the accent over the row's own surface, tint included. */
+    --pick: color-mix(in srgb, var(--accent) 14%, var(--paper));
+    --pick-add: color-mix(in srgb, var(--accent) 14%, var(--diff-add));
+    --pick-del: color-mix(in srgb, var(--accent) 14%, var(--diff-del));
     /* Text on a tint moves part of the way to a contrasting neutral of the palette: a dark crust
        in Latte, the heading ink in the dark flavours. Hue stays; contrast rises. */
     --ink-end: light-dark(var(--ctp-dark-crust), var(--heading));
@@ -39,8 +43,9 @@
     --syn-macro: var(--ctp-code-macro);
     --syn-meta: var(--ctp-code-meta);
   }
-  /* On an added or removed row the same roles move toward the neutral, so they read on the tints. */
-  #app[data-project] .diff .dl:is([data-kind="added"], [data-kind="removed"]) {
+  /* On an added or removed row, and on a chosen line, the same roles move toward the neutral, so
+     they read on the tints. */
+  #app[data-project] :is(.diff .dl:is([data-kind="added"], [data-kind="removed"]), .code :is(.ln, .dl):is([data-comment-pick], [data-comment-mark="pending"])) {
     --syn-key: color-mix(in srgb, var(--ctp-mauve-text) var(--tint-ink), var(--ink-end));
     --syn-str: color-mix(in srgb, var(--ctp-green-text) var(--tint-ink), var(--ink-end));
     --syn-num: color-mix(in srgb, var(--ctp-peach-text) var(--tint-ink), var(--ink-end));
@@ -61,6 +66,8 @@
     --row-sign-add: color-mix(in srgb, var(--ctp-green-text) var(--tint-ink), var(--ink-end));
     --row-sign-del: color-mix(in srgb, var(--err) var(--tint-ink), var(--ink-end));
   }
+  /* A chosen line sits on a stronger tint, so its inks move further toward the neutral. */
+  #app[data-project] .code :is(.ln, .dl):is([data-comment-pick], [data-comment-mark="pending"]) { --tint-ink: 45%; }
 }
 
 @layer layout {
@@ -78,7 +85,8 @@
   .project-main > .content { grid-area: 1 / 1; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
   /* Each view keeps its own panel and content laid out, so its scroll position survives a switch. */
   #app[data-view="files"] [data-for="changes"], #app[data-view="changes"] [data-for="files"] { visibility: hidden; pointer-events: none; }
-  .project-scroll { overflow: auto; overscroll-behavior: contain; min-height: 0; outline: none; }
+  /* The scroll is the container that rows under lines, such as comments, take their width from. */
+  .project-scroll { overflow: auto; overscroll-behavior: contain; min-height: 0; outline: none; container: code / inline-size; }
   .project-scrim { display: none; }
 
   /* A narrow window: the panel is a drawer over the content, opened by the panel button. */
@@ -105,8 +113,7 @@
 }
 
 @layer components {
-  /* The bar: icons only, the view switch in two words. Ask waits for comments on code. */
-  #app[data-project] .bar #b-ask[aria-disabled="true"] { color: var(--ink-3); background: none; }
+  /* The bar: icons only, the view switch in two words. */
   #app[data-project] .bar .kind[data-kind="file"] { --k: var(--kind-file); }
   #app[data-project] .bar > #b-open-reader { order: 2; flex-shrink: 0; }
   #app[data-project] .bar > #b-open-reader[hidden] { display: none; }
@@ -175,6 +182,9 @@
   /* The count columns take the width of the widest count in the list. */
   :is(.file-row, .diff-facts) :is(.add, .del) { flex: none; width: var(--count-w, 4ch); text-align: right; font: 600 12px/1 var(--mono); font-variant-numeric: tabular-nums; }
   :is(.file-row, .diff-facts) .add { color: var(--count-add); }
+  /* Open and pending comments on a file: a column of its own after the line counts. */
+  :is(.tree-row, .file-row) .comment-count { flex: none; min-width: 3ch; text-align: right; font: 600 12px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+  .tree-row .comment-count { margin-left: auto; padding-left: 8px; }
   :is(.file-row, .diff-facts) .del { color: var(--count-del); }
   .rv { flex: none; margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
   .compare-pick {
@@ -267,8 +277,8 @@
   .diff .dl[data-kind="removed"] { background: var(--diff-del); }
   .diff .dl[data-kind="added"] .w { background: var(--diff-add-word); }
   .diff .dl[data-kind="removed"] .w { background: var(--diff-del-word); }
-  .diff .dl:is([data-kind="added"], [data-kind="removed"]) { color: var(--row-ink); }
-  .diff .dl:is([data-kind="added"], [data-kind="removed"]) .no { color: var(--row-ink-3); }
+  :is(.diff .dl:is([data-kind="added"], [data-kind="removed"]), .code :is(.ln, .dl):is([data-comment-pick], [data-comment-mark="pending"])) { color: var(--row-ink); }
+  :is(.diff .dl:is([data-kind="added"], [data-kind="removed"]), .code :is(.ln, .dl):is([data-comment-pick], [data-comment-mark="pending"])) .no { color: var(--row-ink-3); }
   .diff .dl[data-kind="added"] .sg { color: var(--row-sign-add); }
   .diff .dl[data-kind="removed"] .sg { color: var(--row-sign-del); }
   .diff .dl.gap { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 4px 16px; margin: 4px 0; background: var(--sunk); }
@@ -288,5 +298,97 @@
     .diff .no:is(.old, .new) { padding: 0; }
     .diff .no.one { padding-right: 8px; }
     .content-head { padding-inline: 12px; }
+  }
+}
+
+/* Comments on code. The reader's own Ask card, tray and list serve both pages; here the card sits
+   in a row of its own under its last line, follows the text size and stays at the left while the
+   code scrolls sideways. */
+@layer components {
+  .code.lines { --ln-w: calc(var(--digits, 3) * 1ch + 40px); }
+  .code-row {
+    position: sticky; left: 0; box-sizing: border-box; width: 100cqw;
+    padding: 4px 16px 8px 48px; font: 400 14px/1.45 var(--font); color: var(--ink); white-space: normal;
+  }
+  .code-row > * { zoom: var(--zoom); max-width: 640px; }
+  .code-row .code-card.ask-card { position: relative; z-index: auto; display: flex; width: auto; box-shadow: var(--shadow), var(--edge); }
+  .code-card .ask-body { display: grid; gap: 8px; }
+  .code-card .review-text, .code-card .ask-question { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .code-card .reply { max-height: 24lh; overflow: auto; }
+  .code-card .ask-actions, .code-matches { display: flex; flex-wrap: wrap; gap: 4px; }
+  .code-row .ask-card .ask-messages { max-height: min(440px, 60cqh); }
+  .code-quote-box { display: grid; gap: 4px; }
+  .code-quote-box .code-where { font: 600 12px/1.4 var(--font); color: var(--ink-2); }
+  .code-quote-box .code-quote { background: var(--paper); }
+  .code-asks:empty { display: none; }
+  .code-asks .code-row { position: static; width: auto; padding-left: 16px; }
+  .code-target { display: block; padding: 8px 12px 0; font: 600 12px/1.4 var(--font); color: var(--ink-2); }
+  .code-outdated-slot:empty { display: none; }
+  .code-outdated {
+    position: sticky; left: 0; box-sizing: border-box; width: 100cqw; padding: 8px 16px;
+    display: grid; gap: 12px; font: 400 14px/1.45 var(--font); color: var(--ink);
+    > * { zoom: var(--zoom); max-width: 640px; }
+    h2 { margin: 0; font: 600 13px/1.4 var(--font); color: var(--ink-2); }
+  }
+  .code-outdated-item {
+    display: grid; gap: 8px; padding: 12px; border-radius: var(--r-l); background: var(--sunk);
+    .code-target { padding: 0; }
+    .code-row { position: static; width: auto; padding: 0; }
+    .code-row > * { zoom: 1; }
+    > button { justify-self: start; }
+  }
+  .code-outdated-head { display: grid; gap: 4px; }
+  .code-quote {
+    margin: 0; padding: 8px 12px; max-height: 12lh; overflow: auto; border-radius: var(--r); background: var(--paper);
+    font: 400 13px/1.6 var(--mono); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .code-match-none { margin: 0; font: 400 12px/1.4 var(--font); color: var(--ink-2); }
+
+  /* The gutter button of the hovered line, over its empty number room or its sign. */
+  .code-comment-add {
+    position: absolute; z-index: 2; left: 4px; top: calc((1lh - 16px) / 2);
+    width: 16px; height: 16px; display: grid; place-items: center; border-radius: var(--r-s);
+    background: var(--accent); color: var(--accent-ink); opacity: 0; transition: opacity .12s;
+  }
+  .code-comment-add .i { width: 12px; height: 12px; }
+  .diff .sg .code-comment-add { left: calc(50% - 8px); }
+  .code :is(.ln, .dl):hover .code-comment-add, .code-comment-add:focus-visible { opacity: 1; }
+  .code .no[data-comment-side], .code .no.one { cursor: pointer; }
+  /* Marks of comments and questions: a gutter button on the last line, and a tint or a dotted
+     underline on the lines, so the kind never rests on colour alone. */
+  .code-mark {
+    position: absolute; z-index: 3; left: 4px; top: calc((1lh - 16px) / 2);
+    width: 16px; height: 16px; display: grid; place-items: center; border-radius: var(--r-s);
+    background: var(--hover); color: var(--agent-text); box-shadow: var(--edge);
+  }
+  .code-mark .i { width: 12px; height: 12px; }
+  .code-mark[data-mark-kind="pending"] { background: var(--accent); color: var(--accent-ink); }
+  .code-mark[data-mark-count]::after {
+    content: attr(data-mark-count); position: absolute; right: -6px; top: -6px; min-width: 12px; height: 12px;
+    border-radius: 6px; background: var(--raised); color: var(--ink); font: 600 9px/12px var(--font); text-align: center; box-shadow: var(--edge);
+  }
+  .diff .sg .code-mark { left: calc(50% - 8px); }
+  .code :is(.ln, .dl):has(.code-mark) .code-comment-add { display: none; }
+  .code :is(.ln, .dl)[data-comment-mark="pending"] { background: var(--pick); }
+  .diff .dl[data-kind="added"][data-comment-mark="pending"] { background: var(--pick-add); }
+  .diff .dl[data-kind="removed"][data-comment-mark="pending"] { background: var(--pick-del); }
+  .code :is(.ln, .dl)[data-comment-mark="asked"] .tx {
+    text-decoration: underline dotted var(--agent-text); text-decoration-thickness: 1.5px; text-underline-offset: 3px;
+  }
+  /* The lines of a drag in progress or of the open card. */
+  .code :is(.ln, .dl)[data-comment-pick] { background: var(--pick); }
+  .diff .dl[data-kind="added"][data-comment-pick] { background: var(--pick-add); }
+  .diff .dl[data-kind="removed"][data-comment-pick] { background: var(--pick-del); }
+
+  /* Why Send waits, above the list's buttons. */
+  #ask-batch-list .batch-list-foot { flex-wrap: wrap; align-items: center; }
+  #ask-batch-list .send-reason { flex-basis: 100%; order: -1; font: 400 12px/1.4 var(--font); color: var(--ink-2); white-space: normal; }
+}
+/* A card in the flow takes the width of its row, with or without a reply. */
+@layer states {
+  .code-row .code-card.ask-card { width: auto; }
+  @container app (width < 560px) {
+    .code-row { padding-inline: 12px; }
+    .code-outdated { padding-inline: 12px; }
   }
 }

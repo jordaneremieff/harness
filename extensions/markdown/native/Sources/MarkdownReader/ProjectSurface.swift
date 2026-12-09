@@ -27,7 +27,13 @@ final class ProjectSurface: NSView {
     var onView: ((LivePaneView) -> Void)?
     private(set) var view: LivePaneView?
     private(set) var pageState: [String: Any] = [:]
-    private var delivered = false
+    /// The conversation and review store for comments on code; nil without a conversation.
+    var reviewLink: () -> ProjectReviewLink? = { nil }
+    /// The batches this page sent, by request ID, with the scope that keeps them.
+    var reviewRequests: [String: (scope: ReviewScope, comments: ReaderReviewComments)] = [:]
+    /// Keys this page's pending review records apart from those of document pages.
+    let reviewDocument = UUID()
+    private(set) var delivered = false
     private var everDelivered = false
     private var showToken = UUID()
     private var shownView: ProjectSubject.View = .files
@@ -89,6 +95,7 @@ final class ProjectSurface: NSView {
         guard showToken == token else { return false }
         subject = next
         let result: Any?
+        let fresh = !delivered
         do {
             if delivered {
                 result = try await page.send(["v": ReaderBridgeCodec.envelopeVersion, "type": "projectNavigate", "subject": next.json])
@@ -98,6 +105,7 @@ final class ProjectSurface: NSView {
         } catch { return false }
         guard showToken == token, (result as? Bool) != false else { return false }
         delivered = true; everDelivered = true
+        if fresh { await replayReplies() }
         await applySettings()
         ProjectRecents(directory: stateDirectory).add(canonical)
         shownView = next.view
@@ -110,6 +118,25 @@ final class ProjectSurface: NSView {
         return true
     }
 
+    /// Sends a standard editing action (Undo, Redo, Select All) to the page, which applies it to
+    /// its focused field or its text.
+    func edit(_ action: Selector) {
+        _ = page.webView.tryToPerform(action, with: nil)
+    }
+
+    func canEdit(_ action: Selector) -> Bool {
+        guard let target = NSApp.target(forAction: action, to: page.webView, from: nil) as? NSResponder else { return false }
+        guard let validator = target as? NSUserInterfaceValidations else { return true }
+        let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+        return validator.validateUserInterfaceItem(item)
+    }
+
+    /// A native command that the project page handles, such as `askSelection`.
+    func sendCommand(_ name: String) {
+        guard delivered else { return }
+        Task { _ = try? await page.send(["v": ReaderBridgeCodec.envelopeVersion, "type": "command", "name": name, "args": [String: Any]()]) }
+    }
+
     private func projectEnvelope(_ subject: ProjectSubject) -> [String: Any] {
         let name = (subject.root as NSString).lastPathComponent
         var git: [String: Any] = ["available": repository?.git != nil]
@@ -118,7 +145,7 @@ final class ProjectSurface: NSView {
         let recent = ProjectRecents(directory: stateDirectory).roots().map { ["root": $0, "name": ($0 as NSString).lastPathComponent] }
         return ["v": ReaderBridgeCodec.envelopeVersion, "type": "project", "subject": subject.json, "title": name.isEmpty ? subject.root : name,
                 "rootDisplay": Self.display(subject.root), "git": git, "capabilities": ["chrome": chrome, "live": live],
-                "recent": recent]
+                "recent": recent, "reviewKey": ReaderBridgeCodec.projectReviewPrefix + subject.root]
     }
 
     /// A root as the place line shows it: the home folder as `~`.
@@ -195,7 +222,22 @@ final class ProjectSurface: NSView {
             pageState = message
             return [:]
         case "command":
-            return try await command(message["name"] as? String ?? "", args: message["args"] as? [String: Any] ?? [:])
+            let name = message["name"] as? String ?? "", args = message["args"] as? [String: Any] ?? [:]
+            if name == "setReviewDraft" { return await setReviewDraft(args) }
+            if name == "setReviewComment" { return await setReviewComment(args) }
+            return try await command(name, args: args)
+        case "query":
+            switch message["kind"] as? String {
+            case "reviewComments": return try await reviewSheet(message)
+            case "reviewDraft": return try await reviewDraft(message)
+            case "markdown":
+                // An agent's answer on a card: Markdown that belongs to no file.
+                guard let text = message["text"] as? String else { throw Refusal("The text is missing.") }
+                return ["html": await Task.detached(priority: .userInitiated) { MarkdownRenderer.detachedHTML(text) }.value]
+            default: throw Refusal("The project page does not handle this query.")
+            }
+        case "prompt":
+            return await sendReview(message)
         case "projectTree":
             guard let repository else { throw Refusal("No project is open.") }
             let tree = try await Task.detached { try repository.tree() }.value
@@ -280,6 +322,20 @@ final class ProjectSurface: NSView {
         case "copy":
             guard let text = args["text"] as? String else { throw Refusal("Nothing to copy.") }
             platform.copyText(text)
+        case "readClipboard":
+            // A field's own menu pastes through the host, so WebKit shows no paste permission prompt.
+            let text = platform.readText() ?? ""
+            guard text.utf8.count <= Limits.sourceBytes else { throw Refusal("The clipboard text is too long to paste.") }
+            return ["text": text]
+        case "openLink":
+            // A link in an answer opens in the browser after he confirms it.
+            guard let href = args["href"] as? String, let url = URL(string: href), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  let window else { throw Refusal("The reader opens only web links.") }
+            let alert = NSAlert()
+            alert.messageText = "Open this link in your browser?"; alert.informativeText = href
+            alert.addButton(withTitle: "Open"); alert.addButton(withTitle: "Cancel")
+            let response = await withCheckedContinuation { continuation in alert.beginSheetModal(for: window) { continuation.resume(returning: $0) } }
+            if response == .alertFirstButtonReturn, !platform.openExternal(url) { throw Refusal("The browser did not open \(href).") }
         case "returnFocus":
             if onReturnFocus?() == true { break }
             if let origin { _ = await platform.returnToTerminal(origin) }

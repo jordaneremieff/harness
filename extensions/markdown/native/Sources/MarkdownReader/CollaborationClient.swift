@@ -145,6 +145,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         let text: String
         let follows: String?
         let authored: [String]
+        /// The message is about code in a folder, which takes Pi's guidance for code.
+        var code = false
     }
     private struct PendingPrompt {
         var operation: String
@@ -172,6 +174,10 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         let batch: Bool
         /// The batch carried an overall comment.
         var overall = false
+        /// The place and lines of a question about code, which a follow-up repeats until it can refer to them.
+        var codeContext: String? = nil
+        /// The thread is about code in a folder: a question or a batch from the project page.
+        var code = false
         var lastRequest: String
         var state: String
         /// The first confirmed request that supplied this thread's context.
@@ -213,12 +219,13 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         if logical == logicalDocument { onPromptState?(request, thread, state, detail) }
     }
 
-    private func registerThread(request: String, thread: String, quote: String?, batch: Bool = false, overall: Bool = false) {
+    private func registerThread(request: String, thread: String, quote: String?, batch: Bool = false, overall: Bool = false,
+                                codeContext: String? = nil, code: Bool = false) {
         if origins[request] == nil { origins[request] = PromptOrigin(logical: logicalDocument, binding: document) }
         let key = threadKey(thread)
         if threads[key] == nil {
             threads[key] = PromptThread(document: logicalDocument, id: thread, quote: quote, batch: batch, overall: overall,
-                                        lastRequest: request, state: "sending")
+                                        codeContext: codeContext, code: code, lastRequest: request, state: "sending")
         } else { threads[key]?.lastRequest = request }
         requestThreads[threadKey(request)] = thread
     }
@@ -242,27 +249,38 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     /// `passage` locates the quote in the current source and is read only when the message gives
     /// the passage. `quote` and `range` are the page's inputs; with `text` they identify the request.
     func submitAnnotation(requestId: String, threadId: String, text: String, quote: String?, range: NSRange? = nil,
-                          passage: @autoclosure () -> PassageExcerpt? = nil, generation: UInt64? = nil, authoredRevision: Int? = nil) async -> PromptSubmission {
+                          passage: @autoclosure () -> PassageExcerpt? = nil, generation: UInt64? = nil, authoredRevision: Int? = nil,
+                          code: CodeQuestion? = nil) async -> PromptSubmission {
         guard authoredRevision.map({ $0 > 0 }) != false else { return .refused("The comment revision is invalid.") }
         let thread = threads[threadKey(threadId)]
         guard thread != nil || requestId == threadId else { return .refused("The question thread is not available.") }
+        // A follow-up continues its thread as it started; only a first question names code.
+        // Only the first request of a thread, or its retry, names code.
+        if thread != nil, code != nil, requestId != threadId { return .refused("The question thread is not available.") }
         let originalQuote = thread == nil ? quote : thread?.quote
+        let codeContext = thread == nil ? code?.context : thread?.codeContext
+        let isCode = thread?.code ?? (code != nil)
         // A later message gives the passage again until a message that gave it reaches the conversation,
         // and then refers to that message.
         let carrier = requestId == threadId ? nil : thread?.contextRequest
-        let input = PromptInput(text: text, quote: quote, range: range, authoredRevision: authoredRevision)
+        let input = PromptInput(text: text, quote: quote, range: range, authoredRevision: authoredRevision, code: code?.anchor, about: code?.about)
         let authored = [text]
-        return await submitPrepared(requestId: requestId, threadId: threadId, inputs: [input], text: text, quote: originalQuote, batch: false) {
+        return await submitPrepared(requestId: requestId, threadId: threadId, inputs: [input], text: text, quote: originalQuote, batch: false,
+                                    codeContext: codeContext, code: isCode) {
             let revision = authoredRevision.map { "Comment written on revision \($0).\n\n" } ?? ""
             if let carrier {
-                guard let message = Self.followUpMessage(comment: text, batch: thread?.batch == true,
-                                                         overall: thread?.overall == true, passage: !(originalQuote ?? "").isEmpty),
+                guard let message = Self.followUpMessage(comment: text, batch: thread?.batch == true, overall: thread?.overall == true,
+                                                         passage: !(originalQuote ?? "").isEmpty, code: codeContext != nil),
                       (revision + message).utf8.count <= 32768 else {
-                    throw PromptRefusal(detail: "Shorten the comment before sending it.")
+                    throw PromptRefusal(detail: codeContext == nil ? "Shorten the comment before sending it." : Self.questionLimit)
                 }
-                return PromptMessage(text: revision + message, follows: carrier, authored: authored)
+                return PromptMessage(text: revision + message, follows: carrier, authored: authored, code: isCode)
             }
             if thread?.batch == true { throw PromptRefusal(detail: "The batch did not reach the conversation. Send the batch first.") }
+            if let codeContext {
+                guard let message = Self.codeQuestionMessage(context: codeContext, comment: text) else { throw PromptRefusal(detail: Self.questionLimit) }
+                return PromptMessage(text: message, follows: nil, authored: authored, code: true)
+            }
             guard let message = Self.annotationMessage(comment: text, quote: originalQuote, passage: passage(), generation: generation),
                   (revision + message).utf8.count <= 32768 else {
                 throw PromptRefusal(detail: "Shorten the comment or select a shorter passage.")
@@ -272,18 +290,23 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     }
 
     /// `overall` is the person's comment on the whole batch, sent with its comments.
+    /// `root` names the project folder of a batch of comments on code; every annotation then carries its code lines.
     func submitBatch(requestId: String, threadId: String, annotations: [Annotation], overall: String? = nil,
-                     generation: UInt64? = nil, authoredRevision: Int? = nil) async -> PromptSubmission {
+                     generation: UInt64? = nil, authoredRevision: Int? = nil, root: String? = nil) async -> PromptSubmission {
         guard authoredRevision.map({ $0 > 0 }) != false else { return .refused("The overall comment revision is invalid.") }
         guard requestId == threadId, threads[threadKey(threadId)]?.batch != false else {
             return .refused("A batch must start a new question thread.")
         }
-        let inputs = annotations.map { PromptInput(text: $0.text, quote: $0.quote, range: $0.range, authoredRevision: $0.authoredRevision) }
+        let inputs = annotations.map { PromptInput(text: $0.text, quote: $0.quote, range: $0.range, authoredRevision: $0.authoredRevision, code: $0.code?.anchor) }
         let authored = (overall.map { [$0] } ?? []) + inputs.map(\.text)
         return await submitPrepared(requestId: requestId, threadId: threadId, inputs: inputs, overall: overall, authoredRevision: authoredRevision, text: "", quote: nil,
-                                    batch: true) {
-            PromptMessage(text: try Self.batchMessage(annotations, overall: overall, generation: generation, authoredRevision: authoredRevision),
-                          follows: nil, authored: authored)
+                                    batch: true, code: root != nil) {
+            let text = if let root {
+                try Self.codeBatchMessage(annotations, root: root, overall: overall, authoredRevision: authoredRevision)
+            } else {
+                try Self.batchMessage(annotations, overall: overall, generation: generation, authoredRevision: authoredRevision)
+            }
+            return PromptMessage(text: text, follows: nil, authored: authored, code: root != nil)
         }
     }
 
@@ -294,8 +317,10 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         let start: Int?
         let length: Int?
         let authoredRevision: Int?
-        init(text: String, quote: String?, range: NSRange?, authoredRevision: Int?) {
-            self.authoredRevision = authoredRevision
+        let code: CodeAnchor?
+        let about: CodeAbout?
+        init(text: String, quote: String?, range: NSRange?, authoredRevision: Int?, code: CodeAnchor? = nil, about: CodeAbout? = nil) {
+            self.authoredRevision = authoredRevision; self.code = code; self.about = about
             self.text = text; self.quote = quote; start = range?.location; length = range?.length
         }
     }
@@ -309,7 +334,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     /// `compose` writes the body and link of a first submission. A retry repeats both, even when
     /// the document has changed since; the same request ID with other inputs is refused.
     private func submitPrepared(requestId: String, threadId: String, inputs: [PromptInput], overall: String? = nil, authoredRevision: Int? = nil, text: String,
-                                quote: String?, batch: Bool, compose: () throws -> PromptMessage) async -> PromptSubmission {
+                                quote: String?, batch: Bool, codeContext: String? = nil, code: Bool = false, compose: () throws -> PromptMessage) async -> PromptSubmission {
         guard !closed else { return .refused(connectionStatus) }
         guard UUID(uuidString: requestId) != nil, UUID(uuidString: threadId) != nil else {
             return .refused("The conversation connection is not available.")
@@ -366,7 +391,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
             pendingPrompt = PendingPrompt(operation: requestId, binding: document, thread: threadId, message: message,
                                           destination: replyDestination, comment: text, quote: quote)
         }
-        registerThread(request: requestId, thread: threadId, quote: quote, batch: batch, overall: overall != nil)
+        registerThread(request: requestId, thread: threadId, quote: quote, batch: batch, overall: overall != nil, codeContext: codeContext, code: code)
         if let pending = pendingPrompt { await postPrompt(pending, logical: beginSend(pending)) }
         return promptSubmission(key, requestId: requestId)
     }
@@ -471,7 +496,26 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         /// The page's selection, which identifies a retry of the same batch.
         var range: NSRange? = nil
         var authoredRevision: Int? = nil
+        /// The lines of a comment on code as the reader read them.
+        var code: CodeLines? = nil
     }
+
+    /// A comment's code anchor and what the reader read for it now.
+    struct CodeLines: Sendable {
+        let anchor: CodeAnchor
+        let reading: CodeAnchor.Reading
+    }
+
+    /// The first question about code: its lines or file, and the opening and quoted lines that precede the comment.
+    struct CodeQuestion: Sendable {
+        let anchor: CodeAnchor?
+        let about: CodeAbout?
+        let context: String
+    }
+
+    static let questionLimit = "Shorten the question. A single question is limited to 32 KiB."
+    static let quoteLimit = "Choose fewer lines. A quote is limited to 8 KiB."
+
 
     struct PromptRefusal: Error {
         let detail: String
@@ -483,20 +527,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     /// selection stays identifiable. A comment whose passage the page no longer locates carries
     /// its quote.
     static func batchMessage(_ annotations: [Annotation], overall: String? = nil, generation: UInt64? = nil, authoredRevision: Int? = nil) throws -> String {
-        guard (1...50).contains(annotations.count) else { throw PromptRefusal(detail: "A batch needs between 1 and 50 comments.") }
-        if let overall, overall.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw PromptRefusal(detail: "The overall comment has no text.")
-        }
-        if let overall, overall.utf8.count > 64 * 1024 {
-            throw PromptRefusal(detail: "Shorten the overall comment before sending the batch.")
-        }
-        let count = annotations.count
+        var message = try batchOpening(count: annotations.count, subject: "this document", overall: overall)
         let excerpts = annotations.compactMap(\.passage)
         let marks = PassageExcerpt.marks(avoiding: excerpts.map(\.text))
-        let sent = "The person sent \(count) \(count == 1 ? "comment" : "comments") on this document together"
-        var message = overall == nil
-            ? sent + ". Address every comment in one pass. Reply to each comment by its number."
-            : sent + ", with an overall comment for the whole batch. Follow the overall comment while you address every comment in one pass, and act on any request it makes. Reply to the overall comment, then to each comment by its number."
         if !excerpts.isEmpty {
             let offsets = generation.map { " Offsets are UTF-16 at generation \($0)." } ?? " Offsets are UTF-16."
             let form = marks.map { " \($0.open) \($0.close) mark the selected text in each source excerpt." }
@@ -529,6 +562,85 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         return message
     }
 
+    /// The first sentences of a batch, which name its subject and how to reply.
+    private static func batchOpening(count: Int, subject: String, overall: String?) throws -> String {
+        guard (1...50).contains(count) else { throw PromptRefusal(detail: "A batch needs between 1 and 50 comments.") }
+        if let overall, overall.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw PromptRefusal(detail: "The overall comment has no text.")
+        }
+        if let overall, overall.utf8.count > 64 * 1024 {
+            throw PromptRefusal(detail: "Shorten the overall comment before sending the batch.")
+        }
+        let sent = "The person sent \(count) \(count == 1 ? "comment" : "comments") on \(subject) together"
+        return overall == nil
+            ? sent + ". Address every comment in one pass. Reply to each comment by its number."
+            : sent + ", with an overall comment for the whole batch. Follow the overall comment while you address every comment in one pass, and act on any request it makes. Reply to the overall comment, then to each comment by its number."
+    }
+
+    /// One message for a batch of comments on code in a project folder. Each comment names its
+    /// file, lines and side in words and shows the lines in a fence of the file's language, with a
+    /// selection that is part of the lines between marks; the lines are the reader's own reading.
+    static func codeBatchMessage(_ annotations: [Annotation], root: String, overall: String? = nil, authoredRevision: Int? = nil) throws -> String {
+        var message = try batchOpening(count: annotations.count, subject: "code in \(root)", overall: overall)
+        // The page's limit: comment texts, quoted lines and the overall comment together.
+        let content = annotations.reduce(overall?.utf8.count ?? 0) { $0 + $1.text.utf8.count + ($1.code?.anchor.quote.utf8.count ?? 0) }
+        guard content <= 131072 else { throw PromptRefusal(detail: "The review is too long to send at once. Shorten or remove comments, then send.") }
+        let parts = annotations.compactMap { item in item.code.flatMap { $0.reading.selection == nil ? nil : $0.reading.lines } }
+        let marks = PassageExcerpt.marks(avoiding: parts)
+        if !parts.isEmpty {
+            message += marks.map { " \($0.open) \($0.close) mark the selected text in each source excerpt." }
+                ?? " Each source excerpt is followed by its selected text."
+        }
+        if let overall {
+            let revision = authoredRevision.map { " (written on revision \($0))" } ?? ""
+            message += "\n\nOverall comment\(revision):\n" + overall
+        }
+        for (index, item) in annotations.enumerated() {
+            let number = index + 1
+            guard let code = item.code else { throw PromptRefusal(detail: "Comment \(number) has no code lines.") }
+            guard !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw PromptRefusal(detail: "Comment \(number) has no text.")
+            }
+            guard code.anchor.fits else { throw PromptRefusal(detail: "Comment \(number): " + quoteLimit) }
+            message += "\n\nComment \(number), \(code.anchor.placeWords):\n" + codeExcerpt(code, marks: marks) + "\n" + item.text
+        }
+        return message
+    }
+
+    /// The quoted lines in a fence, with the selection between marks, or followed by the selected
+    /// text when no pair of marks is free.
+    static func codeExcerpt(_ code: CodeLines, marks: (open: String, close: String)?) -> String {
+        let info = code.anchor.language
+        guard let selection = code.reading.selection else { return fenced(code.reading.lines, info: info) }
+        let units = Array(code.reading.lines.utf16)
+        let head = String(decoding: units[..<selection.lowerBound], as: UTF16.self)
+        let middle = String(decoding: units[selection], as: UTF16.self)
+        let tail = String(decoding: units[selection.upperBound...], as: UTF16.self)
+        guard let marks else { return fenced(code.reading.lines, info: info) + "\nSelected text:\n" + fenced(middle, info: info) }
+        return fenced(head + marks.open + middle + marks.close + tail, info: info)
+    }
+
+    /// What precedes the comment in the first question about code: the folder, then the place and
+    /// the quoted lines, or the file it is about.
+    static func codeQuestionContext(root: String, lines: CodeLines?, about: CodeAbout?) -> String? {
+        if let about { return "Comment on code in \(root): \(about.words)." }
+        guard let lines else { return nil }
+        guard lines.reading.selection != nil else {
+            return "Comment on code in \(root): \(lines.anchor.placeWords):\n" + codeExcerpt(lines, marks: nil)
+        }
+        let marks = PassageExcerpt.marks(avoiding: [lines.reading.lines])
+        let form = marks.map { "\($0.open) \($0.close) mark the selected text:" } ?? "The lines, then the selected text:"
+        return "Comment on code in \(root): \(lines.anchor.placeWords). \(form)\n" + codeExcerpt(lines, marks: marks)
+    }
+
+    /// The first message of a question about code, at most 32 KiB.
+    static func codeQuestionMessage(context: String, comment: String) -> String? {
+        let comment = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !comment.isEmpty else { return nil }
+        let message = context + "\n\nComment:\n" + comment
+        return message.utf8.count <= 32768 ? message : nil
+    }
+
     /// The first message of a question. A located passage names its lines, section and UTF-16
     /// offsets and shows its source line with the selection marked; a quote without a location
     /// appears as the reader showed it.
@@ -549,11 +661,12 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     }
 
     /// A follow-up already links to the delivered request that supplied its context.
-    private static func followUpMessage(comment: String, batch: Bool, overall: Bool, passage: Bool) -> String? {
+    static func followUpMessage(comment: String, batch: Bool, overall: Bool, passage: Bool, code: Bool = false) -> String? {
         let comment = comment.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !comment.isEmpty else { return nil }
         let comments = overall ? "overall comment and comments" : "comments"
-        let context = batch ? "Keep that request’s \(comments) as context.\n\n" : passage ? "Keep its passage as context.\n\n" : ""
+        let context = batch ? "Keep that request’s \(comments) as context.\n\n" : code ? "Keep its code as context.\n\n"
+            : passage ? "Keep its passage as context.\n\n" : ""
         let message = context + comment
         return message.utf8.count <= 32768 ? message : nil
     }
@@ -847,6 +960,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
             var body = identity(pending.binding); body["operationId"] = pending.operation; body["text"] = pending.message.text
             body["follows"] = pending.message.follows
             body["authored"] = pending.message.authored
+            if pending.message.code { body["code"] = true }
             body["destination"] = pending.destination
             let receipt: PromptReceipt = try await post("prompt", body: body)
             guard bridgePromptResults[key] == nil, self.pending(for: logical)?.operation == pending.operation else { return }

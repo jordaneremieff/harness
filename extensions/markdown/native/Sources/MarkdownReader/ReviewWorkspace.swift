@@ -32,39 +32,14 @@ extension EditorWorkspace {
     func reviewDraftPage(_ fields: [String: Any]) async throws -> [String: Any] {
         guard let key = fields["documentKey"] as? String else { throw ReviewStoreError.invalid }
         guard let scope = pendingReviewScope(key: key) else { return ["available": false, "version": 0] }
-        let store = ReviewDraftStore(directory: reviewComments.store.directory)
-        let snapshot = try await Task.detached { try store.load(scope: scope) }.value
-        var reply: [String: Any] = ["available": true, "version": snapshot.version]
-        if let bytes = snapshot.draft {
-            guard let draft = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw ReviewStoreError.invalid }
-            try ReaderBridgeCodec.validateReviewDraft(draft)
-            reply["draft"] = draft
-        }
-        return reply
+        return try await ReviewScopeAccess.draftPage(scope: scope, directory: reviewComments.store.directory)
     }
 
     func reviewDraftSet(_ fields: [String: Any]) async -> [String: Any] {
-        guard let key = fields["documentKey"] as? String, let scope = pendingReviewScope(key: key),
-              let version = fields["expectedVersion"] as? Int else {
+        guard let key = fields["documentKey"] as? String, let scope = pendingReviewScope(key: key) else {
             return ["status": "error", "message": "This private review draft has no bound document and conversation."]
         }
-        do {
-            var payload: Data?
-            if let content = fields["draft"] {
-                guard let draft = content as? [String: Any] else { throw ReviewStoreError.invalid }
-                // The native page codec has validated the schema before it reaches this owner.
-                payload = try JSONSerialization.data(withJSONObject: draft, options: [.withoutEscapingSlashes])
-            }
-            let store = ReviewDraftStore(directory: reviewComments.store.directory)
-            let next = try await Task.detached { [payload] in try store.set(scope: scope, expectedVersion: version, draft: payload) }.value
-            return ["status": "stored", "version": next.version]
-        } catch {
-            if (error as? ReviewStoreError) == .stale {
-                return ["status": "stale", "message": "Another pane changed this review batch. The reader kept its newer copy."]
-            }
-            let result = Self.reviewError(error)
-            return ["status": result.status, "message": result.message ?? "The reader could not save the review batch."]
-        }
+        return await ReviewScopeAccess.draftSet(fields, scope: scope, directory: reviewComments.store.directory)
     }
 
     func reviewPage(_ fields: [String: Any]) async throws -> [String: Any] {
@@ -85,22 +60,19 @@ extension EditorWorkspace {
               let scope = reviewScope else {
             return ["status": "stale", "message": "This review no longer belongs to the shown document."]
         }
-        guard let id = fields["commentId"] as? String, let state = fields["commentState"] as? String,
-              let version = fields["expectedVersion"] as? Int else {
-            return ["status": "error", "message": "A comment, state and current version are required."]
-        }
-        do {
-            _ = try await reviewComments.set(scope: scope, id: id, state: state, expectedVersion: version)
-            return ["status": "commentSet"]
-        } catch {
-            let result = Self.reviewError(error)
-            return ["status": result.status, "message": result.message ?? "The reader could not change the comment."]
-        }
+        return await ReviewScopeAccess.setComment(fields, scope: scope, comments: reviewComments)
+    }
+
+    /// The review of what the pane shows: the shown project's sheet, or the document's.
+    private var liveReviewScope: ReviewScope? {
+        guard let root = projectView?.project?.root else { return reviewScope }
+        guard !closing, let conversation = collaboration?.conversation else { return nil }
+        return ReviewScope(conversation: conversation, document: ReaderBridgeCodec.projectReviewPrefix + root)
     }
 
     func handleReview(_ command: LiveCommand) async -> LiveResult {
         guard livePaneView.kind != "loading" else { return LiveResult(status: "busy", message: "Select an open document first.") }
-        guard let scope = reviewScope else { return LiveResult(status: "error", message: "This document has no review scope. Open it from the original conversation with the current reader.") }
+        guard let scope = liveReviewScope else { return LiveResult(status: "error", message: "This document has no review scope. Open it from the original conversation with the current reader.") }
         guard let state = command.commentState, state == "open" || state == "closed" else { return Self.reviewError(ReviewStoreError.invalid) }
         do {
             if command.op == "setComment", let id = command.commentId, let version = command.expectedVersion {
@@ -111,7 +83,7 @@ extension EditorWorkspace {
                 throw ReviewStoreError.invalid
             }
             let sheet = try await reviewComments.sheet(scope: scope)
-            guard command.document == liveDocumentID.uuidString, reviewScope?.document == scope.document, !closing else { return LiveResult(status: "closed", message: "The document changed during the comment read.") }
+            guard command.document == liveDocumentID.uuidString, liveReviewScope?.document == scope.document, !closing else { return LiveResult(status: "closed", message: "The document changed during the comment read.") }
             guard command.expectedVersion == nil || sheet.revision == command.expectedVersion else {
                 return LiveResult(status: "stale", message: "The comment list changed. Start again at offset zero.")
             }
@@ -129,8 +101,61 @@ extension EditorWorkspace {
         } catch { return Self.reviewError(error) }
     }
 
-    private static func reviewError(_ error: Error) -> LiveResult {
+    static func reviewError(_ error: Error) -> LiveResult {
         let status: String = switch error as? ReviewStoreError { case .stale: "stale"; case .busy: "busy"; default: "error" }
         return LiveResult(status: status, message: (error as? ReviewStoreError)?.localizedDescription ?? "The reader could not access the private review file.")
+    }
+}
+
+/// Page access to one review scope's private draft and sheet, shared by the document and project pages.
+@MainActor
+enum ReviewScopeAccess {
+    static func draftPage(scope: ReviewScope, directory: URL) async throws -> [String: Any] {
+        let store = ReviewDraftStore(directory: directory)
+        let snapshot = try await Task.detached { try store.load(scope: scope) }.value
+        var reply: [String: Any] = ["available": true, "version": snapshot.version]
+        if let bytes = snapshot.draft {
+            guard let draft = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw ReviewStoreError.invalid }
+            try ReaderBridgeCodec.validateReviewDraft(draft)
+            reply["draft"] = draft
+        }
+        return reply
+    }
+
+    static func draftSet(_ fields: [String: Any], scope: ReviewScope, directory: URL) async -> [String: Any] {
+        guard let version = fields["expectedVersion"] as? Int else {
+            return ["status": "error", "message": "This private review draft has no bound document and conversation."]
+        }
+        do {
+            var payload: Data?
+            if let content = fields["draft"] {
+                guard let draft = content as? [String: Any] else { throw ReviewStoreError.invalid }
+                // The native page codec has validated the schema before it reaches this owner.
+                payload = try JSONSerialization.data(withJSONObject: draft, options: [.withoutEscapingSlashes])
+            }
+            let store = ReviewDraftStore(directory: directory)
+            let next = try await Task.detached { [payload] in try store.set(scope: scope, expectedVersion: version, draft: payload) }.value
+            return ["status": "stored", "version": next.version]
+        } catch {
+            if (error as? ReviewStoreError) == .stale {
+                return ["status": "stale", "message": "Another pane changed this review batch. The reader kept its newer copy."]
+            }
+            let result = EditorWorkspace.reviewError(error)
+            return ["status": result.status, "message": result.message ?? "The reader could not save the review batch."]
+        }
+    }
+
+    static func setComment(_ fields: [String: Any], scope: ReviewScope, comments: ReaderReviewComments) async -> [String: Any] {
+        guard let id = fields["commentId"] as? String, let state = fields["commentState"] as? String,
+              let version = fields["expectedVersion"] as? Int else {
+            return ["status": "error", "message": "A comment, state and current version are required."]
+        }
+        do {
+            _ = try await comments.set(scope: scope, id: id, state: state, expectedVersion: version)
+            return ["status": "commentSet"]
+        } catch {
+            let result = EditorWorkspace.reviewError(error)
+            return ["status": result.status, "message": result.message ?? "The reader could not change the comment."]
+        }
     }
 }

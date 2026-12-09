@@ -9,7 +9,7 @@ See the [Markdown extension](../README.md) for document types, tools and setting
 ## Bridge and exact source
 
 The page calls one reply-capable script handler, `reader`. Native calls `reader.receive`
-in the page content world. JSON envelopes use `{v: 2, type, id?, ...}`. Unknown types and
+in the page content world. JSON envelopes use `{v: 3, type, id?, ...}`. Unknown types and
 oversized messages are refused. Each half also refuses an envelope of another version,
 because the page and the executable then come from different installs. The page shows
 one sentence in place of the reader: "The reader was updated. Close this pane, or quit
@@ -103,13 +103,19 @@ selection permits 16 KiB. The composed message limit is 32 KiB for a single comm
 follow-up, 128 KiB for a batch. A comment may name its authored revision.
 
 Native posts `workspace`, `document`, `operationId`, `text`, `authored` and optional
-`follows` to `/prompt`. The body includes the question and its context, not standing
+`follows` to `/prompt`, with `code: true` for a question or batch about code in a folder, which
+takes Pi's guidance for code (act on the files with the agent's own tools) instead of the
+guidance to edit the document buffer. The body includes the question and its context, not standing
 guidance. A follow-up uses the single-comment shape, with a new request ID in the same
 thread. Its `follows` points to the first confirmed request that supplied its context.
 Before confirmation, a follow-up repeats the passage without `follows`; it cannot refer
 to an undelivered batch. The original text, quote, range, authored revision and batch
 overall text and revision bind the request ID. A retry reuses the first body and link
 even if the displayed revision changed.
+
+The project page sends a batch of comments on code instead: `requestId` equals `threadId`,
+`documentKey` is the project's `reviewKey`, and each annotation carries `text` and `code`
+(see [Comments on code](#comments-on-code)); there is no `presentation` or `generation`.
 
 An unconfirmed send returns `accepted: false`, `uncertain: true` and `retryable`. The
 page offers Retry only when `retryable` is true. `promptState` identifies the request and
@@ -128,6 +134,8 @@ passage anchor, never an unconfirmed send, draft follow-up or reply transcript. 
 conversation retains the full reply. Files and locks are private, writes are atomic,
 and status changes notify other panes with that sheet. The limit is 4 MiB and 16,384
 items per sheet. A full or unreadable sheet does not evict items or undo delivery.
+A sheet of a project also keeps the first reply of each sent batch of comments on code, so
+that a later project page shows it (see below).
 
 ## Recovery, saving and reading state
 
@@ -331,6 +339,97 @@ digest of each listed path, its status, its blob ids and, for a working-tree sid
 and modification time. Reviewed marks are kept per comparison and path with both digests in
 `Projects/<sha256 of root>/reviewed.json` in the state directory, written atomically, at most
 5,000.
+
+### Comments on code
+
+The project page reviews code as the document page reviews a document: Ask sends one question
+now and shows the answer on its card, with follow-ups in the same thread; comments go into a
+pending batch with an overall comment, and Send delivers the batch as one message; sent
+comments keep their open or closed state. One review sheet serves a conversation and a project
+root: the `project` envelope carries `reviewKey` (`project:` and the canonical root), which the
+page passes as `documentKey` to `reviewComments`, `reviewDraft`, `setReviewDraft`,
+`setReviewComment` and `prompt`. Without a conversation `reviewComments` and `reviewDraft`
+answer `available: false`, and `prompt` refuses: "No Pi conversation is connected. Open this
+folder from Pi to send comments." The page also asks native to render an answer as Markdown
+(`query {kind: "markdown"}`) and to open a web link in it after he confirms (`command openLink`).
+
+Each comment or question on lines has a code anchor (`CodeAnchor` in
+`MarkdownCore/CodeAnchor.swift`):
+
+```text
+code: { subject: "file" | "compare", compare?, path, oldPath?, side: "old" | "new" | "file" | "both",
+        digest: "sha256:<hex>", lines: [start, end], oldLines?, oldDigest?, part?: [start, end],
+        quote, before, after }
+```
+
+`compare` is present exactly for a comparison, as the page resolved it (full ids for commit,
+range and branch). `side` is `file` exactly for the Files view, which reads the working tree.
+`oldPath` names the earlier path of a renamed file on its old side or both sides. `digest` is
+the digest of that side's whole content, as the file and difference replies give it. Lines are
+1-based and inclusive, at most 500 at once. `quote` is their text joined by line feeds; with
+`part` (UTF-16 offsets into that text) it is only the selected part. Side `both` is a selection
+across removed and added rows of a difference: `lines` and `digest` belong to the new side,
+`oldLines` and `oldDigest` to the old side, and `quote` is the selected rows, each after its
+sign (`-`, `+` or a space). `before` and `after` are up to two lines each of the side (the new
+side for `both`), at most 8 KiB each, the farther line dropped first. A question about a whole
+file or its changes names `about: {subject, compare?, path, oldPath?}` instead. A pending
+draft item is `{text, code}`; a set-aside one is `{text, index, comment: {text, code}}`. A
+sheet row has `code` or `about` instead of the document anchor fields, and its `quote` is the
+anchor's quote unless that is empty.
+
+`prompt` from the project page has no `presentation` or `generation`. A batch has
+`annotations: [{text, code}]` and an optional `overall`. A question has `text` and, when it
+starts its thread (`requestId` equal to `threadId`), `code` or `about`; a follow-up has a new
+`requestId` and `text` only.
+
+Before a new batch or question goes out, native reads each anchor's sides again as Files and
+Changes read them, and for `both` the signed rows of its own difference. When a digest changed
+or the lines no longer read as the page quoted them, it refuses fresh: "Comment <n> is on lines
+that changed. Review it before sending." for a batch, "The lines changed. Review them before
+asking." for a question. The message quotes the reader's own reading, with a selection that is
+part of the lines between marks:
+
+````text
+Comment on code in <root>: src/core/controller.ts line 10, new side of Uncommitted. ⟦ ⟧ mark the selected text:
+```ts
+  step7(value: number): number { return ⟦value * 7⟧; }
+```
+
+Comment:
+<question>
+````
+
+A follow-up reads "Keep its code as context." and its text, and refers to the delivered
+question by `follows`, as on documents. A batch reads:
+
+````text
+The person sent <n> comments on code in <root> together. ... Reply to each comment by its number.
+
+Comment 1, src/core/store.ts lines 4–6, new side of Uncommitted:
+```ts
+<quoted lines>
+```
+<comment>
+````
+
+A comparison reads as `Uncommitted`, `Staged`, `Unstaged`, `commit <id> against its parent`,
+`<base>..<head>` or `<base>...<head> from the merge base`, with 7-character ids; a file reads
+as `as it is now`; `both` reads `<path> old lines a–b and new lines c–d of <comparison>`; a
+question about a file reads `<path>, as it is now` or `the changes to <path> in <comparison>`.
+The fence names the file's language key (`diff` for `both`), otherwise `text`, and is longer
+than any backtick run in the quote. A batch has 1 to 50 comments, and its texts, quotes and
+overall comment together are at most 128 KiB; a question's message is at most 32 KiB ("Shorten
+the question. A single question is limited to 32 KiB."); a quote is at most 8 KiB ("Choose fewer
+lines. A quote is limited to 8 KiB.").
+
+Prompt states of a batch or question reach the project page as `promptState` with
+`documentKey` set to the `reviewKey`, and `reviewChanged` makes it read the sheet again. Native
+keeps the latest answer of each sent thread in the sheet. After it sends `project`, it sends
+one `promptState` of state `answered` with that answer as `detail` for each thread. The
+`markdown_live` `comments` operation on a pane that shows a project lists this sheet; a row on
+code adds `code: {path, side, lines?, oldLines?, comparison}` with the comparison in the
+message's words. On the project page, Ask about Selection (Command-D) asks about the selected
+lines and Ask about Document (Option-Command-M) asks about the shown file or its changes.
 
 Bounds (`ProjectLimits` in `MarkdownCore/ProjectGit.swift`):
 

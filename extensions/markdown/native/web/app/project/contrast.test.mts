@@ -42,6 +42,13 @@ const pageScope = scope((s) => s === "#app[data-project]"),
 	codeScope = scope((s) => s === "#app[data-project]" || s.includes(":is(.code, .hunk-h)")),
 	rowScope = scope(
 		(s) => s === "#app[data-project]" || s.includes(":is(.code, .hunk-h)") || s.includes('.dl:is([data-kind="added"]'),
+	),
+	pickScope = scope(
+		(s) =>
+			s === "#app[data-project]" ||
+			s.includes(":is(.code, .hunk-h)") ||
+			s.includes('.dl:is([data-kind="added"]') ||
+			s.includes("[data-comment-pick]"),
 	);
 const tokenValues: Values = new Map();
 for (const block of blocks(tokens))
@@ -135,13 +142,18 @@ test("the stylesheet maps the syntax colours to the palette's code roles and mix
 	assert.match(pageScope.get("--diff-add") ?? "", /color-mix\(in srgb, var\(--ok\)/u);
 });
 
-test("code and diff text read at 4.5:1 on the page and on every tint in every flavour", () => {
+test("code and diff text read at 4.5:1 on the page and on every tint in every flavour, chosen lines included", () => {
 	const failures: string[] = [];
 	const plainInks = ["--ink", "--ink-3", ...SYNTAX],
 		rowInks = ["--row-ink", "--row-ink-3", "--row-sign-add", "--row-sign-del", ...SYNTAX];
-	const pairs: [string, string, Values][] = plainInks.map((ink) => [ink, "--paper", codeScope]);
+	const pairs: [string, string, Values][] = [];
+	for (const ink of plainInks) pairs.push([ink, "--paper", codeScope]);
 	for (const surface of ["--diff-add", "--diff-del", "--diff-add-word", "--diff-del-word"])
 		for (const ink of rowInks) pairs.push([ink, surface, rowScope]);
+	// A chosen line, changed or not, takes the inks of a changed row moved further to the neutral;
+	// its changed words keep their own tint.
+	for (const surface of ["--pick", "--pick-add", "--pick-del", "--diff-add-word", "--diff-del-word"])
+		for (const ink of rowInks) pairs.push([ink, surface, pickScope]);
 	each((at, name) => audit(pairs, at, name, failures));
 	assert.deepEqual(failures, []);
 });

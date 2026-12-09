@@ -8,13 +8,14 @@ function bridge() {
 	return scripts(["app/host/native.ts"]).reader as ReaderNamespace;
 }
 const project = (fields: Record<string, unknown> = {}) => ({
-	v: 2,
+	v: 3,
 	type: "project",
 	subject: { root: "/srv/p", view: "files", path: "src/a.ts", line: 3 },
 	title: "p",
 	rootDisplay: "/srv/p",
 	git: { available: true, head: { id: ID, short: "0123456", subject: "Start" } },
 	capabilities: { chrome: "window", live: false },
+	reviewKey: "project:/srv/p",
 	...fields,
 });
 
@@ -28,7 +29,7 @@ test("project and projectNavigate carry a checked subject", () => {
 		}),
 	);
 	b.native({
-		v: 2,
+		v: 3,
 		type: "projectNavigate",
 		subject: { root: "/srv/p", view: "changes", compare: { kind: "branch", base: "main", head: "x" } },
 	});
@@ -86,7 +87,7 @@ test("page requests for a project are closed shapes", () => {
 		{ type: "command", name: "openFolder", args: {} },
 		{ type: "command", name: "openProject", args: { root: "/srv/q" } },
 	];
-	for (const fields of ok) b.page({ v: 2, id: "r1", ...fields });
+	for (const fields of ok) b.page({ v: 3, id: "r1", ...fields });
 	const bad = [
 		{ type: "projectTree", extra: 1 },
 		{ type: "projectFile", path: "../x" },
@@ -105,12 +106,12 @@ test("page requests for a project are closed shapes", () => {
 		{ type: "command", name: "openProject", args: { root: "relative" } },
 		{ type: "command", name: "openFolder", args: { root: "/x" } },
 	];
-	for (const fields of bad) assert.throws(() => b.page({ v: 2, id: "r1", ...fields }), JSON.stringify(fields));
+	for (const fields of bad) assert.throws(() => b.page({ v: 3, id: "r1", ...fields }), JSON.stringify(fields));
 });
 
 async function answer(type: string, fields: Record<string, unknown>, replyFields: Record<string, unknown>) {
 	const api = bridge(),
-		host = api.createNativeHost((m) => ({ v: 2, type: "reply", id: m.id, ok: true, ...replyFields }));
+		host = api.createNativeHost((m) => ({ v: 3, type: "reply", id: m.id, ok: true, ...replyFields }));
 	try {
 		return (await host.request(type, fields)) as Record<string, unknown>;
 	} finally {
@@ -259,10 +260,10 @@ test("new files, unavailable objects and the way back to a project validate", as
 		{ rows: [], hunks: [], language: "", oldDigest: "", newDigest: DIGEST, state: "unavailable" },
 	);
 	const { bridge: b } = bridge();
-	b.page({ v: 2, id: "r1", type: "command", name: "back", args: {} });
-	assert.throws(() => b.page({ v: 2, id: "r1", type: "command", name: "back", args: { to: "x" } }));
+	b.page({ v: 3, id: "r1", type: "command", name: "back", args: {} });
+	assert.throws(() => b.page({ v: 3, id: "r1", type: "command", name: "back", args: { to: "x" } }));
 	const metadata = (back: unknown) => ({
-		v: 2,
+		v: 3,
 		type: "documentMetadata",
 		presentation: "p",
 		previousDocumentKey: "k",
@@ -292,4 +293,137 @@ test("a large tree reply passes its body limit, not the metadata limit", async (
 	}));
 	const tree = await answer("projectTree", {}, { entries, truncated: false });
 	assert.equal((tree.entries as unknown[]).length, 20000);
+});
+
+const KEY = "project:/srv/p";
+const code = (fields: Record<string, unknown> = {}) => ({
+	subject: "compare",
+	compare: { kind: "uncommitted" },
+	path: "src/a.ts",
+	side: "new",
+	digest: DIGEST,
+	lines: [4, 6],
+	quote: "a\nb\nc",
+	before: "",
+	after: "d",
+	...fields,
+});
+const badCodes = [
+	{ subject: "file" },
+	{ subject: "file", side: "file" },
+	{ side: "file" },
+	{ compare: undefined },
+	{ compare: { kind: "commit" } },
+	{ path: "/etc/passwd" },
+	{ path: "../a" },
+	{ digest: "sha256:abc" },
+	{ digest: "" },
+	{ lines: [6, 4] },
+	{ lines: [0, 1] },
+	{ lines: [1, 501] },
+	{ lines: [1] },
+	{ lines: [1.5, 2] },
+	{ quote: "x".repeat(8193) },
+	{ before: "x".repeat(8193) },
+	{ after: 1 },
+	{ extra: true },
+];
+
+test("a project names the key of its review", () => {
+	const { bridge: b } = bridge();
+	for (const reviewKey of [undefined, "", "/srv/p", "project:srv/p", "doc"])
+		assert.throws(() => b.native(project({ reviewKey })), String(reviewKey));
+	assert.equal(b.native(project({ reviewKey: "project:/srv/other" })).reviewKey, "project:/srv/other");
+});
+
+test("a batch of comments on code is one prompt with checked lines and no generation", () => {
+	const { bridge: b } = bridge();
+	const batch = (fields: Record<string, unknown> = {}) => ({
+		v: 3,
+		type: "prompt",
+		id: "p",
+		requestId: "r",
+		threadId: "r",
+		documentKey: KEY,
+		annotations: [
+			{ text: "Rename this", code: code() },
+			{ text: "Old line", code: code({ side: "old", compare: { kind: "commit", rev: ID } }) },
+			{ text: "As it is", code: code({ subject: "file", side: "file", compare: undefined, quote: "" }) },
+		],
+		overall: "Keep it short",
+		...fields,
+	});
+	assert.equal(b.page(batch()).type, "prompt");
+	assert.equal(b.page(batch({ overall: undefined })).type, "prompt");
+	for (const fields of [
+		{ threadId: "t" },
+		{ presentation: "p" },
+		{ generation: 0 },
+		{ text: "single" },
+		{ overall: "  " },
+		{ annotations: [] },
+		{ annotations: new Array(51).fill({ text: "x", code: code() }) },
+		{ annotations: [{ text: " ", code: code() }] },
+		{ annotations: [{ text: "x" }] },
+		{ annotations: [{ text: "x", code: code(), quote: "a" }] },
+		{ documentKey: "project:relative" },
+	])
+		assert.throws(() => b.page(batch(fields)), JSON.stringify(fields));
+	for (const fields of badCodes)
+		assert.throws(() => b.page(batch({ annotations: [{ text: "x", code: code(fields) }] })), JSON.stringify(fields));
+});
+
+test("the review sheet and draft of a project carry comments on code", () => {
+	const { bridge: b } = bridge();
+	assert.equal(
+		b.page({ v: 3, type: "query", id: "q", kind: "reviewComments", documentKey: KEY }).kind,
+		"reviewComments",
+	);
+	assert.equal(b.page({ v: 3, type: "query", id: "q", kind: "reviewDraft", documentKey: KEY }).kind, "reviewDraft");
+	const state = { documentKey: KEY, commentId: "t:1", commentState: "closed", expectedVersion: 2 };
+	assert.equal(b.page({ v: 3, type: "command", name: "setReviewComment", args: state }).name, "setReviewComment");
+	const draft = (comment: Record<string, unknown>) => ({
+		v: 3,
+		type: "command",
+		id: "d",
+		name: "setReviewDraft",
+		args: { documentKey: KEY, expectedVersion: 0, draft: { comments: [comment], overall: "" } },
+	});
+	assert.equal(b.page(draft({ text: "Pending", code: code() })).name, "setReviewDraft");
+	assert.throws(() => b.page(draft({ text: "Pending", code: code(), quote: "a\nb\nc" })));
+	assert.throws(() => b.page(draft({ text: "Pending", code: code(), range: { start: 0, end: 1 } })));
+	for (const fields of badCodes) assert.throws(() => b.page(draft({ text: "x", code: code(fields) })));
+
+	const threadId = "92ad1af3-be1a-4585-bdef-64926112c3bc";
+	const row = (fields: Record<string, unknown> = {}) => ({
+		threadId,
+		commentId: `${threadId}:1`,
+		kind: "annotation",
+		ordinal: 1,
+		text: "Rename this",
+		commentState: "open",
+		version: 1,
+		quote: "a\nb\nc",
+		code: code(),
+		...fields,
+	});
+	const sheet = (comment: unknown) =>
+		b.reply(
+			{ v: 3, type: "reply", id: "q", ok: true, available: true, revision: 1, comments: [comment] },
+			"q",
+			"query",
+			{
+				kind: "reviewComments",
+			},
+		);
+	assert.equal(sheet(row()).revision, 1);
+	assert.equal(sheet(row({ quote: "", code: code({ quote: "" }) })).revision, 1);
+	for (const fields of [
+		{ quote: "other" },
+		{ quote: undefined },
+		{ sourceAnchor: "a", start: 0, end: 1 },
+		{ anchorDigest: DIGEST },
+		{ code: code({ lines: [2, 1] }) },
+	])
+		assert.throws(() => sheet(row(fields)), JSON.stringify(fields));
 });

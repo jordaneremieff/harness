@@ -158,6 +158,8 @@ struct PromptFixture: Decodable, Equatable {
     let text: String
     let follows: String?
     let authored: [String]
+    /// Present on a question or batch about code, which takes Pi's guidance for code.
+    var code: Bool? = nil
 
     var authoredBytes: [[UInt8]] { authored.map { Array($0.utf8) } }
 }
@@ -822,6 +824,22 @@ struct PromptFixture: Decodable, Equatable {
             guard case .usage = LaunchMode.parse(arguments) else { Issue.record("Invalid ask check was accepted"); continue }
         }
     }
+    @Test func codeAskCheckTakesTheLiveConfigurationALineRangeAQuestionAndAComment() {
+        let launch = NativeLaunch.parse(["--code-ask-check", "--root", "/srv/app", "--file", "src/a.ts", "--lines", "4-6", "--text", "Why?",
+                                         "--comment", "Rename it.", "--live", "/private/config.json"])
+        #expect(launch.livePath == "/private/config.json")
+        guard case .codeAskCheck(let check) = launch.mode else { Issue.record("Code ask check changed"); return }
+        #expect(check.root == "/srv/app" && check.file == "src/a.ts" && check.lines == 4...6 && check.text == "Why?"
+            && check.comment == "Rename it." && check.seconds == 90 && check.output == nil)
+        let valid = ["--code-ask-check", "--root", "/srv/app", "--file", "src/a.ts", "--lines", "4-6", "--text", "Why?", "--comment", "Rename it."]
+        for arguments in [Array(valid.prefix(10)), valid + ["--lines2", "1"], valid.map { $0 == "4-6" ? "6-4" : $0 }, valid.map { $0 == "4-6" ? "0-2" : $0 },
+                          valid.map { $0 == "/srv/app" ? "relative" : $0 }, valid.map { $0 == "src/a.ts" ? "../a.ts" : $0 },
+                          valid + ["--seconds", "0"], valid + ["extra"]] {
+            guard case .usage = LaunchMode.parse(arguments) else { Issue.record("Invalid code ask check was accepted: \(arguments)"); continue }
+        }
+        guard case .usage = NativeLaunch.parse(["--verify", "--live", "/private/config.json"]).mode else { Issue.record("--live with --verify was accepted"); return }
+    }
+
     @Test func pageReadinessBusyAndPersonHoldRefuseWithoutMutation() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let workspace = EditorWorkspace(directory: root, store: nil)

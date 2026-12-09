@@ -13,12 +13,23 @@
 <link rel="stylesheet" href="styles/source.css">
 <link rel="stylesheet" href="styles/project.css">
 <script defer src="app/host/native.js"></script>
+<script defer src="app/core/render-html.js"></script>
 <script defer src="app/ui/highlight.js"></script>
 <script defer src="app/ui/dom.js"></script>
+<script defer src="app/ui/field-history.js"></script>
+<script defer src="app/ui/logic.js"></script>
+<script defer src="app/ui/ask-state.js"></script>
+<script defer src="app/ui/ask-recovery.js"></script>
+<script defer src="app/ui/ask-delivery.js"></script>
+<script defer src="app/ui/review-comments.js"></script>
+<script defer src="app/ui/ask.js"></script>
+<script defer src="app/ui/menu.js"></script>
 <script defer src="app/project/model.js"></script>
 <script defer src="app/project/lines.js"></script>
 <script defer src="app/project/list.js"></script>
 <script defer src="app/project/parts.js"></script>
+<script defer src="app/project/review-model.js"></script>
+<script defer src="app/project/review.js"></script>
 <script defer src="app/project/files.js"></script>
 <script defer src="app/project/changes.js"></script>
 <script defer src="app/project/page.js"></script>
@@ -51,6 +62,7 @@
     <div class="project-notices" id="files-notices" aria-live="polite"></div>
     <div class="project-scroll" id="files-scroll" tabindex="0">
      <div class="content-head" id="files-head" hidden></div>
+     <div class="code-outdated-slot" id="files-outdated"></div>
      <div class="code lines" id="files-lines" role="document" aria-label="File text"></div>
     </div>
    </section>
@@ -58,12 +70,18 @@
     <div class="project-notices" id="changes-notices" aria-live="polite"></div>
     <div class="project-scroll" id="changes-scroll" tabindex="0">
      <div class="content-head diff-head" id="changes-head" hidden></div>
+     <div class="code-outdated-slot" id="changes-outdated"></div>
      <div class="code diff" id="changes-lines" role="document" aria-label="Diff"></div>
     </div>
    </section>
   </main>
  </div>
+ <div class="seltools" id="seltools" data-role="selection-strip" role="toolbar" aria-label="Selection"></div>
+ <div class="batch-tray" id="ask-batch-tray" role="group" aria-label="Pending comments" hidden></div>
+ <section popover class="batch-list" id="ask-batch-list" aria-label="Pending batch"></section>
+ <section class="ask-card" id="askcard" data-role="ask-card" role="dialog" aria-label="Ask the agent"></section>
  <div popover id="docmenu" class="menu" role="menu" aria-label="Project menu"></div>
+ <div popover id="activity" class="menu" aria-label="Agent activity"></div>
  <div popover id="comparemenu" class="menu" role="menu" aria-label="Comparison"></div>
  <div popover id="viewpanel" class="panel" aria-label="Text and appearance"></div>
  <div class="toast" id="toast" role="status" hidden></div>

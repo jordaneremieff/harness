@@ -95,6 +95,20 @@ final class ProjectContainer: NSView {
             self.document.workspace?.projectView = view
         }
         document.projectBack = { [weak self] in self?.back() ?? false }
+        project.reviewLink = { [weak document] in
+            guard let workspace = document?.workspace, let client = workspace.collaboration, let conversation = client.conversation else { return nil }
+            return ProjectReviewLink(conversation: conversation, comments: workspace.reviewComments,
+                submit: { [weak client] request, annotations, overall, revision, root in
+                    guard let client else { return .refused("The conversation connection is not available.") }
+                    return await client.submitBatch(requestId: request, threadId: request, annotations: annotations, overall: overall,
+                                                    authoredRevision: revision, root: root)
+                },
+                ask: { [weak client] request, thread, text, question in
+                    guard let client else { return .refused("The conversation connection is not available.") }
+                    return await client.submitAnnotation(requestId: request, threadId: thread, text: text, quote: nil, code: question)
+                },
+                isFresh: { [weak client] request in client?.isFreshPrompt(requestId: request) ?? true })
+        }
     }
     required init?(coder: NSCoder) { nil }
 

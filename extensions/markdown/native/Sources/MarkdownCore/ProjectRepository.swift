@@ -928,7 +928,8 @@ public enum ProjectDiff {
     /// Lines without their line feed. A carriage return stays part of its line, so that the
     /// comparison stays exact.
     public static func lines(_ text: String) -> [String] {
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        // Split on the line-feed byte: a Swift Character joins CR LF, so a Character split misses it.
+        var lines = text.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
         if lines.last == "" { lines.removeLast() }
         return lines
     }

@@ -254,8 +254,8 @@ function nativeController() {
 
 test("the native entry refuses replacements until marked text and each submitted edit settle", () => {
 	const { clock, field, api, sent, host, c } = nativeController();
-	const first = { ...api.fixtures.document("abc"), v: 2, type: "document" },
-		second = { ...api.fixtures.document("next"), v: 2, type: "document", chrome: "window" };
+	const first = { ...api.fixtures.document("abc"), v: 3, type: "document" },
+		second = { ...api.fixtures.document("next"), v: 3, type: "document", chrome: "window" };
 	assert.equal(host.receive(first), true);
 	let installed = 0;
 	c.on("document", () => installed++);
@@ -272,7 +272,7 @@ test("the native entry refuses replacements until marked text and each submitted
 	assert.equal(c.compositionTarget, null);
 	assert.equal(host.receive(second), false);
 	const ack = {
-		v: 2,
+		v: 3,
 		type: "ack",
 		presentation: first.presentation,
 		generation: 1,
@@ -287,7 +287,7 @@ test("the native entry refuses replacements until marked text and each submitted
 	assert.equal(installed, 0);
 	assert.equal(
 		host.receive({
-			v: 2,
+			v: 3,
 			type: "refused",
 			presentation: first.presentation,
 			generation: 2,
@@ -307,10 +307,10 @@ test("the native entry refuses replacements until marked text and each submitted
 
 test("Save As changes only the destination, even during composition and outstanding edits", () => {
 	const { clock, field, api, sent, host, c } = nativeController();
-	const first = { ...api.fixtures.document("abc"), v: 2, type: "document" };
+	const first = { ...api.fixtures.document("abc"), v: 3, type: "document" };
 	const meta = { ...first.meta, title: "New file", kind: "localFile", documentKey: "new-file" };
 	const change = {
-		v: 2,
+		v: 3,
 		type: "documentMetadata",
 		presentation: first.presentation,
 		previousDocumentKey: first.meta.documentKey,
@@ -347,7 +347,7 @@ test("Save As changes only the destination, even during composition and outstand
 	clock.advance(100);
 	assert.equal(sent.findLast((m) => m.type === "state")?.editingPending, true);
 	const ack = {
-		v: 2,
+		v: 3,
 		type: "ack",
 		presentation: first.presentation,
 		generation: 1,

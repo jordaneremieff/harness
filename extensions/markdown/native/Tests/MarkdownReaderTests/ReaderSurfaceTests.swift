@@ -162,7 +162,7 @@ import Testing
                     const accepted = await receive(m);
                     if (m.type === 'document') {
                         window.reviewBeforeReceipt = await window.webkit.messageHandlers.reader.postMessage({
-                            v: 2, type: 'query', id: 'review', kind: 'reviewComments', documentKey: m.meta.documentKey
+                            v: 3, type: 'query', id: 'review', kind: 'reviewComments', documentKey: m.meta.documentKey
                         });
                     }
                     return accepted;
@@ -295,7 +295,7 @@ import Testing
                 const field = document.querySelector('#askcard textarea');
                 const doc = window.presentedDocument;
                 field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-                const accepted = await window.reader.receive({ v: 2, type: 'documentMetadata', presentation: doc.presentation,
+                const accepted = await window.reader.receive({ v: 3, type: 'documentMetadata', presentation: doc.presentation,
                     previousDocumentKey: doc.meta.documentKey, meta: { ...doc.meta, documentKey: nextKey } });
                 let errors = 0;
                 const onError = () => { errors++; };

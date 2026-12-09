@@ -5,6 +5,17 @@ import ReaderFeature
 @testable import MarkdownReader
 
 @MainActor @Suite struct CheckModeBounds {
+    @Test func eachCheckRunCopiesToItsOwnClipboard() {
+        let name = CheckRunner.checkPasteboard.name.rawValue
+        #expect(name.hasSuffix(".\(getpid())") && name != NSPasteboard.general.name.rawValue)
+        // Another process's check clipboard is a different pasteboard.
+        let other = NSPasteboard(name: NSPasteboard.Name("local.harness.markdown-reader.check.\(getpid() + 1)"))
+        other.clearContents(); other.setString("other run", forType: .string)
+        CheckRunner.platform().copyText("this run")
+        #expect(CheckRunner.platform().readText() == "this run" && other.string(forType: .string) == "other run")
+        other.releaseGlobally(); CheckRunner.checkPasteboard.releaseGlobally()
+    }
+
     @Test(arguments: [false, true])
     func checkOpenRetainsTheRequestDigestWithoutConsumingTheRequest(_ mismatched: Bool) async throws {
         let run = try PaneRun()

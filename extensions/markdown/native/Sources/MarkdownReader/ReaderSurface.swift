@@ -222,13 +222,16 @@ final class ReaderSurface: NSView {
         }
         if workspace.collaboration != nil {
             workspace.reviewComments.onChange = { [weak self, weak workspace] identity in
-                guard let self, let workspace, self.workspace === workspace, let scope = workspace.reviewScope,
-                      workspace.reviewComments.identity(scope) == identity else { return }
+                guard let self, let workspace, self.workspace === workspace else { return }
+                self.projectContainer?.project.reviewSheetChanged(identity: identity)
+                guard let scope = workspace.reviewScope, workspace.reviewComments.identity(scope) == identity else { return }
                 self.signalReviewChange()
             }
             reviewPresentationReady(workspace)
         }
         workspace.collaboration?.onDocumentPromptState = { [weak self, weak workspace] key, id, thread, status, detail in
+            // A batch from the project page reports to that page and its own review scope.
+            if self?.projectContainer?.project.receivePromptState(request: id, thread: thread, state: status, detail: detail) == true { return }
             if let self, let workspace, let uuid = UUID(uuidString: id) {
                 let request = ReaderReviewComments.Request(document: key, id: uuid)
                 if ["sent", "admitted", "working", "answered", "unanswered"].contains(status) {

@@ -3,33 +3,28 @@
 	const { element: el, button, get, icon, keys } = api.uiDOM;
 	const primaryKey = keys("cmd+return"),
 		secondaryKey = keys("cmd+shift+return");
-	api.createAskUI = (ctx, navigation) => {
-		const { controller, reading, host, app, doc, page } = ctx,
+	// The Ask card, its threads and the pending batch, shared by every page that asks the agent. The
+	// surface owns its anchors: where the card stands, how marks paint, what a prompt carries.
+	api.createAsk = (surface) => {
+		const ctx = surface,
+			{ host, words } = surface,
 			card = get("#askcard"),
 			activity = get("#activity"),
 			tray = get("#ask-batch-tray"),
 			batchList = get("#ask-batch-list");
-		const sessions = api.createAskSessions(),
+		const sessions = surface.store,
 			batchLimit = 50,
 			utf8 = new TextEncoder();
 		let session = sessions.shown,
-			disposed = false,
-			localSource = false;
+			disposed = false;
 		const receiptJobs = new Set<Promise<void>>();
 		// The reason the last send from the open card did not leave the page. The card shows it under
 		// the composer until the person types, sends or opens another card.
 		let refusal: { thread: ReaderThread; text: string } | null = null;
-		function revision() {
-			const value = controller.payload?.meta.revision;
-			return typeof value === "number" && value > 0 ? value : undefined;
-		}
-		function version(): ReaderPromptVersion {
-			const payload = controller.payload,
-				doc = controller.doc;
-			if (!payload || !doc || payload.meta.documentKey !== session.documentKey)
-				throw new Error("No document is ready for this question.");
-			return { documentKey: session.documentKey, presentation: payload.presentation, generation: doc.generation };
-		}
+		const revision = () => surface.revision(),
+			version = () => surface.version(),
+			position = () => surface.position(),
+			paintPassage = () => surface.paint();
 		// The native side counts U+0085 as white space, which JavaScript's trim keeps.
 		function hasText(text: string) {
 			return /[^\s\u0085]/u.test(text);
@@ -60,7 +55,7 @@
 			},
 		});
 		function unfinishedInput() {
-			return disposed || !!controller.compositionTarget || delayedDestinations.length > 0;
+			return disposed || !!surface.compositionTarget() || surface.busy();
 		}
 		api.flushReviewDrafts = async () => {
 			if (unfinishedInput()) return false;
@@ -107,20 +102,13 @@
 			return hasText(session.overall) ? `${count} + overall` : count;
 		}
 		const off: (() => void)[] = [];
-		type ReviewEntry = { operation: ReaderAgentOperation; edit: ReaderAgentOperation["edits"][number] };
-		let mounted: { panel: HTMLElement; entry: ReviewEntry; target: DiffTarget; conflicted: boolean } | null = null;
-		let changeIndex = 0,
-			review: ReviewEntry[] = [];
 		type Parked = ReaderParkedComment;
 		const privateClosed = new WeakMap<ReaderThread, Set<number>>();
 		let collection: ReaderCommentState = "open",
 			inspected: ReaderReviewComment | Parked | null = null;
 		const saved = api.createReviewCollection(
 			host,
-			() => {
-				const payload = controller.payload;
-				return payload?.live && typeof payload.meta.documentKey === "string" ? payload.meta.documentKey : null;
-			},
+			() => surface.reviewKey(),
 			() => {
 				if (saved.readState === "failed")
 					ctx.notice("The reader could not refresh saved comments.", "warn", [], "saved-comments-read");
@@ -221,10 +209,14 @@
 				state = closed(thread, ordinal) ? "open" : "closed";
 			const label = state === "open" ? "Reopen comment" : "Close comment";
 			const reason = unavailableReason(thread, row);
-			const b = action(row || reason ? label : `${label} in pane`, () => {
-				if (row) void saved.set(row, state);
-				else toggleLocal(thread, ordinal);
-			});
+			const b = action(
+				row || reason ? label : `${label} in pane`,
+				() => {
+					if (row) void saved.set(row, state);
+					else toggleLocal(thread, ordinal);
+				},
+				"state",
+			);
 			b.disabled = !!reason;
 			b.title = reason || b.textContent || label;
 			return el(
@@ -245,9 +237,6 @@
 			}
 			paintPassage();
 		}
-		function operations(thread = session.current) {
-			return [...controller.agentOperations.values()].filter((op) => !thread || op.threadId === thread.threadId);
-		}
 		function activeMessage(thread: ReaderThread) {
 			return thread.messages.at(-1);
 		}
@@ -256,155 +245,24 @@
 			const state = activeMessage(thread)?.state;
 			return state === "sending" || state === "unknown";
 		}
-		function blockAt(start: number) {
-			return [...doc.children].find(
-				(n) => Number((n as HTMLElement).dataset.start) <= start && Number((n as HTMLElement).dataset.end) >= start,
-			) as HTMLElement | undefined;
-		}
-		let rendered: { blocks: ReaderMappedBlock[]; view: ReaderPassageView } | undefined;
-		function currentView() {
-			return rendered?.blocks === controller.blocks ? rendered.view : undefined;
-		}
-		function installBlocks(blocks: ReaderMappedBlock[]) {
-			const source = controller.doc?.source;
-			if (source === undefined) return;
-			const nodes = new Map(
-				Array.from(doc.children, (element) => [(element as HTMLElement).dataset.block, element as HTMLElement]),
-			);
-			const maps = new Map<string, ReturnType<ReaderSourceModelAPI["map"]>>();
-			const view: ReaderPassageView = {
-				blocks,
-				map(block) {
-					const node = nodes.get(block.key);
-					if (!node?.isConnected) return undefined;
-					let map = maps.get(block.key);
-					if (!map) {
-						map = api.sourceModel.map(block, source, node);
-						maps.set(block.key, map);
-					}
-					return map;
-				},
-			};
-			rendered = { blocks, view };
-			if (sessions.render(view)) pendingChanged(session);
-			paintPassage();
-			position();
-		}
-		function passagePoint(offset: number) {
-			const node = blockAt(offset),
-				block = controller.blocks.find((block) => block.key === node?.dataset.block),
-				source = controller.doc?.source;
-			if (!node || !block || source === undefined) return null;
-			const map = api.sourceModel.map(block, source, node);
-			let display = map.boundaries.findIndex((position) => position !== null && position >= offset);
-			if (display < 0) display = map.text.length;
-			return api.sourceModel.point(node, display);
-		}
-		function threadRange() {
-			if (!session.current || session.current.comments || closed(session.current, 0)) return undefined;
-			return (session.current.pendingComment ?? session.current).range ?? operations(session.current).at(-1)?.edits[0];
-		}
-		function rangeFor(range?: ReaderRange) {
-			if (!range) return null;
-			const start = passagePoint(range.start),
-				end = passagePoint(range.end);
-			if (!start || !end) return null;
-			const result = document.createRange();
-			result.setStart(start.node, start.offset);
-			result.setEnd(end.node, end.offset);
-			return result;
-		}
-		// In Source the passage sits in the source field; in Read it sits in the rendered page.
-		function cardAnchorRect() {
-			const range = threadRange();
-			if (range && ctx.source.shown) {
-				const rect = ctx.source.bounds(range);
-				if (rect) return rect;
-			}
-			const anchor = rangeFor(range);
-			return anchor?.getBoundingClientRect() ?? get("#b-ask").getBoundingClientRect();
-		}
-		function placeExpanded(box: DOMRect, top: number, bottom: number) {
-			card.style.top = `${top}px`;
-			card.style.left = `${Math.max(0, (box.width - card.offsetWidth) / 2)}px`;
-			card.style.height = `${Math.max(0, bottom - top - 6)}px`;
-			card.style.maxHeight = "";
-			delete card.dataset.side;
-		}
-		function position() {
-			if (!session.visible) return;
-			const body = card.querySelector<HTMLElement>(".ask-body");
-			if (body) positionBody(body);
-		}
-		function positionBody(body: HTMLElement) {
-			// In a very short pane the open card may cover the quiet place line, so its composer fits.
-			const box = app.getBoundingClientRect(),
-				chrome = box.height <= 300 ? get(".bar").getBoundingClientRect().bottom : api.uiDOM.chromeBottom(),
-				top = chrome - box.top,
-				bottom = tray.hidden ? box.height : tray.getBoundingClientRect().top - box.top;
-			if (card.hasAttribute("data-expanded")) return placeExpanded(box, top + 6, bottom);
-			const log = body.querySelector<HTMLElement>(".ask-messages"),
-				bodyScroll = body.scrollTop,
-				logScroll = log?.scrollTop ?? 0;
-			card.style.height = "";
-			const rect = cardAnchorRect();
-			// Measure before the placement cap shrinks the body. Restore its scroll offsets after layout.
-			card.style.maxHeight = "";
-			const height = card.offsetHeight;
-			const place = api.uiLogic.cardPlacement(
-				{ top: rect.top - box.top, bottom: rect.bottom - box.top, left: rect.left - box.left },
-				{ width: card.offsetWidth, height, minHeight: height - Math.max(0, body.offsetHeight - 64) },
-				{ width: box.width, height: bottom, top },
-			);
-			card.style.maxHeight = `${place.maxHeight}px`;
-			card.style.left = `${place.left}px`;
-			card.style.top = `${place.top}px`;
-			card.dataset.side = place.side;
-			body.scrollTop = bodyScroll;
-			if (log) log.scrollTop = logScroll;
-		}
-		function passageRanges(items: ReaderComment[]) {
-			return items.flatMap((item) => {
-				const range = rangeFor(item.range);
-				return range ? [range] : [];
-			});
-		}
 		// Each pending comment and each question that the conversation did not refuse keeps a mark on
-		// its passage; a click on a mark in Reading opens its card again. The open card's own mark gives
-		// way to the passage highlight.
-		type Mark = {
-			kind: "comment" | "asked";
-			owner: ReaderComment | ReaderThread | ReaderReviewComment;
-			ranges: Range[];
-			open: () => void;
-		};
-		let marks: Mark[] = [],
-			hovered: Mark | null = null;
-		function commentMark(comment: ReaderComment): Mark[] {
-			const range = rangeFor(comment.range);
-			return range ? [{ kind: "comment", owner: comment, ranges: [range], open: () => editComment(comment) }] : [];
+		// its anchor; the surface paints the marks it can place. A mark opens its card again.
+		function commentMark(comment: ReaderComment): ReaderAskMark[] {
+			return [{ kind: "comment", owner: comment, open: () => editComment(comment) }];
 		}
-		function threadRanges(thread: ReaderThread) {
-			if (thread.comments) return passageRanges(thread.comments.filter((_, i) => !closed(thread, i + 1)));
-			if (closed(thread, 0)) return [];
-			const range = rangeFor(thread.range);
-			return range ? [range] : [];
-		}
-		function askedMark(thread: ReaderThread): Mark[] {
+		function askedMark(thread: ReaderThread): ReaderAskMark[] {
 			// A question that the conversation refused was not asked; the Ask menu still lists its card.
 			if (!thread.messages.some((message) => message.state !== "failed")) return [];
 			if (thread.comments)
 				return thread.comments.flatMap((comment, i) => {
 					const ordinal = i + 1;
-					const r = !closed(thread, ordinal) && rangeFor(comment.range);
-					return r
-						? [{ kind: "asked", owner: comment, ranges: [r], open: () => openThread(thread, true, ordinal) }]
-						: [];
+					return closed(thread, ordinal)
+						? []
+						: [{ kind: "asked" as const, owner: comment, open: () => openThread(thread, true, ordinal) }];
 				});
-			const ranges = threadRanges(thread);
-			return ranges.length ? [{ kind: "asked", owner: thread, ranges, open: () => openThread(thread) }] : [];
+			return closed(thread, 0) ? [] : [{ kind: "asked", owner: thread, open: () => openThread(thread) }];
 		}
-		function isOpen(mark: Mark) {
+		function isOpen(mark: ReaderAskMark) {
 			const selectedOrdinal = session.current && selectionByThread.get(session.current);
 			return (
 				session.visible &&
@@ -414,102 +272,56 @@
 					(typeof selectedOrdinal === "number" && mark.owner === session.current.comments?.[selectedOrdinal - 1]))
 			);
 		}
-		function activePassages(range: Range | null) {
+		// The anchor of the open card: a question or the pending comment it edits, not a batch.
+		function cardAnchor() {
+			if (!session.current || session.current.comments || closed(session.current, 0)) return undefined;
+			return session.current.pendingComment ?? session.current;
+		}
+		// The comments of an open sent batch that its card shows: the chosen one, or all that are open.
+		function activeComments() {
 			const thread = session.current;
-			if (!session.visible || !thread?.comments) return range ? [range] : [];
+			if (!session.visible || !thread?.comments) return null;
 			const selectedOrdinal = selectionByThread.get(thread);
-			if (selectedOrdinal === undefined) return threadRanges(thread);
-			return passageRanges(thread.comments.filter((_, i) => i + 1 === selectedOrdinal && !closed(thread, i + 1)));
-		}
-		function paintPassage() {
-			const range = session.visible ? rangeFor(threadRange()) : null;
-			// In the order that clicks open them: comments as listed, then questions, newest first.
-			marks = [...session.comments.flatMap(commentMark), ...session.threads.flatMap(askedMark), ...restoredMarks()];
-			const shown = marks.filter((mark) => !isOpen(mark));
-			for (const kind of ["comment", "asked"])
-				reading.highlight(
-					kind,
-					shown.filter((mark) => mark.kind === kind).flatMap((mark) => mark.ranges),
-				);
-			reading.highlight("passage", activePassages(range));
-			// The hover highlights paint after the marks they strengthen.
-			hovered = null;
-			paintHover();
-		}
-		function covers(range: Range, x: number, y: number) {
-			return Array.from(range.getClientRects()).some(
-				(rect) => rect.width > 0 && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom,
+			return thread.comments.filter(
+				(_, i) => (selectedOrdinal === undefined || i + 1 === selectedOrdinal) && !closed(thread, i + 1),
 			);
 		}
-		// The mark that a click at a point opens. Where marks overlap, each click opens the one after
-		// the open card, so every card stays reachable; the open card's own passage opens nothing.
-		function markAt(x: number, y: number) {
-			const hits = marks.filter((mark) => mark.ranges.some((range) => covers(range, x, y)));
+		// Where marks overlap, each click opens the one after the open card, so every card stays
+		// reachable; the open card's own mark alone opens nothing.
+		function pick<M extends ReaderAskMark>(hits: M[]) {
 			const open = hits.findIndex(isOpen);
 			if (open >= 0 && hits.length === 1) return null;
 			return hits[(open + 1) % hits.length] ?? null;
 		}
-		function paintHover() {
-			doc.toggleAttribute("data-over-mark", !!hovered);
-			for (const kind of ["comment", "asked"])
-				reading.highlight(`${kind}-hover`, hovered?.kind === kind ? hovered.ranges : []);
+		function inspect(row: ReaderReviewComment) {
+			activity.showPopover();
+			collection = "open";
+			inspected = row;
+			drawActivity();
 		}
-		function hover(mark: Mark | null) {
-			if (mark === hovered) return;
-			hovered = mark;
-			paintHover();
+		function action(label: string, run: () => void, name?: string) {
+			const b = button(label, "", run, { className: "link agent" });
+			if (name) b.dataset.action = name;
+			return b;
 		}
-		function action(label: string, run: () => void) {
-			return button(label, "", run, { className: "link agent" });
+		function tagged<T extends HTMLElement>(node: T, name: string) {
+			node.dataset.action = name;
+			return node;
 		}
 		function latestState(thread: ReaderThread) {
 			const msg = activeMessage(thread);
 			return msg ? api.uiLogic.promptLabel(msg.state) : "New question";
 		}
-		function selectionAction() {
-			const selection = reading.selection(),
-				documentAtOpen = controller.doc,
-				generation = documentAtOpen?.generation;
-			const item = button(
-				"Ask about the selection",
-				"quote",
-				() => {
-					activity.hidePopover();
-					if (selection && documentAtOpen === controller.doc && generation === controller.doc?.generation)
-						ask.open(selection);
-					else ctx.toast("Select text to ask about it.");
-				},
-				{ className: "item" },
-			);
-			item.disabled = !selection;
-			return item;
-		}
 		function restoredRows() {
 			const local = new Set(session.threads.map((t) => t.threadId.toLowerCase()));
 			return [...saved.rows.values()].filter((row) => !local.has(row.threadId.toLowerCase()));
 		}
-		function restoredMarks(): Mark[] {
-			return restoredRows().flatMap((row) => {
-				const range = rangeFor(api.reviewMarkRange(sessions, session, row));
-				return range
-					? [
-							{
-								kind: "asked",
-								owner: row,
-								ranges: [range],
-								open: () => {
-									activity.showPopover();
-									collection = "open";
-									inspected = row;
-									drawActivity();
-								},
-							},
-						]
-					: [];
-			});
+		function restoredMarks(): ReaderAskMark[] {
+			return restoredRows().map((row) => ({ kind: "asked", owner: row, open: () => inspect(row) }));
 		}
-		function entryButton(title: string, detail: string, open: () => void) {
+		function entryButton(title: string, detail: string, open: () => void, data?: Record<string, string>) {
 			const b = button("", "spark", open, { className: "thread" });
+			for (const [name, value] of Object.entries(data ?? {})) b.setAttribute(name, value);
 			b.append(el("span", { class: "tx" }, el("b", {}, title), el("span", {}, detail)));
 			return b;
 		}
@@ -561,12 +373,19 @@
 				);
 				activity.append(
 					el("p", { class: "review-text" }, item.text),
-					action("Reopen comment", () => unpark(item)),
+					action("Reopen comment", () => unpark(item), "unpark"),
 				);
 			}
 			return true;
 		}
-		type ActivityEntry = { state: ReaderCommentState; title: string; detail: string; open: () => void };
+		type ActivityEntry = {
+			state: ReaderCommentState;
+			title: string;
+			detail: string;
+			open: () => void;
+			/** Attributes that name the entry's comment. */
+			data?: Record<string, string>;
+		};
 		function liveEntry(thread: ReaderThread, ordinal: number, title: string): ActivityEntry {
 			return {
 				state: closed(thread, ordinal) ? "closed" : "open",
@@ -581,7 +400,11 @@
 					activity.hidePopover();
 					openThread(thread, true, ordinal);
 				},
+				data: commentData(savedRow(thread, ordinal)),
 			};
+		}
+		function commentData(row?: ReaderReviewComment): Record<string, string> | undefined {
+			return row ? { "data-comment-id": row.commentId } : undefined;
 		}
 		function threadEntries(thread: ReaderThread) {
 			if (!thread.comments) return [liveEntry(thread, 0, thread.messages[0]?.text ?? (thread.draft || "New question"))];
@@ -597,13 +420,15 @@
 					title: row.text,
 					detail: revisionLabel(row.madeOnRevision) || row.kind,
 					open: inspectButton(row),
+					data: commentData(row),
 				});
-			for (const item of parkedItems())
+			for (const [index, item] of parkedItems().entries())
 				entries.push({
 					state: "closed",
 					title: item.text,
 					detail: item.comment ? "Pending comment" : "Pending overall",
 					open: inspectButton(item),
+					data: { "data-parked-index": String(index) },
 				});
 			return entries;
 		}
@@ -620,6 +445,7 @@
 								collection = state;
 								drawActivity();
 							});
+							b.dataset.filter = state;
 							b.setAttribute("aria-pressed", String(collection === state));
 							return b;
 						}),
@@ -628,19 +454,7 @@
 		}
 		function drawActivity() {
 			if (inspected && drawInspection(inspected)) return;
-			activity.replaceChildren(
-				button(
-					"Ask about this document",
-					"ask",
-					() => {
-						activity.hidePopover();
-						ask.open();
-					},
-					{ className: "item" },
-				),
-				selectionAction(),
-				el("div", { class: "sep" }),
-			);
+			activity.replaceChildren(...surface.activityItems(), el("div", { class: "sep" }));
 			const entries = activityEntries();
 			drawFilters(entries);
 			if (collection === "open" && hasPendingBatch())
@@ -655,9 +469,9 @@
 						{ className: "item" },
 					),
 				);
-			else if (!entries.length) activity.append(el("div", { class: "sec" }, "Select a passage and choose Ask."));
+			else if (!entries.length) activity.append(el("div", { class: "sec" }, words.emptyActivity));
 			for (const entry of entries.filter((e) => e.state === collection))
-				activity.append(entryButton(entry.title, entry.detail, entry.open));
+				activity.append(entryButton(entry.title, entry.detail, entry.open, entry.data));
 		}
 		function composerActions(thread: ReaderThread, followUp: boolean) {
 			const send = () => {
@@ -673,7 +487,8 @@
 					hint: `${primaryKey} done · ${secondaryKey} send`,
 				};
 			const add = () => addComment(thread);
-			if (!session.comments.length)
+			// A card opened to comment adds first, as a card does while a batch is pending.
+			if (!session.comments.length && !thread.comment)
 				return {
 					primary: "Send",
 					run: send,
@@ -684,7 +499,7 @@
 			return {
 				primary: "Add to batch",
 				run: add,
-				secondary: `Send all ${session.comments.length + 1}`,
+				secondary: session.comments.length ? `Send all ${session.comments.length + 1}` : "Add and send",
 				runSecondary: () => {
 					if (add()) void sendBatch();
 				},
@@ -696,9 +511,9 @@
 				"aria-label": followUp ? "Follow-up message" : "Message to the agent",
 				placeholder: followUp
 					? "Follow up in this conversation"
-					: thread.quote
-						? "Ask about this passage or ask for a change"
-						: "Ask about this document or ask for a change",
+					: surface.anchored(thread)
+						? words.anchoredPlaceholder
+						: words.wholePlaceholder,
 				rows: "2",
 			});
 			field.value = thread.pendingComment?.text ?? thread.draft;
@@ -712,12 +527,19 @@
 				label === "Send"
 					? button(label, "send", run, { iconOnly: true, key: "cmd+return", className: "ask-primary send" })
 					: button(label, "", run, { className: "ask-primary batch-primary" });
+			tagged(primary, actionName(label));
 			const secondary =
 				alternative && runSecondary
-					? button(alternative, "", runSecondary, { className: "ask-secondary batch-secondary" })
+					? tagged(
+							button(alternative, "", runSecondary, { className: "ask-secondary batch-secondary" }),
+							actionName(alternative),
+						)
 					: null;
 			const remove = comment
-				? button("Remove", "", () => removeComment(comment), { className: "batch-secondary batch-remove" })
+				? tagged(
+						button("Remove", "", () => removeComment(comment), { className: "batch-secondary batch-remove" }),
+						"remove",
+					)
 				: null;
 			// A send that waits for an earlier message stays enabled, so a click explains the wait.
 			function updateButtons() {
@@ -750,6 +572,10 @@
 				el("div", { class: "foot" }, remove, el("span", { class: "hint" }, hint), secondary, primary),
 			);
 		}
+		function actionName(label: string) {
+			if (label.startsWith("Send all") || label === "Add and send") return "send-all";
+			return ({ Send: "send", Done: "done", "Add to batch": "add" } as Record<string, string>)[label] ?? "";
+		}
 		// A shortcut for a button that is not available yet says why instead of doing nothing.
 		function pressKey(
 			thread: ReaderThread,
@@ -764,12 +590,12 @@
 		function threadTitle(thread: ReaderThread) {
 			if (thread.comments) return `Batch of ${commentCount(thread.comments.length)}`;
 			if (thread.pendingComment) return "Edit batch comment";
-			return thread.quote ? "Ask about this passage" : "Ask about this document";
+			return surface.anchored(thread) ? words.anchoredTitle : words.wholeTitle;
 		}
 		function discussionSize() {
 			const expanded = card.hasAttribute("data-expanded");
 			const control = button(
-				expanded ? "Back to passage" : "Expand discussion",
+				expanded ? words.back : "Expand discussion",
 				expanded ? "back" : "expand",
 				() => {
 					card.toggleAttribute("data-expanded", !expanded);
@@ -781,6 +607,7 @@
 				{ className: "link" },
 			);
 			control.setAttribute("aria-expanded", String(expanded));
+			control.dataset.action = "expand";
 			return control;
 		}
 		function drawHead(thread: ReaderThread) {
@@ -790,7 +617,10 @@
 				el("span", { class: "kind" }, icon("spark")),
 				el("span", { class: "who" }, threadTitle(thread)),
 				thread.messages.length ? discussionSize() : null,
-				button("Dismiss card", "x", () => ask.close(), { iconOnly: true, key: "esc" }),
+				tagged(
+					button("Dismiss card", "x", () => ask.close(), { iconOnly: true, key: "esc" }),
+					"dismiss",
+				),
 			);
 		}
 		function commentCount(count: number) {
@@ -803,7 +633,7 @@
 			return el(
 				"span",
 				{ class: "batch-preview" },
-				el("span", { class: "batch-quote" }, comment.quote ?? "Whole document"),
+				el("span", { class: "batch-quote" }, surface.preview(comment)),
 				el("span", { class: "batch-text" }, comment.text),
 			);
 		}
@@ -842,7 +672,7 @@
 		});
 		// Text returned ahead of the text being typed keeps the caret on the same characters.
 		function syncOverallField() {
-			if (controller.compositionTarget === overallField) return;
+			if (surface.compositionTarget() === overallField) return;
 			const text = session.overall,
 				before = overallField.value;
 			if (before === text) return;
@@ -868,20 +698,21 @@
 					"",
 					() => {
 						batchList.hidePopover();
-						const target = comment.range && blockAt(comment.range.start);
-						if (target) navigation.jumpElement(target);
-						editComment(comment);
+						const moving = surface.reveal(comment);
+						if (moving) void moving.then(() => editComment(comment));
+						else editComment(comment);
 					},
 					{ className: "batch-row-open batch-entry" },
 				);
 				open.setAttribute("aria-label", `Edit comment ${index + 1}: ${comment.text}`);
+				open.dataset.batchIndex = String(index);
 				open.replaceChildren(commentNumber(index), commentPreview(comment));
 				listBody.append(
 					el(
 						"li",
 						{},
 						open,
-						action("Close", () => park(comment)),
+						action("Close", () => park(comment), "park"),
 						button(`Remove comment ${index + 1}`, "x", () => removeComment(comment), {
 							iconOnly: true,
 							className: "btn-i batch-row-remove",
@@ -890,15 +721,23 @@
 				);
 			}
 			listFoot.replaceChildren(
-				button("Remove all", "", removeAll, { className: "batch-secondary" }),
-				...(session.comments.length
-					? [
-							button(`Send ${commentCount(session.comments.length)}`, "", () => void sendBatch(), {
-								className: "batch-primary",
-							}),
-						]
-					: [el("span", { class: "hint" }, "Add a passage comment to send this batch.")]),
+				tagged(button("Remove all", "", removeAll, { className: "batch-secondary" }), "remove-all"),
+				...(session.comments.length ? sendControls() : [el("span", { class: "hint" }, words.batchHint)]),
 			);
+		}
+		// Send in the list, and the reason it waits when the surface cannot send now.
+		function sendControls() {
+			const send = tagged(
+				button(`Send ${commentCount(session.comments.length)}`, "", () => void sendBatch(), {
+					className: "batch-primary",
+				}),
+				"send",
+			);
+			const blocked = surface.blocked?.();
+			if (!blocked) return [send];
+			send.disabled = true;
+			send.title = blocked;
+			return [el("span", { class: "hint send-reason" }, blocked), send];
 		}
 		function openBatchList() {
 			if (!session.comments.length && !hasText(session.overall)) return;
@@ -918,7 +757,9 @@
 		tray.append(trayOpen, traySend);
 		function refreshTray() {
 			tray.hidden = !session.comments.length && !hasText(session.overall);
-			traySend.disabled = !session.comments.length;
+			const blocked = surface.blocked?.();
+			traySend.disabled = !session.comments.length || !!blocked;
+			if (blocked !== undefined) traySend.title = blocked;
 			const count = commentCount(session.comments.length);
 			const described = hasText(session.overall) ? `${count} and an overall comment` : count;
 			trayOpen.setAttribute("aria-label", `Pending batch: ${described}`);
@@ -926,6 +767,9 @@
 		}
 		function refreshBatch() {
 			if (!session.comments.length && !hasText(session.overall)) batchList.hidePopover();
+			// The field follows the batch while the list is closed too, so a sent overall comment
+			// never comes back as the start of the next one.
+			syncOverallField();
 			refreshTray();
 			if (batchList.matches(":popover-open")) drawBatchList();
 		}
@@ -971,12 +815,12 @@
 			}
 		}
 		function removeAll() {
-			if (controller.compositionTarget || !currentVersion()) return;
+			if (surface.compositionTarget() || !currentVersion()) return;
 			const owner = session,
-				presentation = controller.payload?.presentation;
+				presentation = surface.presentation();
 			void prepareBatch(
 				owner,
-				() => controller.payload?.presentation === presentation,
+				() => surface.presentation() === presentation,
 				() => removedBatch(owner),
 				() => {
 					if (owner === session && !warnings.has(owner))
@@ -990,7 +834,7 @@
 			commit: () => void,
 			refused: () => void,
 		) {
-			const stillCurrent = () => !disposed && session === owner && !controller.compositionTarget && current();
+			const stillCurrent = () => !disposed && session === owner && !surface.compositionTarget() && current();
 			const completed = await recovering.prepare(owner, sessions.snapshot(owner, true), stillCurrent, commit);
 			if (completed || disposed) return;
 			if (owner === session && warnings.has(owner)) showRecoveryWarning(owner);
@@ -1018,7 +862,7 @@
 				},
 			});
 		}
-		function sameVersion(owner: ReaderAskDocument, base: ReaderPromptVersion) {
+		function sameVersion(owner: ReaderAskDocument, base: ReaderAskDeliveryVersion) {
 			const current = owner === session ? currentVersion() : undefined;
 			return (
 				current?.documentKey === base.documentKey &&
@@ -1031,13 +875,13 @@
 			items: ReaderComment[],
 			overall: string,
 			authoredRevision: number | undefined,
-			base: ReaderPromptVersion,
+			base: ReaderAskDeliveryVersion,
 		) {
-			if (!sameVersion(owner, base)) for (const item of items) item.range = undefined;
-			owner.comments.unshift(...items.splice(0));
+			const same = sameVersion(owner, base),
+				returned = items.splice(0);
+			owner.comments.unshift(...returned);
 			restoreOverall(overall, authoredRevision, owner);
-			const view = currentView();
-			if (owner === session && view) sessions.render(view);
+			surface.restored(owner, returned, same);
 			pendingChanged(owner);
 			if (owner === session) ask.refresh();
 		}
@@ -1063,7 +907,7 @@
 			card.querySelector(".ask-refused")?.remove();
 		}
 		function quoteProblem(quote?: string) {
-			return quote && utf8.encode(quote).length > 8192 ? "Select a shorter passage. The quote is too long." : "";
+			return quote && utf8.encode(quote).length > 8192 ? words.quoteTooLong : "";
 		}
 		function textProblem(text: string, adding = false) {
 			if (utf8.encode(text).length > 64 * 1024) return "Shorten the comment before sending it. Your text is kept.";
@@ -1071,8 +915,7 @@
 			return adding ? "Write a comment before you add it to the batch." : "Write a message before you send it.";
 		}
 		function addComment(thread: ReaderThread) {
-			if (thread !== session.current || !session.threads.includes(thread))
-				return refuse("This comment is no longer open. Select the passage and ask again.");
+			if (thread !== session.current || !session.threads.includes(thread)) return refuse(words.commentGone);
 			const problem =
 				textProblem(thread.draft, true) ||
 				quoteProblem(thread.quote) ||
@@ -1080,9 +923,7 @@
 			if (problem) return refuse(problem, thread);
 			session.comments.push({
 				text: thread.draft,
-				quote: thread.quote,
-				range: thread.range,
-				sourceAnchor: thread.sourceAnchor,
+				...surface.anchorOf(thread),
 				authoredRevision: thread.authoredRevision ?? thread.draftRevision,
 			});
 			pendingChanged(session);
@@ -1129,9 +970,7 @@
 		function batchProblem() {
 			if (session.current?.pendingComment && !session.current.pendingComment.text.trim()) ask.close();
 			if (!session.comments.length)
-				return hasText(session.overall)
-					? "Add a comment on a passage before you send the batch. The overall comment goes with it."
-					: "The batch has no comments to send.";
+				return hasText(session.overall) ? words.batchNeedsAnchor : "The batch has no comments to send.";
 			if (sendingBatches.has(session) || preparingBatches.has(session))
 				return "Wait for the current batch to reach the conversation before sending another.";
 			return batchSizeProblem();
@@ -1141,10 +980,11 @@
 			if (utf8.encode(session.overall).length > 64 * 1024)
 				return "Shorten the overall comment before sending the batch.";
 			const long = session.comments.findIndex(({ text }) => utf8.encode(text).length > 64 * 1024);
-			return long < 0 ? "" : `Shorten comment ${long + 1} before sending the batch.`;
+			if (long >= 0) return `Shorten comment ${long + 1} before sending the batch.`;
+			return surface.batchProblem?.(session) ?? "";
 		}
 		async function sendBatch() {
-			if (!currentVersion()) return refuse(notShown);
+			if (!currentVersion()) return refuse(words.notShown);
 			const problem = batchProblem();
 			if (problem) return refuse(problem);
 			if (!releaseHold()) return;
@@ -1168,16 +1008,12 @@
 			}
 		}
 		function batchNotSent(owner: ReaderAskDocument) {
-			if (owner !== session)
-				ctx.notice("The batch was not sent because another document opened. Its comments stay with it.", "warn");
+			if (owner !== session) ctx.notice(words.ownerChanged, "warn");
 			else if (warnings.has(owner))
 				refuse(
 					"The batch was not sent because the reader could not confirm its saved copy. Your comments are kept. Check the saved batch, then send again.",
 				);
-			else
-				refuse(
-					"The batch was not sent because the document or its comments changed while the reader prepared it. Your comments are kept. Send it again.",
-				);
+			else refuse(words.changedWhilePreparing);
 		}
 		function batchThread(owner: ReaderAskDocument): ReaderThread {
 			const id = crypto.randomUUID();
@@ -1224,7 +1060,7 @@
 		async function deliverBatch(owner: ReaderAskDocument, thread: ReaderThread, message: ReaderAskMessage) {
 			if (disposed) return;
 			const unsent = (detail: string) => batchUnsent(owner, thread, message, detail);
-			if (owner !== session) return unsent("Another document opened before the batch was sent.");
+			if (owner !== session) return unsent(words.ownerChangedBefore);
 			if (sendingBatches.has(owner)) return unsent("The batch is already on its way to the conversation.");
 			sendingBatches.add(owner);
 			let outcome: ReaderAskSubmission;
@@ -1382,7 +1218,7 @@
 						{ class: "send-failure" },
 						`Not sent: ${message.detail || "the conversation did not accept the message."} Your text is kept.`,
 					),
-					action("Retry", () => void sendMessage(message)),
+					action("Retry", () => void sendMessage(message), "retry"),
 				);
 			if (message.state !== "unknown") return;
 			body.append(
@@ -1394,24 +1230,14 @@
 						: "Delivery is not confirmed. Your text is kept. The reader will not send it twice.",
 				),
 			);
-			if (message.retryable) body.append(action("Retry", () => void (batch ? batch() : sendMessage(message))));
+			if (message.retryable) body.append(action("Retry", () => void (batch ? batch() : sendMessage(message)), "retry"));
 		}
 		function drawConversation(body: HTMLElement, thread: ReaderThread) {
 			const message = activeMessage(thread);
 			if (!message) return;
-			const ops = operations(thread),
-				changeCount = ops.reduce((n, op) => n + op.edits.length, 0),
-				latest = ops.at(-1);
-			body.append(drawStatus(message, changeCount), drawMessages(thread));
-			if (latest)
-				body.append(
-					el(
-						"div",
-						{ class: "ask-actions" },
-						action("Show changes", () => ask.showChanges(ops[0].operationId)),
-						action(undoLabel(latest, ops.length > 1), () => undo(latest.operationId)),
-					),
-				);
+			const changes = surface.changes?.(thread);
+			body.append(drawStatus(message, changes?.count ?? 0), drawMessages(thread));
+			if (changes?.actions) body.append(changes.actions);
 			deliveryMessage(body, message);
 		}
 		function focusedComposer() {
@@ -1439,14 +1265,7 @@
 			log.scrollTop += last.getBoundingClientRect().top - log.getBoundingClientRect().top;
 		}
 		function drawQuote(body: HTMLElement, thread: ReaderThread) {
-			if (!thread.comments)
-				body.append(
-					el(
-						"div",
-						{ class: "quote" },
-						el("span", {}, thread.quote ?? `About ${String(controller.payload?.meta.title ?? "this document")}`),
-					),
-				);
+			if (!thread.comments) body.append(surface.quote(thread));
 		}
 		function drawCardBody(thread: ReaderThread) {
 			const body = el("div", { class: "ask-body" });
@@ -1455,7 +1274,7 @@
 			if (!thread.comments)
 				body.append(
 					thread.pendingComment
-						? action("Close pending comment", () => park(thread.pendingComment))
+						? action("Close pending comment", () => park(thread.pendingComment), "park")
 						: el("div", { class: "single-comment-state" }, stateControl(thread, 0)),
 				);
 			if (!thread.messages.length && closed(thread, 0)) body.append(el("p", { class: "review-text" }, thread.draft));
@@ -1464,7 +1283,7 @@
 			return body;
 		}
 		function cardIsComposing() {
-			const target = controller.compositionTarget;
+			const target = surface.compositionTarget();
 			return target instanceof Node && card.contains(target);
 		}
 		function renderCard(thread: ReaderThread) {
@@ -1495,10 +1314,7 @@
 				field?.setSelectionRange(focused.start, focused.end);
 			}
 		}
-		function currentVersion() {
-			if (!controller.doc || controller.payload?.meta.documentKey !== session.documentKey) return undefined;
-			return version();
-		}
+		const currentVersion = () => surface.currentVersion();
 		const delivery = api.createAskDelivery(
 			sessions,
 			currentVersion,
@@ -1530,16 +1346,12 @@
 			sessions.register(session, thread, message);
 			return message;
 		}
-		// Source holds its passage against agent changes until the person lets it go.
-		function releaseSource() {
-			return !ctx.source.shown || ctx.source.release();
-		}
+		// The surface may hold input that must settle before a message leaves.
 		function releaseHold(thread?: ReaderThread) {
-			if (!controller.compositionTarget && (!controller.doc?.active || releaseSource())) return true;
-			return refuse("Finish typing in the document first, then send again. Your text is kept.", thread);
+			if (surface.release()) return true;
+			return refuse(words.hold, thread);
 		}
-		const notShown =
-			"The reader did not send this because the page has not finished showing the document. Your text is kept. Send it again.";
+		const notShown = words.notShown;
 		function sendProblem(thread: ReaderThread, retry?: ReaderAskMessage) {
 			const last = activeMessage(thread);
 			if (retry) return retry === last ? "" : "A newer message follows this one, so the reader does not retry it.";
@@ -1608,31 +1420,12 @@
 			if (owner === session) ask.refresh();
 			return pending;
 		}
-		// The held request belongs to the document where the passage was open.
-		function noteHeld() {
-			session.heldThread =
-				[...session.threads].reverse().find((t) => {
-					const state = activeMessage(t)?.state;
-					return !!state && ["sending", "sent", "admitted", "working"].includes(state);
-				}) ?? session.heldThread;
-		}
-		// Let it releases the passage. If the held request has already ended, the agent is asked in
-		// the same thread to make the change now; while it still works, its own retry lands.
-		function letAgentChange() {
-			releaseSource();
-			const thread = session.heldThread;
-			session.heldThread = null;
-			const state = thread ? activeMessage(thread)?.state : undefined;
-			if (!thread || !state) {
-				ctx.toast("The passage is free. Ask the agent again to change it.");
-				return;
-			}
-			if (!["answered", "failed"].includes(state)) return;
-			openThread(thread);
+		// A message that the surface sends in an open thread on the person's behalf.
+		function post(thread: ReaderThread, text: string) {
 			if (!releaseHold()) return;
 			const message: ReaderAskMessage = {
 				requestId: crypto.randomUUID(),
-				text: "I closed the passage I had open. Please make the change now.",
+				text,
 				state: "sending",
 				authoredRevision: revision(),
 			};
@@ -1647,43 +1440,12 @@
 				if (thread === session.current) ask.refresh();
 			});
 		}
-		function undoLabel(op: ReaderAgentOperation, latest = false) {
-			if (op.edits.length === 1) return latest ? "Undo latest change" : "Undo";
-			return latest ? `Undo latest ${op.edits.length} changes` : `Undo ${op.edits.length} changes`;
-		}
-		function undo(id?: string) {
-			if (!id) return;
-			const operation = controller.agentOperations.get(id),
-				result = controller.undoAgent(id);
-			if (result?.status === "ok" && review[changeIndex]?.operation === operation) closeReview();
-			if (result?.status === "blocked" || result?.status === "refused") {
-				const old = operation?.edits.map((e) => e.oldText).join("\n\n") ?? "";
-				ctx.notice("A later edit overlaps this change. The document stays as it is.", "warn", [
-					{
-						label: "Copy old wording",
-						run: () => {
-							void ctx.hostCommand("copy", { text: old });
-						},
-					},
-				]);
-			}
-		}
-		function clearDiff() {
-			if (!mounted) return;
-			mounted.panel.remove();
-			for (const block of mounted.target.blocks) block.classList.remove("has-diff", "diff-continuation");
-			mounted = null;
-		}
-		function closeReview() {
-			review = [];
-			clearDiff();
-		}
 		const selectionByThread = new WeakMap<ReaderThread, number>();
 		function openThread(thread: ReaderThread, focus = true, ordinal?: number) {
 			card.removeAttribute("data-expanded");
 			if (ordinal === undefined) selectionByThread.delete(thread);
 			else selectionByThread.set(thread, ordinal);
-			closeReview();
+			surface.opening?.();
 			if (session.current !== thread) {
 				discardEmptyComment();
 				discardEmptyQuestion();
@@ -1700,288 +1462,11 @@
 				if (log && item) log.scrollTop += item.getBoundingClientRect().top - log.getBoundingClientRect().top;
 			}
 		}
-		function visitChange(index: number, focusLabel?: string) {
-			changeIndex = index;
-			const { operation } = review[index];
-			if (operation.unread) controller.markRead(operation.operationId);
-			get("#notices")
-				.querySelector(`[data-notice-id="${CSS.escape(`agent-${operation.operationId}`)}"]`)
-				?.remove();
-			drawDiff();
-			const panel = mounted?.panel;
-			if (!panel) return;
-			const rect = panel.getBoundingClientRect();
-			if (rect.top < api.uiDOM.chromeBottom() || rect.bottom > page.getBoundingClientRect().bottom)
-				navigation.jumpElement(panel);
-			const focus = focusLabel && panel.querySelector<HTMLButtonElement>(`button[aria-label="${focusLabel}"]`);
-			(focus || panel).focus({ preventScroll: true });
-		}
-		type DiffTarget = NonNullable<ReturnType<typeof diffTarget>>;
-		function appendVersion(words: HTMLElement, parts: ReaderDiffPart[], side: "removed" | "added") {
-			const tag = side === "added" ? "ins" : "del";
-			for (const part of parts) {
-				if (part.kind === "same") words.append(part.text);
-				else if (part.kind === side) words.append(el(tag, {}, part.text));
-			}
-		}
-		function diffRow(label: string, side: "removed" | "added", target: DiffTarget, parts: ReaderDiffPart[] | null) {
-			const exact = side === "added" ? target.edit.newText : target.edit.oldText;
-			const words = el("div", { class: "diff-words", dir: "auto" }, target.context?.prefix);
-			if (parts) appendVersion(words, parts, side);
-			else words.append(exact);
-			words.append(target.context?.suffix ?? "");
-			return el("div", { class: `diff-row ${side}` }, el("span", { class: "diff-label" }, label), words);
-		}
-		function diffBody(target: DiffTarget) {
-			const body = el("div", { class: "diff-body" }),
-				{ oldText, newText } = target.edit;
-			const parts = api.uiLogic.diffWords(oldText, newText);
-			const before = newText ? "Before" : "Removed",
-				after = oldText ? "After" : "Added";
-			if (oldText) body.append(diffRow(before, "removed", target, parts));
-			if (newText) body.append(diffRow(after, "added", target, parts));
-			if (!parts)
-				body.append(el("p", { class: "diff-note" }, "Long edit. Both versions are shown without word highlights."));
-			return body;
-		}
-		function changeBlocks(edit: ReaderRange) {
-			const blocks = Array.from(doc.querySelectorAll<HTMLElement>(":scope > [data-block]"));
-			const first =
-				blockAt(edit.start) ?? blocks.find((node) => Number(node.dataset.start) >= edit.start) ?? blocks.at(-1);
-			if (!first) return [];
-			return [
-				first,
-				...blocks.filter(
-					(node) => node !== first && Number(node.dataset.start) < edit.end && Number(node.dataset.end) > edit.start,
-				),
-			];
-		}
-		function diffTarget({ operation, edit }: ReviewEntry) {
-			if (!controller.doc) return null;
-			const blocks = changeBlocks(edit),
-				block = blocks[0] ?? doc;
-			const context =
-				!blocks.length || operation.conflicted
-					? null
-					: api.uiLogic.changeContext(
-							controller.doc.source,
-							{
-								start: Number(block.dataset.start),
-								end: Number(blocks.at(-1)?.dataset.end),
-							},
-							edit,
-						);
-			return { blocks, block, context, edit };
-		}
-		function mountDiff(diff: HTMLElement, target: DiffTarget) {
-			if (target.context) {
-				target.block.classList.add("has-diff");
-				for (const next of target.blocks.slice(1)) next.classList.add("diff-continuation");
-			}
-			target.block.append(diff);
-		}
-		// Redrawing replaces the panel's buttons; an unchanged panel stays in place, so a
-		// redraw between a press and its release never swallows the click.
-		function diffMounted(entry: ReviewEntry, target: DiffTarget) {
-			if (!mounted || mounted.entry !== entry || mounted.panel.parentElement !== target.block) return false;
-			const previous = mounted.target;
-			return (
-				mounted.conflicted === entry.operation.conflicted &&
-				previous.context?.prefix === target.context?.prefix &&
-				previous.context?.suffix === target.context?.suffix &&
-				previous.blocks.length === target.blocks.length &&
-				target.blocks.every((block, i) => block === previous.blocks[i])
-			);
-		}
-		function conflictWarning() {
-			return el("p", { class: "diff-warning" }, "Original agent wording. Later edits overlap this change.");
-		}
-		function diffPanel(operation: ReaderAgentOperation, target: DiffTarget) {
-			const diff = el("section", {
-				class: "inline-diff",
-				"data-reader-control": "",
-				"aria-label": "Agent change",
-				tabindex: "-1",
-			});
-			const head = el(
-				"div",
-				{ class: "diff-head" },
-				el("span", { class: "diff-title" }, icon("spark"), "Passage change"),
-			);
-			if (review.length > 1) {
-				const turn = (delta: number) =>
-					visitChange(
-						(changeIndex + delta + review.length) % review.length,
-						delta < 0 ? "Previous change" : "Next change",
-					);
-				head.append(
-					button("Previous change", "back", () => turn(-1), { iconOnly: true }),
-					el("span", { class: "diff-count" }, `${changeIndex + 1} of ${review.length}`),
-					button("Next change", "forward", () => turn(1), { iconOnly: true }),
-				);
-			}
-			head.append(button("Close changes", "x", closeReview, { iconOnly: true, key: "esc" }));
-			const foot = el("div", { class: "diff-actions" });
-			const thread = operation.threadId && session.threads.find((t) => t.threadId === operation.threadId);
-			if (thread) foot.append(button("Back to question", "ask", () => openThread(thread), { className: "link agent" }));
-			foot.append(button(undoLabel(operation), "undo", () => undo(operation.operationId), { className: "link" }));
-			diff.append(head, diffBody(target), foot);
-			diff.addEventListener("click", (event) => event.stopPropagation());
-			if (operation.conflicted) diff.prepend(conflictWarning());
-			return diff;
-		}
-		function drawDiff() {
-			const entry = review[changeIndex];
-			if (!entry) return;
-			const target = diffTarget(entry);
-			if (target && diffMounted(entry, target)) return;
-			clearDiff();
-			if (!target) return;
-			const panel = diffPanel(entry.operation, target);
-			mountDiff(panel, target);
-			mounted = { panel, target, entry, conflicted: entry.operation.conflicted };
-		}
-		function markers() {
-			for (const marker of doc.querySelectorAll(".change-marker")) marker.remove();
-			for (const op of [...controller.agentOperations.values()].filter((op) => op.unread)) {
-				const block = blockAt(op.edits[0]?.start ?? -1);
-				if (!block) continue;
-				const marker = button("Show changes", "spark", () => ask.showChanges(op.operationId), {
-					iconOnly: true,
-					className: "pin change-marker",
-				});
-				marker.setAttribute("data-reader-control", "");
-				marker.addEventListener("click", (event) => event.stopPropagation());
-				block.append(marker);
-			}
-			drawDiff();
-		}
-		const ask: ReaderAskUI = {
-			noteHeld,
-			letAgentChange,
-			annotationAt(x, y) {
-				const mark = markAt(x, y);
-				return mark ? (mark.kind === "comment" ? "comment" : "question") : null;
-			},
-			openAt(x, y) {
-				const mark = markAt(x, y);
-				mark?.open();
-				return !!mark;
-			},
-			open(selection) {
-				if (!controller.doc || !session.documentKey) return;
-				const thread: ReaderThread = {
-					threadId: "",
-					quote: selection?.text,
-					range: selection ? { start: selection.start, end: selection.end } : undefined,
-					sourceAnchor:
-						selection && controller.doc
-							? api.uiLogic.capturePassage(controller.doc.source, selection, currentView(), selection.text)
-							: undefined,
-					authoredRevision: selection ? revision() : undefined,
-					draft: "",
-					messages: [],
-				};
-				session.threads.unshift(thread);
-				openThread(thread);
-			},
-			close() {
-				if (review.length) {
-					closeReview();
-					return true;
-				}
-				if (!session.visible) return false;
-				refusal = null;
-				discardEmptyComment();
-				discardEmptyQuestion();
-				if (session.current?.pendingComment) session.current = null;
-				session.visible = false;
-				card.removeAttribute("data-open");
-				refreshBatch();
-				paintPassage();
-				return true;
-			},
-			refresh() {
-				refreshBatch();
-				if (activity.matches(":popover-open")) drawActivity();
-				const count = [...controller.agentOperations.values()]
-						.filter((op) => op.unread)
-						.reduce((n, op) => n + op.edits.length, 0),
-					b = get("#b-ask");
-				b.querySelector(".dot")?.remove();
-				b.querySelector(".change-count")?.remove();
-				if (session.threads.some(pending)) b.append(el("span", { class: "dot", "aria-hidden": "true" }));
-				if (count)
-					b.append(el("span", { class: "change-count", "aria-label": `${count} unseen changes` }, String(count)));
-				b.setAttribute("aria-label", `Ask the agent${count ? `, ${count} unseen changes` : ""}`);
-				draw();
-				markers();
-			},
-			showChanges(id) {
-				const all = [...controller.agentOperations.values()];
-				const selected = id ? controller.agentOperations.get(id) : all.at(-1);
-				if (!selected) return;
-				const group = selected.threadId ? all.filter((op) => op.threadId === selected.threadId) : [selected];
-				releaseSource();
-				if (session.current?.pendingComment) ask.close();
-				discardEmptyQuestion();
-				session.visible = false;
-				draw();
-				review = group.flatMap((operation) => operation.edits.map((edit) => ({ operation, edit })));
-				visitChange(review.findIndex((entry) => entry.operation === selected));
-			},
-			dispose() {
-				disposed = true;
-				for (const fn of off) fn();
-				saved.dispose();
-				observer.disconnect();
-			},
-		};
-		off.push(
-			host.on("beforeDocument", () => !delayedDestinations.length),
-			host.on("promptState", receivePrompt),
-			controller.on("blocks", installBlocks),
-			controller.on("change", (change) => {
-				if (!controller.doc) return;
-				sessions.change(change.edits, controller.doc.source);
-				if (hasPendingPassages(session)) pendingChanged(session);
-			}),
-			controller.on("ack", onAck),
-			controller.on("documentMetadata", onDestination),
-			controller.on("agentOperations", () => ask.refresh()),
-			controller.on("view", () => {
-				markers();
-				position();
-				paintPassage();
-			}),
-			controller.on("agentChange", (change) => {
-				const id = change.operationId ?? change.id,
-					operation = controller.agentOperations.get(id);
-				if (operation)
-					ctx.notice(
-						`The agent changed ${operation.edits.length} ${operation.edits.length === 1 ? "passage" : "passages"}`,
-						"agent",
-						[
-							{ label: "Show changes", run: () => ask.showChanges(id) },
-							{ label: "Undo", run: () => undo(id) },
-						],
-						`agent-${id}`,
-					);
-			}),
-			controller.on("document", (payload) => installSession(payload, payload.source, payload.meta.digest)),
-		);
-		function onAck(ack: Record<string, unknown>) {
-			const { payload, doc } = controller;
-			if (!payload || !doc || delayedDestinations.length) return;
-			const digest = ack.generation === doc.generation ? ack.digest : undefined;
-			if (payload.meta.documentKey !== session.documentKey) installSession(payload, doc.source, digest);
-			updateDigest(digest);
-		}
-		function updateDigest(digest: unknown) {
-			if (typeof digest !== "string" || session.digest === digest) return;
-			session.digest = digest;
-			if (hasPendingPassages(session)) pendingChanged(session);
-			paintPassage();
+		function hide() {
+			if (session.current?.pendingComment) ask.close();
+			discardEmptyQuestion();
+			session.visible = false;
+			draw();
 		}
 		function showOwner(owner: ReaderAskDocument) {
 			syncOverallField();
@@ -2002,67 +1487,73 @@
 			if (document.activeElement instanceof HTMLElement && card.contains(document.activeElement))
 				document.activeElement.blur();
 		}
-		function privateSource(meta: ReaderCoreDocument["meta"]) {
-			return meta.kind === "draft" || meta.kind === "localFile";
-		}
-		function installSession(payload: ReaderCoreDocument, source: string, digest: unknown) {
-			closeReview();
-			if (session.documentKey !== payload.meta.documentKey) leaveOwner();
-			session = sessions.show(payload.meta.documentKey, source, typeof digest === "string" ? digest : undefined);
-			localSource = privateSource(payload.meta);
-			showOwner(session);
-		}
-		// Save As replaces the destination of this buffer, not its source editor. Finish a marked
-		// Ask input in its original field before carrying any definitely unsent text to the new key.
-		const delayedDestinations: ReaderDocumentMetadata[] = [];
-		function composingAsk() {
-			const target = controller.compositionTarget;
-			return target instanceof Node && (card.contains(target) || batchList.contains(target));
-		}
-		function onDestination(change: ReaderDocumentMetadata) {
-			delayedDestinations.push(change);
-			if (!composingAsk()) finishDestinations();
-		}
-		function finishDestinations() {
-			if (composingAsk()) return;
-			for (const change of delayedDestinations.splice(0)) updateDestination(change);
-		}
-		function destinationSource(change: ReaderDocumentMetadata) {
-			if (
-				controller.payload?.presentation === change.presentation &&
-				session.documentKey === change.previousDocumentKey
-			)
-				return controller.doc?.source;
-			return undefined;
-		}
-		function updateDestination(change: ReaderDocumentMetadata) {
-			const source = destinationSource(change),
-				{ meta } = change;
-			if (source === undefined) return;
-			const previous = session,
-				carry = localSource;
-			if (carry) clearOwnerControls();
-			else leaveOwner();
-			session = sessions.show(meta.documentKey, source, previous.digest);
-			if (carry) carryUnsent(previous);
-			localSource = privateSource(meta);
-			const fresh = currentView();
-			if (fresh) sessions.render(fresh);
-			showOwner(session);
-		}
-		function carryUnsent(previous: ReaderAskDocument) {
-			const hadBatch = previous.comments.length || previous.parked?.length || previous.overall;
-			sessions.moveUnsent(previous, session);
-			if (!hadBatch) return;
-			pendingChanged(previous);
-			pendingChanged(session);
-		}
+		const ask: ReaderAskCore = {
+			get session() {
+				return session;
+			},
+			rows: () => saved.rows,
+			enter(owner) {
+				session = owner;
+			},
+			leave(carry) {
+				if (carry) clearOwnerControls();
+				else leaveOwner();
+			},
+			showOwner,
+			changed: pendingChanged,
+			hasPending: hasPendingPassages,
+			waiting: pending,
+			marks: () => [
+				...session.comments.flatMap(commentMark),
+				...session.threads.flatMap(askedMark),
+				...restoredMarks(),
+			],
+			isOpen,
+			pick,
+			cardAnchor,
+			activeComments,
+			start(thread) {
+				session.threads.unshift(thread);
+				openThread(thread);
+			},
+			openThread,
+			post,
+			hide,
+			reload() {
+				void saved.refresh();
+			},
+			close() {
+				if (surface.dismiss?.()) return true;
+				if (!session.visible) return false;
+				refusal = null;
+				discardEmptyComment();
+				discardEmptyQuestion();
+				if (session.current?.pendingComment) session.current = null;
+				session.visible = false;
+				card.removeAttribute("data-open");
+				refreshBatch();
+				paintPassage();
+				return true;
+			},
+			refresh() {
+				refreshBatch();
+				if (activity.matches(":popover-open")) drawActivity();
+				draw();
+				surface.refreshed?.();
+			},
+			dispose() {
+				disposed = true;
+				for (const fn of off) fn();
+				saved.dispose();
+			},
+		};
+		off.push(host.on("promptState", receivePrompt));
 		// The final input event commits marked text before the postponed card redraw.
 		let compositionFrame = 0;
 		const finishCardInput = () => {
 			cancelAnimationFrame(compositionFrame);
 			compositionFrame = requestAnimationFrame(() => {
-				finishDestinations();
+				surface.inputFinished?.();
 				ask.refresh();
 			});
 		};
@@ -2074,7 +1565,6 @@
 			cancelAnimationFrame(compositionFrame);
 		});
 		off.push(host.on("reviewChanged", () => void saved.refresh()));
-		if (controller.payload) void saved.refresh();
 		const onBatchToggle = (event: ToggleEvent) => {
 			const open = event.newState === "open";
 			trayOpen.setAttribute("aria-expanded", String(open));
@@ -2092,52 +1582,6 @@
 		};
 		activity.addEventListener("beforetoggle", onToggle);
 		off.push(() => activity.removeEventListener("beforetoggle", onToggle));
-		const scroll = () => position();
-		page.addEventListener("scroll", scroll, { passive: true });
-		off.push(() => page.removeEventListener("scroll", scroll));
-		// A plain click on a mark in Reading opens its card. A drag, a selection, a link and a
-		// modified click keep their own meaning, and in Writing a click edits the text.
-		function plainReadingClick(event: MouseEvent) {
-			const modified = event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
-			if (event.defaultPrevented || event.button !== 0 || modified) return false;
-			if (controller.lock !== "reading" || getSelection()?.isCollapsed === false) return false;
-			const target = event.target instanceof Element ? event.target : null;
-			return !target?.closest("a[href], img, button, input, textarea, [data-reader-control]");
-		}
-		const openClickedMark = (event: MouseEvent) => {
-			const mark = plainReadingClick(event) ? markAt(event.clientX, event.clientY) : null;
-			if (!mark) return;
-			event.preventDefault();
-			mark.open();
-		};
-		let hoverFrame = 0;
-		const trackHover = (event: PointerEvent) => {
-			cancelAnimationFrame(hoverFrame);
-			if (controller.lock !== "reading" || !marks.length) {
-				hover(null);
-				return;
-			}
-			const { clientX, clientY } = event;
-			hoverFrame = requestAnimationFrame(() => hover(markAt(clientX, clientY)));
-		};
-		const endHover = () => {
-			cancelAnimationFrame(hoverFrame);
-			hover(null);
-		};
-		doc.addEventListener("click", openClickedMark);
-		doc.addEventListener("pointermove", trackHover, { passive: true });
-		doc.addEventListener("pointerleave", endHover);
-		off.push(() => {
-			cancelAnimationFrame(hoverFrame);
-			doc.removeEventListener("click", openClickedMark);
-			doc.removeEventListener("pointermove", trackHover);
-			doc.removeEventListener("pointerleave", endHover);
-		});
-		const observer = new ResizeObserver(position);
-		observer.observe(app);
-		observer.observe(card);
-		observer.observe(tray);
-		ask.refresh();
 		return ask;
 	};
 })();

@@ -5,6 +5,18 @@ export type CommentAction =
 	| { op: "comments"; commentState: CommentState; offset: number; expectedVersion?: number }
 	| { op: "setComment"; commentId: string; commentState: CommentState; expectedVersion: number };
 
+/**
+ * Where a comment on code sits: the file, the side, the lines and the comparison in the words of its message. Side
+ * `both` covers removed and added rows, with the old side's lines in `oldLines`; a question about a whole file or
+ * its changes has no lines.
+ */
+export interface CodePlace {
+	path: string;
+	side: "old" | "new" | "file" | "both";
+	lines?: [number, number];
+	oldLines?: [number, number];
+	comparison: string;
+}
 export interface SentComment {
 	commentId: string;
 	threadId: string;
@@ -13,6 +25,7 @@ export interface SentComment {
 	text: string;
 	quote?: string;
 	madeOnRevision?: number;
+	code?: CodePlace;
 	commentState: CommentState;
 	version: number;
 }
@@ -90,6 +103,32 @@ function rowIdentity(
 	return { commentId: r.commentId, threadId: r.threadId, kind: r.kind, ordinal: r.ordinal };
 }
 
+function readLines(value: unknown, field: string): [number, number] {
+	if (!Array.isArray(value) || value.length !== 2 || !count(value[0], 1) || !count(value[1], value[0])) invalid(field);
+	return [value[0], value[1]];
+}
+
+function readPlace(value: unknown, row: string): CodePlace {
+	if (!value || typeof value !== "object" || Array.isArray(value)) invalid(`${row}.code`);
+	const c = value as Record<string, unknown>;
+	if (Object.keys(c).some((key) => !["path", "side", "lines", "oldLines", "comparison"].includes(key)))
+		invalid(`${row}.code`);
+	if (!text(c.path, 4096)) invalid(`${row}.code.path`);
+	if (c.side !== "old" && c.side !== "new" && c.side !== "file" && c.side !== "both") invalid(`${row}.code.side`);
+	const lines = c.lines === undefined ? undefined : readLines(c.lines, `${row}.code.lines`);
+	const oldLines = c.oldLines === undefined ? undefined : readLines(c.oldLines, `${row}.code.oldLines`);
+	// Only lines on both sides name old lines; a whole file or its changes has neither.
+	if (Boolean(oldLines) !== (c.side === "both" && Boolean(lines))) invalid(`${row}.code.oldLines`);
+	if (!text(c.comparison, 512)) invalid(`${row}.code.comparison`);
+	return {
+		path: c.path,
+		side: c.side,
+		...(lines ? { lines } : {}),
+		...(oldLines ? { oldLines } : {}),
+		comparison: c.comparison,
+	};
+}
+
 function readRow(value: unknown, commentState: CommentState, index: number): SentComment {
 	const row = `comments[${index}]`;
 	if (!value || typeof value !== "object" || Array.isArray(value)) invalid(row);
@@ -100,11 +139,13 @@ function readRow(value: unknown, commentState: CommentState, index: number): Sen
 	if (!text(r.text, 128 * 1024)) invalid(`${row}.text`);
 	if (r.quote !== undefined && !text(r.quote, 8192)) invalid(`${row}.quote`);
 	if (r.madeOnRevision !== undefined && !count(r.madeOnRevision, 1)) invalid(`${row}.madeOnRevision`);
+	if (r.code !== undefined && identity.kind === "overall") invalid(`${row}.code`);
 	return {
 		...identity,
 		text: r.text,
 		...(r.quote !== undefined ? { quote: r.quote } : {}),
 		...(r.madeOnRevision !== undefined ? { madeOnRevision: r.madeOnRevision } : {}),
+		...(r.code !== undefined ? { code: readPlace(r.code, row) } : {}),
 		commentState,
 		version: r.version,
 	};
