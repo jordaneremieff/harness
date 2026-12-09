@@ -1,4 +1,5 @@
 import AppKit
+import NativePane
 import WebKit
 
 /// Renders the page with its real backend in a transparent window on screen that ignores the mouse,
@@ -49,6 +50,11 @@ enum AgentCheck {
         for theme in ["light", "dark"] {
             for (width, height) in [(820, 600), (420, 760)] { try await capture(page, window, width, height, theme, directory) }
         }
+        // Zoom reflows the page: no level may widen it past the window.
+        for zoom in PageZoom.levels where [0.75, 1.5, 2].contains(zoom) {
+            page.view.pageZoom = zoom
+            try await capture(page, window, 820, 600, "light", directory, suffix: "-zoom\(Int(zoom * 100))")
+        }
     }
 
     private final class CheckPanel: NSPanel {
@@ -93,7 +99,7 @@ enum AgentCheck {
         _ = try await page.view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
     }
 
-    private static func capture(_ page: AgentPage, _ window: NSWindow, _ width: Int, _ height: Int, _ theme: String, _ directory: URL) async throws {
+    private static func capture(_ page: AgentPage, _ window: NSWindow, _ width: Int, _ height: Int, _ theme: String, _ directory: URL, suffix: String = "") async throws {
         window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
         window.setContentSize(CGSize(width: width, height: height))
         let script = """
@@ -106,7 +112,7 @@ enum AgentCheck {
         return true;
         """
         _ = try await page.view.callAsyncJavaScript(script, arguments: ["theme": theme], in: nil, contentWorld: .page)
-        try await snapshot(page, directory.appendingPathComponent("agent-\(theme)-\(width < 600 ? "narrow" : "wide").png"))
+        try await snapshot(page, directory.appendingPathComponent("agent-\(theme)-\(width < 600 ? "narrow" : "wide")\(suffix).png"))
     }
 
     private static func snapshot(_ page: AgentPage, _ url: URL) async throws {

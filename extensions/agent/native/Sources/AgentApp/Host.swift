@@ -19,6 +19,8 @@ final class AgentHost {
     let backend: Backend
     var capture: ((String) async throws -> Void)?
     private var closing = false
+    /// The page's zoom, kept across launches; the menu's View items step it.
+    private(set) var zoom: PageZoom?
     private var events: Task<Void, Never>?
     private var wantsFocus = true
 
@@ -47,6 +49,9 @@ final class AgentHost {
     func start() throws {
         try backend.start()
         guard let terminal else { return }
+        let zoom = PageZoom { [weak page] level in page?.view.pageZoom = level }
+        self.zoom = zoom
+        NSApp.mainMenu = Self.menu(zoom: zoom)
         overlay.ready = false
         overlay.content.addSubview(page.view)
         overlay.onChange = { [weak self] in self?.place() }
@@ -120,7 +125,7 @@ final class AgentHost {
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { exit(0) }
     }
 
-    static func menu() -> NSMenu {
+    static func menu(zoom: PageZoom) -> NSMenu {
         let menu = NSMenu()
         let app = NSMenu()
         let appItem = NSMenuItem()
@@ -134,6 +139,7 @@ final class AgentHost {
         for (title, selector, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
             edit.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
         }
+        menu.addItem(zoom.menu())
         return menu
     }
 }

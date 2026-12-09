@@ -12,10 +12,6 @@ private final class Application: NSObject, NSApplicationDelegate {
 
     init(_ mode: Mode) { self.mode = mode }
 
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        if case .pane = mode { NSApp.mainMenu = AgentHost.menu() }
-    }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         switch mode {
         case .check(let launch, let script, let output):
