@@ -40,6 +40,9 @@ enum OverflowProbe {
     static var mode = ""
     static var images: URL?
     static var states = 0
+    /// States left out because a menu was open: a new width closes the reader's menus by design,
+    /// so a probe there would change the state that the check goes on to use.
+    static var withMenu = 0
     static var probes = 0
     static var failures: [Failure] = []
     private static var worst: [String: (count: Int, file: String)] = [:]
@@ -55,6 +58,7 @@ enum OverflowProbe {
         self.images = images
         states = 0
         probes = 0
+        withMenu = 0
         failures = []
         worst = [:]
         clean = [:]
@@ -81,6 +85,9 @@ enum OverflowProbe {
         guard !mode.isEmpty, let window = view.window, window.isVisible else { return }
         let size = window.contentLayoutRect.size
         let zoom = view.pageZoom
+        let menuOpen = (try? await view.callAsyncJavaScript("return [...document.querySelectorAll('[role=\"menu\"]')].some(m => m.matches(':popover-open') || (!m.hidden && !m.hasAttribute('popover') && m.checkVisibility()));",
+                                                           arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
+        if menuOpen { withMenu += 1; return }
         guard let first = await measure(view) else { return }
         let surface = first.surface
         states += 1
@@ -193,7 +200,7 @@ enum OverflowProbe {
         let samples = failures.prefix(12).map { "\($0.state) [\($0.surface) \(Int($0.width))×\(String(format: "%g", $0.level))] \($0.kind) \($0.selector): \($0.measure)" }
         let shotFiles = (worst.values.map(\.file) + clean.filter { bySurface[$0.key] == nil }.flatMap(\.value)).sorted()
         return .init(name: "overflow-grid", pass: states > 0 && failures.isEmpty,
-                     detail: "\(states) states × \(combinations.count) combinations probed (\(probes) measured), \(failures.count) failures"
+                     detail: "\(states) states × \(combinations.count) combinations probed (\(probes) measured, \(withMenu) with a menu open left out), \(failures.count) failures"
                         + (surfaces.isEmpty ? "" : " by surface: \(surfaces)")
                         + (worstCases.isEmpty ? "" : ". Worst: \(worstCases)")
                         + (samples.isEmpty ? "" : ". " + samples.joined(separator: " | "))

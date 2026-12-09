@@ -1069,6 +1069,11 @@
 			drawStrip();
 		}
 		document.addEventListener("selectionchange", onSelection);
+		// A new width or page zoom moves the selection; the strip follows it.
+		const onResize = () => {
+			if (strip.hasAttribute("data-open")) drawStrip();
+		};
+		window.addEventListener("resize", onResize);
 		const startComposing = (event: Event) => {
 			composing = event.target;
 		};
@@ -1080,6 +1085,7 @@
 		off.push(
 			host.on("promptState", receiveReply),
 			() => document.removeEventListener("selectionchange", onSelection),
+			() => window.removeEventListener("resize", onResize),
 			() => document.removeEventListener("compositionstart", startComposing, true),
 			() => document.removeEventListener("compositionend", endComposing, true),
 		);
