@@ -26,6 +26,8 @@ struct ProjectVerification {
             defer { session.close() }
             checks += await session.bridgeChecks()
             checks += await session.pageJourney(images: images)
+            let wrapping = try ProjectFixture.makeWrapping(in: workspace.appendingPathComponent("wrapping"))
+            checks += await session.treeLayout(wrapping)
             let large = try ProjectFixture.makeLarge(in: workspace.appendingPathComponent("large"), files: 50_000)
             let timing = await session.timing(large)
             checks.append(timing.check)
@@ -98,6 +100,27 @@ struct ProjectFixture {
         try write(root, "src/new.ts", "export const fresh = 1;\n")
         try FileManager.default.removeItem(atPath: root + "/old.txt")
         try FileManager.default.moveItem(atPath: root + "/notes/rename-me.txt", toPath: root + "/notes/renamed.txt")
+        return ProjectFixture(root: root)
+    }
+
+    /// A repository with 5,000 uncommitted changes: one long file with large counts, then files of
+    /// which every seventh has a long name and every thirteenth a name with no place to break.
+    static func makeWrapping(in directory: URL) throws -> ProjectFixture {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let root = ProjectRepository.canonical(directory.path)!
+        try git(root, ["init", "-q", "-b", "main"])
+        let huge = (1...12_000).map { "line \($0)" }.joined(separator: "\n") + "\n"
+        try write(root, "aaa/huge.ts", huge)
+        try git(root, ["add", "-A"])
+        try git(root, ["commit", "-q", "-m", "Base"])
+        try write(root, "aaa/huge.ts", huge.replacingOccurrences(of: "line", with: "LINE"))
+        let wordy = "with-a-very-long-descriptive-name-that-has-to-wrap-in-the-panel-tree", solid = String(repeating: "x", count: 96)
+        for index in 0..<4_999 {
+            let folder = root + String(format: "/pkg/d%03d", index / 50)
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let name = index % 13 == 0 ? String(format: "%04d-", index) + solid : index % 7 == 0 ? String(format: "%04d-", index) + wordy : String(format: "f%04d", index)
+            try Data("x\n".utf8).write(to: URL(fileURLWithPath: folder + "/" + name + ".ts"))
+        }
         return ProjectFixture(root: root)
     }
 
@@ -702,6 +725,59 @@ final class ProjectCheckSession {
 
     static let wrappedPath = "src/a/b/c/d/e/a-really-long-component-file-name-for-the-tree.spec.ts"
 
+    /// "ok" with counts when every painted row of the Changes tree holds its content: no name box
+    /// overflows, no cell leaves its row or the panel, no row overlaps the next, each group of
+    /// counts and Reviewed mark sits on the name's first line or under the whole name, and all the
+    /// groups end at one right edge; else the problems.
+    static let rowGeometry = """
+    const list = document.getElementById('changes-list'), panel = list.getBoundingClientRect();
+    const rows = [...list.querySelectorAll('.tree-row')].sort((a, b) => Number(a.dataset.row) - Number(b.dataset.row));
+    const bad = [], rights = new Set(); let below = 0;
+    rows.forEach((row, at) => {
+        const box = row.getBoundingClientRect(), n = row.querySelector('.name'), label = n.textContent.slice(0, 30);
+        const next = rows[at + 1];
+        if (next && Number(next.dataset.row) === Number(row.dataset.row) + 1 && next.getBoundingClientRect().top < box.bottom - 0.5) bad.push(`${label} overlaps the next row`);
+        if (n.scrollWidth > n.clientWidth + 0.5) bad.push(`${label} overflows its box`);
+        for (const cell of row.querySelectorAll(':scope > *, .cells > *')) {
+            const c = cell.getBoundingClientRect(); if (!c.width) continue;
+            if (c.left < box.left - 0.5 || c.right > box.right + 0.5 || c.top < box.top - 0.5 || c.bottom > box.bottom + 0.5 || c.right > panel.right + 0.5)
+                bad.push(`${label}: ${cell.className} leaves the row`);
+        }
+        const group = row.querySelector('.cells'); if (!group) return;
+        const g = group.getBoundingClientRect(), name = n.getBoundingClientRect();
+        rights.add(g.right.toFixed(1));
+        if (Math.abs(g.top - name.top) > 0.5) { if (g.top < name.bottom - 0.5) bad.push(`${label}: the counts overlap the name`); else below++; }
+    });
+    if (rights.size > 1) bad.push(`group right edges ${[...rights].join(',')}`);
+    return bad.length ? bad.slice(0, 8).join(', ') : `ok (${rows.length} rows, ${below} with the counts under the name)`;
+    """
+
+    /// "whole on N lines" when the diff head shows the path entire: no box in the title clips or
+    /// can elide, each line of the path lies inside the head, the tile sits on the path's first
+    /// line, and the counts, Reviewed and Open in Files sit below the title; else what fails.
+    static let wholeHead = """
+    const head = document.getElementById('changes-head'), title = head?.querySelector('.diff-title'), path = title?.querySelector('.path');
+    if (!head || head.hidden || !path) return 'no head';
+    const box = head.getBoundingClientRect(), notes = [];
+    for (const e of title.querySelectorAll('*')) {
+        const s = getComputedStyle(e);
+        if (e.scrollWidth > e.clientWidth + 0.5 && s.overflowX !== 'visible') notes.push(`${e.className} clipped`);
+        if (s.textOverflow === 'ellipsis' && s.overflowX !== 'visible') notes.push(`${e.className} can elide`);
+    }
+    const range = document.createRange(); range.selectNodeContents(path);
+    const lines = [...range.getClientRects()].filter(r => r.width > 0);
+    if (lines.some(r => r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5))
+        notes.push('path outside the head');
+    if (path.textContent !== head.querySelector('.diff-title').title) notes.push('path text differs');
+    const tops = [...new Set(lines.map(r => Math.round(r.top)))].sort((a, b) => a - b);
+    const tile = title.querySelector('.tile').getBoundingClientRect(), middle = (tile.top + tile.bottom) / 2;
+    const first = lines.filter(r => Math.round(r.top) === tops[0])[0];
+    if (!first || middle < first.top - 0.5 || middle > first.bottom + 0.5) notes.push('tile not on the first line');
+    const facts = head.querySelector('.diff-facts').getBoundingClientRect();
+    if (facts.top < title.getBoundingClientRect().bottom - 0.5) notes.push('facts not below the title');
+    return notes.length ? notes.join(', ') : `whole on ${tops.length} lines`;
+    """
+
     /// "aligned" when, in the wrapped name's row, the tile, the counts and the Reviewed box sit on
     /// the name's first line and at the same left edges as in the row of huge.ts.
     static let firstLineCells = """
@@ -786,6 +862,22 @@ final class ProjectCheckSession {
         await appearance(dark: false)
         await width(820)
         return written
+    }
+
+    /// Drags the panel's grip to a distance from the window's left edge, with real mouse events.
+    func dragGrip(to x: Double) async {
+        let centre = await js("const r = document.getElementById('grip').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];") as? [Double] ?? []
+        guard centre.count == 2 else { return }
+        let view = page.webView
+        let steps: [(NSEvent.EventType, Double)] = [(.leftMouseDown, centre[0]), (.leftMouseDragged, (centre[0] + x) / 2), (.leftMouseDragged, x), (.leftMouseUp, x)]
+        for (type, px) in steps {
+            let point = view.convert(NSPoint(x: px, y: view.isFlipped ? centre[1] : view.bounds.height - centre[1]), to: nil)
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { continue }
+            NSApp.sendEvent(event)
+            _ = await js("await new Promise(r => setTimeout(r, 60)); return true;")
+        }
+        _ = await js("await new Promise(r => setTimeout(r, 200)); return true;")
     }
 
     /// Command-R, the page's Refresh.
@@ -942,6 +1034,7 @@ final class ProjectCheckSession {
             try ProjectFixture.git(fixture.root, ["commit", "-q", "-m", "Add a long file"])
             try ProjectFixture.write(fixture.root, "src/huge.ts", huge.replacingOccurrences(of: " = ", with: " = -"))
             try ProjectFixture.write(fixture.root, Self.wrappedPath, "export const spec = true;\n")
+            try ProjectFixture.write(fixture.root, "src/a/b/c/d/e/" + String(repeating: "x", count: 96) + ".ts", "export const x = 1;\n")
         } catch {
             checks.append(.init(name: "changes-tree-long-name-wraps-whole", pass: false, detail: "setup: \(error)"))
             return (checks, written)
@@ -963,14 +1056,135 @@ final class ProjectCheckSession {
         let drawerFirstLine = await text(Self.firstLineCells)
         await key(53, "\u{1b}")
         await width(820)
+        // The diff head of the long name: the path whole on more lines, the tile on its first line,
+        // the counts, Reviewed and Open in Files on a row below.
+        await clickRow(longName)
+        let headShown = await wait(seconds: 5) { await text(Self.location).hasSuffix(longName) }
+        _ = await js("document.getElementById('changes-scroll').scrollTop = 0; return true;")
+        let headWide = await text(Self.wholeHead)
+        written.append(await capture("project-tree-head-820-light", images: images))
+        await width(420)
+        await appearance(dark: true)
+        let headNarrow = await text(Self.wholeHead)
+        written.append(await capture("project-tree-head-420-dark", images: images))
+        await appearance(dark: false)
+        await width(820)
         checks.append(.init(name: "changes-tree-long-name-wraps-whole",
             pass: wrappedListed && wideWhole.hasPrefix("none") && !wideWhole.hasPrefix("none (most lines 1") && drawerWhole.hasPrefix("none")
-                && firstLine == "aligned" && drawerFirstLine == "aligned",
-            detail: "listed \(wrappedListed); at 820 px \(wideWhole), first line \(firstLine); in the 420 px drawer \(drawerWhole), first line \(drawerFirstLine)"))
+                && firstLine == "aligned" && drawerFirstLine == "aligned" && headShown
+                && headWide.hasPrefix("whole") && !headWide.hasPrefix("whole on 1 ") && headNarrow.hasPrefix("whole"),
+            detail: "listed \(wrappedListed); at 820 px \(wideWhole), first line \(firstLine); in the 420 px drawer \(drawerWhole), first line \(drawerFirstLine); diff head shown \(headShown), at 820 px \(headWide), at 420 px \(headNarrow)"))
+
+        // The panel at its narrowest: the grip stops at 240 px, a name keeps 8 characters, and the
+        // counts and Reviewed mark move under a name that leaves them no room.
+        // A file twelve folders deep; each folder also holds a file, so no chain compacts.
+        for level in 1...12 {
+            let folder = (1...level).map { "level\($0)" }.joined(separator: "/")
+            try? ProjectFixture.write(fixture.root, "deep/\(folder)/" + (level == 12 ? "the-deepest-file-of-the-tree.ts" : "f\(level).ts"), "export const level = \(level);\n")
+        }
+        await refreshKey()
+        _ = await wait(seconds: 8) { await text("return document.querySelector('#changes-list .tree-row .name')?.textContent ?? '';") == "deep" }
+        _ = await js("document.getElementById('changes-list').scrollTop = 0; return true;")
+        var narrow: [String] = []
+        var narrowOk = true
+        for target in [180.0, 200.0, 220.0] {
+            await dragGrip(to: target)
+            let panelWidth = await number("return Math.round(document.getElementById('panel').getBoundingClientRect().width);")
+            await panelSettled()
+            let geometry = await text(Self.rowGeometry), whole = await text(Self.cutNames)
+            narrowOk = narrowOk && panelWidth == 240 && geometry.hasPrefix("ok") && whole.hasPrefix("none")
+            narrow.append("grip to \(Int(target)): panel \(panelWidth) px, \(geometry), names \(whole)")
+        }
+        let deepest = await text("""
+        const r = [...document.querySelectorAll('#changes-list .tree-row')].find(r => r.querySelector('.name')?.textContent === 'the-deepest-file-of-the-tree.ts');
+        return r ? r.getAttribute('aria-level') : 'missing';
+        """)
+        written.append(await capture("project-tree-narrow-240-light", images: images))
+        _ = await js("document.getElementById('app').style.removeProperty('--outline-w'); return true;")
+        await panelSettled()
+        checks.append(.init(name: "changes-tree-narrow-panel-keeps-names-whole",
+            pass: narrowOk && deepest == "13", detail: "\(narrow.joined(separator: " || ")); the deepest file at level \(deepest)"))
         try? ProjectFixture.git(fixture.root, ["checkout", "--", "src/huge.ts"])
-        try? FileManager.default.removeItem(atPath: fixture.root + "/src/a")
+        for path in ["src/a", "deep"] { try? FileManager.default.removeItem(atPath: fixture.root + "/" + path) }
         await PlaceLineProbe.run(page.webView, "step changes-tree")
         return (checks, written)
+    }
+
+    // MARK: - The tree's layout over 5,000 rows
+
+    /// The painted row at the top of the Changes tree: its index and name.
+    static let topRow = """
+    const list = document.getElementById('changes-list'), view = list.getBoundingClientRect();
+    const rows = [...list.querySelectorAll('.tree-row')].sort((a, b) => Number(a.dataset.row) - Number(b.dataset.row));
+    const top = rows.find(r => r.getBoundingClientRect().bottom > view.top + 0.5);
+    return top ? [Number(top.dataset.row), top.querySelector('.name').textContent.slice(0, 24)] : [-1, ''];
+    """
+
+    func topRow() async -> (index: Int, name: String) {
+        let value = await js(Self.topRow) as? [Any] ?? []
+        return ((value.first as? NSNumber)?.intValue ?? -1, value.last as? String ?? "")
+    }
+
+    /// The Changes tree of 5,000 files with long names: the scroll height holds steady across a
+    /// full scroll, and a change of the panel's width, the drawer or the page zoom keeps the row
+    /// at the top.
+    func treeLayout(_ wrapping: ProjectFixture) async -> [Verification.Check] {
+        var checks: [Verification.Check] = []
+        _ = await navigate(ProjectSubject(root: wrapping.root, view: .changes, compare: .uncommitted))
+        let listed = await wait(seconds: 30) { await number(Self.changeRows) > 10 }
+        await panelSettled()
+
+        // The total height through a full scroll, three views at a time, from the top to the end.
+        let heights = await js("""
+        const list = document.getElementById('changes-list'), out = [list.scrollHeight];
+        const pause = () => new Promise(r => setTimeout(r, 16));
+        list.scrollTop = 0; await pause(); await pause();
+        for (let step = 0; step < 2000 && list.scrollTop + list.clientHeight < list.scrollHeight - 1; step++) {
+            list.scrollTop += list.clientHeight * 3; await pause(); await pause();
+            out.push(list.scrollHeight);
+        }
+        return out;
+        """) as? [NSNumber] ?? []
+        let values = heights.map(\.doubleValue), low = values.min() ?? 0, high = values.max() ?? 0
+        let spread = high > 0 ? (high - low) / high : 1
+        checks.append(.init(name: "changes-tree-scroll-height-steady",
+            pass: listed && values.count > 20 && spread < 0.1,
+            detail: String(format: "%d views; height %.0f to %.0f px, a spread of %.1f%%", values.count, low, high, spread * 100)))
+
+        // At 60% down, the grip moves the panel's edge; then the drawer and a page zoom.
+        _ = await js("const l = document.getElementById('changes-list'); l.scrollTop = l.scrollHeight * 0.6; await new Promise(r => setTimeout(r, 50)); return true;")
+        await panelSettled()
+        let start = await topRow()
+        var steps: [String] = ["at 60%: row \(start.index) \(start.name)"]
+        var kept = start.index > 1000
+        func note(_ label: String) async {
+            await panelSettled()
+            let now = await topRow()
+            kept = kept && abs(now.index - start.index) <= 1
+            steps.append("\(label): row \(now.index) \(now.name)")
+        }
+        for target in [260.0, 460.0, 200.0, 340.0] {
+            await dragGrip(to: target)
+            let panelWidth = await number("return Math.round(document.getElementById('panel').getBoundingClientRect().width);")
+            await note("grip to \(Int(target)) (panel \(panelWidth) px)")
+        }
+        _ = await js("document.getElementById('app').style.removeProperty('--outline-w'); return true;")
+        await note("default width")
+        await width(420)
+        _ = await click("#b-outline")
+        await note("420 px drawer")
+        await key(53, "\u{1b}")
+        await width(820)
+        await note("820 px again")
+        page.webView.pageZoom = 1.5
+        _ = await js("await new Promise(r => setTimeout(r, 300)); return true;")
+        await note("page zoom 150%")
+        page.webView.pageZoom = 1
+        _ = await js("await new Promise(r => setTimeout(r, 300)); return true;")
+        await note("page zoom 100%")
+        checks.append(.init(name: "changes-tree-width-change-keeps-place", pass: kept, detail: steps.joined(separator: " || ")))
+        await PlaceLineProbe.run(page.webView, "step changes-tree-layout")
+        return checks
     }
 
     // MARK: - Sticky columns and the narrow place line

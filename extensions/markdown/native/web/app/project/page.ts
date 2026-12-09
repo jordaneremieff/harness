@@ -540,13 +540,16 @@
 			// The panel's default width is the stylesheet's; a double click on the grip returns to it.
 			panelWidth = Number.parseFloat(getComputedStyle(app).getPropertyValue("--outline-w"));
 		grip.setAttribute("aria-valuenow", String(panelWidth));
+		grip.setAttribute("aria-valuemin", "240");
 		function setWidth(width: number) {
-			const value = Math.round(Math.max(180, Math.min(460, width)));
+			const value = Math.round(Math.max(240, Math.min(460, width)));
 			app.style.setProperty("--outline-w", `${value}px`);
 			grip.setAttribute("aria-valuenow", String(value));
 		}
 		let dragging: number | null = null;
 		grip.addEventListener("pointerdown", (event) => {
+			// A drag of the edge moves it; it selects no text in the panel.
+			event.preventDefault();
 			dragging = event.pointerId;
 			grip.setPointerCapture(event.pointerId);
 			app.toggleAttribute("data-resizing", true);

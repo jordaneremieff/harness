@@ -339,7 +339,17 @@ declare global {
 	interface ReaderCoreAPI {
 		projectModel: ProjectModelAPI;
 		createProjectLines(scroller: HTMLElement, container: HTMLElement): ProjectLines;
-		createProjectList(scroller: HTMLElement, draw: (index: number) => HTMLElement): ProjectList;
+		/**
+		 * `key` names a row across rebuilds of the list, to keep its measured height; the index by
+		 * default. `group` names rows of a like height, whose measured mean stands for the rows of the
+		 * group not yet painted.
+		 */
+		createProjectList(
+			scroller: HTMLElement,
+			draw: (index: number) => HTMLElement,
+			key?: (index: number) => string,
+			group?: (index: number) => string,
+		): ProjectList;
 		createProjectTree(options: ProjectTreeOptions): ProjectTreeControl;
 		createProjectNotices(container: HTMLElement): ProjectNotices;
 		createProjectFiles(ctx: ProjectContext): ProjectFilesPart;

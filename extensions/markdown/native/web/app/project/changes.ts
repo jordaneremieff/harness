@@ -115,17 +115,7 @@
 		function resum(tree = filesTree.tree) {
 			sums = tree ? model.folderSums(tree, files, isReviewed) : [];
 		}
-		/** The file name whole, then its folder in the quiet colour, which elides at its end. */
-		function namedPath(path: string) {
-			const cut = path.lastIndexOf("/");
-			return el(
-				"span",
-				{ class: "path named" },
-				el("span", { class: "name" }, path.slice(cut + 1)),
-				cut > 0 ? el("span", { class: "dir" }, path.slice(0, cut)) : "",
-			);
-		}
-		/** The path in reading order, for a title with room for all of it. */
+		/** The path in reading order, its folder in the quiet colour; it wraps and never elides. */
 		function fullPath(path: string) {
 			const cut = path.lastIndexOf("/") + 1;
 			return el(
@@ -153,9 +143,13 @@
 			return [
 				tile(file.status),
 				el("span", { class: "name" }, file.path.slice(file.path.lastIndexOf("/") + 1)),
-				...counts(file, !model.counted(file)),
-				el("span", { class: "cc" }),
-				el("span", { class: "rv-cell" }, mark(file.path)),
+				el(
+					"span",
+					{ class: "cells" },
+					...counts(file, !model.counted(file)),
+					el("span", { class: "cc" }),
+					el("span", { class: "rv-cell" }, mark(file.path)),
+				),
 			];
 		}
 		function folderCells(node: ProjectTreeNode, row: ProjectTreeRow) {
@@ -168,12 +162,16 @@
 			const words = `${sum.reviewed} of ${sum.files} reviewed`;
 			return [
 				...cells,
-				...counts(sum, sum.uncounted > 0),
-				el("span", { class: "cc" }),
 				el(
 					"span",
-					{ class: "rv-cell" },
-					el("span", { class: "frac", "aria-label": words }, `${sum.reviewed}/${sum.files}`),
+					{ class: "cells" },
+					...counts(sum, sum.uncounted > 0),
+					el("span", { class: "cc" }),
+					el(
+						"span",
+						{ class: "rv-cell" },
+						el("span", { class: "frac", "aria-label": words }, `${sum.reviewed}/${sum.files}`),
+					),
 				),
 			];
 		}
@@ -319,25 +317,21 @@
 			);
 			open.addEventListener("click", () => part.openInFiles());
 			open.disabled = file.status === "D";
-			const renamed = file.oldPath ? el("span", { class: "meta" }, `Renamed from ${file.oldPath}`) : "";
+			const renamed = file.oldPath ? el("div", { class: "meta" }, `Renamed from ${file.oldPath}`) : "";
 			const box = mark(file.path),
 				label = el("label", { class: "rv-label" }, box, el("span", {}, "Reviewed"));
 			box.setAttribute("aria-label", "Reviewed");
 			head.replaceChildren(
-				el("div", { class: "diff-title" }, tile(file.status), fullPath(file.path), namedPath(file.path), renamed),
-				el("div", { class: "diff-facts" }, ...counts(file), label, open),
+				el(
+					"div",
+					{ class: "diff-title", title: file.path },
+					tile(file.status),
+					el("div", { class: "diff-name" }, fullPath(file.path), renamed),
+				),
+				el("div", { class: "diff-facts" }, ...counts(file, !model.counted(file)), label, open),
 			);
 			head.hidden = false;
-			fitTitle();
 		}
-		/** The title shows the path in reading order when it fits, else the name first. */
-		function fitTitle() {
-			const full = head.querySelector<HTMLElement>(".diff-title .full");
-			if (!full) return;
-			delete head.dataset.short;
-			if (full.scrollWidth > full.clientWidth + 0.5) head.dataset.short = "";
-		}
-		new ResizeObserver(() => fitTitle()).observe(head);
 		function drawDiff(file: ProjectChangedFile, shown: ProjectDiffReply) {
 			drawHead(file);
 			rows = shown.rows.slice();

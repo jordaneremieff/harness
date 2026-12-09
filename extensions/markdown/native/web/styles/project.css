@@ -134,23 +134,12 @@
   .tile[data-status="D"] { --c: var(--err); }
   .tile[data-status="R"] { --c: var(--agent-text); }
   .tile[data-status="T"] { --c: var(--ctp-peach-text); }
-  /* Name first and whole, then the folder, which elides at its end. */
-  /* A folder with less than a few letters of room wraps onto a second line, which the box clips,
-     so no stray letter shows. */
-  .path.named {
-    display: flex; flex-wrap: wrap; align-items: baseline; align-content: flex-start; gap: 0 8px;
-    min-width: 0; height: 1.3em; line-height: 1.3; overflow: hidden; white-space: nowrap;
-  }
-  .path.named .name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .path.named .dir {
-    flex: 1 1 4ch; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis;
-    color: var(--path-dim); font-size: 12px;
-  }
-  /* Reading order, for a title with room: the folder dim before the name. */
-  .path.full { display: flex; min-width: 0; overflow: hidden; white-space: nowrap; }
-  .path.full > span { flex: none; }
+  /* A path in reading order, the folder dim before the name. It never elides: it wraps at any
+     character. */
+  .path.full { min-width: 0; overflow-wrap: anywhere; }
   .path.full .dir { color: var(--path-dim); }
-  .diff-facts :is(.add, .del) { flex: none; width: var(--count-w, 4ch); text-align: right; font: 600 12px/1 var(--mono); font-variant-numeric: tabular-nums; }
+  .diff-facts :is(.add, .del) { flex: none; min-width: 4ch; text-align: right; font: 600 12px/1 var(--mono); font-variant-numeric: tabular-nums; }
+  .diff-facts .nc { font-weight: 500; color: var(--path-dim); }
   .diff-facts .add { color: var(--count-add); }
   .diff-facts .del { color: var(--count-del); }
   .rv { flex: none; margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
@@ -184,10 +173,13 @@
   .vlist { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; position: relative; outline: none; padding-bottom: 24px; }
   .vlist-space { position: relative; }
   /* A name never elides: one too long for its line wraps at any character and the row grows.
-     Every other cell keeps to the first line, 20 px tall, in its aligned column. */
+     Every other cell is 20 px tall, at the top of its line. The indent stops growing where the
+     twisty, the tile, a name of 8 characters and a "new" tag would no longer fit beside it, so
+     nothing leaves the row at any depth or width. */
   .tree-row {
     position: absolute; left: 8px; right: 8px; min-height: var(--row-h);
-    display: flex; align-items: flex-start; gap: 4px; padding: 4px 8px 4px calc(4px + var(--depth, 0) * 8px); border-radius: var(--r-s);
+    display: flex; align-items: flex-start; gap: 4px; border-radius: var(--r-s);
+    padding: 4px 8px 4px max(4px, min(calc(4px + var(--depth, 0) * 8px), calc(100% - 72px - 11ch)));
     font: 400 14px/20px var(--font); color: var(--ink); white-space: nowrap;
   }
   .tree-row:hover { background: var(--hover); }
@@ -202,9 +194,15 @@
   .tree-row .name.changed { color: var(--changed-ink); }
   /* A file git does not track yet: a quiet word after its name. */
   .tree-row .tag-new { flex: none; font: 500 12px/20px var(--font); color: var(--path-dim); }
-  /* Each column takes the width of the widest text it shows; a column with none takes no room. */
+  /* The counts, the comment count and the Reviewed mark are one group at the right of the first
+     line. Where they leave the name less than 8 characters, the group moves to a line of its own
+     under the name, still at the right, so its columns stay aligned. Each column takes the width
+     of the widest text it shows; a column with none takes no room. */
+  .tree-row:has(> .cells) { flex-wrap: wrap; }
+  .tree-row:has(> .cells) > .name { flex: 1 1 8ch; }
+  .tree-row .cells { flex: none; margin-left: auto; display: flex; align-items: flex-start; gap: 4px; }
   .tree-row :is(.add, .del) { flex: none; height: 20px; text-align: right; font: 600 12px/20px var(--mono); font-variant-numeric: tabular-nums; }
-  .tree-row .add { width: var(--add-w, 0ch); margin-left: auto; color: var(--count-add); }
+  .tree-row .add { width: var(--add-w, 0ch); color: var(--count-add); }
   .tree-row .del { width: var(--del-w, 0ch); color: var(--count-del); }
   .tree-row .cc:empty { display: none; }
   .tree-row .rv-cell {
@@ -239,11 +237,12 @@
   .content-head { position: sticky; left: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 12px 16px 8px; }
   .content-head[hidden] { display: none; }
   .diff-head { justify-content: space-between; }
-  .diff-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 240px; font: 500 14px/1.3 var(--font); color: var(--heading); }
-  .diff-title .path { flex: 0 1 auto; }
-  .diff-head:not([data-short]) .diff-title .named, .diff-head[data-short] .diff-title .full { display: none; }
-  .diff-title .meta { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px/1.3 var(--font); color: var(--ink-3); }
-  .diff-facts { display: flex; align-items: center; gap: 8px; flex: none; }
+  /* The file's path wraps and the head grows; the status tile keeps to the path's first line, and
+     the counts, Reviewed and Open in Files keep their own row below. */
+  .diff-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; flex: 1 1 100%; font: 500 14px/20px var(--font); color: var(--heading); }
+  .diff-name { flex: 1 1 auto; min-width: 0; }
+  .diff-title .meta { overflow-wrap: anywhere; font: 500 12px/16px var(--font); color: var(--ink-3); }
+  .diff-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; }
   .rv-label { display: inline-flex; align-items: center; gap: 4px; font: 500 14px/1 var(--font); color: var(--ink-2); }
   .file-state { padding: 24px 16px; display: grid; justify-items: start; gap: 8px; font: 400 14px/1.4 var(--font); color: var(--ink-2); }
   .file-state p { margin: 0; }
