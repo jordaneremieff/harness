@@ -246,7 +246,8 @@ enum OverflowProbe {
       const s = getComputedStyle(e);
       if ((scrolls(s.overflowX)) && !e.matches(scrollExempt) && e.scrollWidth > e.clientWidth + 1)
         add('scrolls-sideways', e, 'scrollWidth ' + e.scrollWidth + ' > clientWidth ' + e.clientWidth);
-      if (r.right > vw + 1) add('beyond-right-edge', e, 'right ' + px(r.right) + ' > viewport ' + vw);
+      // A file or diff view is as wide as its longest line; its scroller is the box that must fit.
+      if (r.right > vw + 1 && !e.matches('.code')) add('beyond-right-edge', e, 'right ' + px(r.right) + ' > viewport ' + vw);
       const clipped = clippedBy(e, r);
       if (clipped) add('clipped', e, clipped[1] + ' of ' + label(clipped[0]));
       if (clips(s.overflowX) && s.textOverflow !== 'ellipsis' && e.scrollWidth > e.clientWidth + 1 && !e.matches(code))
