@@ -876,7 +876,8 @@
 				askChanges: askWhole,
 				openComment: () => c.surface && c.row && markOn(c.surface, rowPoints(c.row))?.open(),
 				openQuestion: () => c.surface && c.row && markOn(c.surface, rowPoints(c.row))?.open(),
-				copy: () => void ctx.hostCommand("copy", { text: getSelection()?.toString() ?? "" }),
+				copy: () =>
+					void ctx.hostCommand("copy", { text: api.projectSelectionText() ?? getSelection()?.toString() ?? "" }),
 				copyLocation,
 				find: () => ctx.find(c.selection ? (getSelection()?.toString() ?? "") : ""),
 				openFiles: () => openPlace(c),

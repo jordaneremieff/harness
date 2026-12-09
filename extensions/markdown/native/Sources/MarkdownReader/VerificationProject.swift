@@ -29,10 +29,14 @@ struct ProjectVerification {
             checks += await session.codeCommentChecks(images: images)
             let wrapping = try ProjectFixture.makeWrapping(in: workspace.appendingPathComponent("wrapping"))
             checks += await session.treeLayout(wrapping)
+            let context = await session.diffContext(images: images)
+            checks += context.checks
+            checks.append(await session.crlfLines())
+            checks.append(await session.shortContext())
             let large = try ProjectFixture.makeLarge(in: workspace.appendingPathComponent("large"), files: 50_000)
             let timing = await session.timing(large)
             checks.append(timing.check)
-            measurements = timing.measurements
+            measurements = timing.measurements.merging(context.measurements) { first, _ in first }
         } catch {
             checks.append(.init(name: "setup", pass: false, detail: String(describing: error)))
         }
@@ -543,25 +547,6 @@ final class ProjectCheckSession {
             pass: four && statuses == "ADMR" && diffShown && uncommittedState == "Uncommitted",
             detail: "rows \(four); statuses \(statuses); diff \(diffShown); state \(uncommittedState); images \(uncommittedImages)"))
 
-        // Expand the gap between the hunks: the text above it keeps its place.
-        let gaps = await number("return document.querySelectorAll('#changes-lines .gap-b').length;")
-        let aboveBefore = await js("const g = document.querySelectorAll('#changes-lines .gap-b')[1]?.closest('.dl'); const p = g?.previousElementSibling; return p ? [p.getBoundingClientRect().top, p.textContent] : [];") as? [Any] ?? []
-        let rowsBefore = await number("return document.querySelectorAll('#changes-lines .dl').length;")
-        _ = await js("""
-        const g = document.querySelectorAll('#changes-lines .gap-b')[1]; if (!g) return false;
-        const r = g.getBoundingClientRect(); window.__gapPoint = [r.left + 30, r.top + r.height / 2]; return true;
-        """)
-        let point = await js("return window.__gapPoint ?? [];") as? [Double] ?? []
-        if point.count == 2 { await clickPoint(x: point[0], y: point[1]) }
-        let expanded = await wait(seconds: 5) { await number("return document.querySelectorAll('#changes-lines .dl').length;") > rowsBefore + 30 }
-        let aboveAfter = await js("const g = document.querySelector('#changes-lines .dl[data-kind=\"fold\"]'); const p = g?.previousElementSibling; return p ? [p.getBoundingClientRect().top, p.textContent] : [];") as? [Any] ?? []
-        let topBefore = (aboveBefore.first as? NSNumber)?.doubleValue ?? -1, topAfter = (aboveAfter.first as? NSNumber)?.doubleValue ?? -2
-        let expandedImages = await self.images("changes-expanded", to: images)
-        await PlaceLineProbe.run(page.webView, "step gap-expands-in-place")
-        checks.append(.init(name: "gap-expands-in-place",
-            pass: gaps >= 2 && expanded && abs(topBefore - topAfter) < 1 && (aboveBefore.last as? String) == (aboveAfter.last as? String),
-            detail: "gaps \(gaps); rows \(rowsBefore) → expanded \(expanded); row above at \(topBefore) → \(topAfter); images \(expandedImages)"))
-
         // Hunk navigation with Option-Down.
         _ = await js("document.getElementById('changes-scroll').scrollTop = 0; document.getElementById('changes-scroll').focus(); return true;")
         let scrollStart = await number("return Math.round(document.getElementById('changes-scroll').scrollTop);")
@@ -682,7 +667,6 @@ final class ProjectCheckSession {
         var written: [String] = sourceImages
         written += markdownImages
         written += uncommittedImages
-        written += expandedImages
         written += commitImages
         written += refreshImages
         written += drawerImages
@@ -1190,6 +1174,670 @@ final class ProjectCheckSession {
         checks.append(.init(name: "changes-tree-width-change-keeps-place", pass: kept, detail: steps.joined(separator: " || ")))
         await PlaceLineProbe.run(page.webView, "step changes-tree-layout")
         return checks
+    }
+
+    // MARK: - Unchanged lines in a diff
+
+    static let contextPath = "src/context.ts"
+    static let bigPath = "src/big.ts"
+
+    /// A 200-line file with lines 60, 140 and 155 changed: gaps of 56 lines at the start, 73 between
+    /// the first two changes, 8 between the last two, and 42 at the end. Line 30 holds the only
+    /// "findme".
+    static func contextText(changed: Set<Int>) -> String {
+        (1...200).map { n in
+            if n == 30 { return "export const findme = 30;" }
+            return "export const value\(n) = \(changed.contains(n) ? -n : n);"
+        }.joined(separator: "\n") + "\n"
+    }
+
+    /// Page helpers for the context steps: rows by their new number ("-12" for a removed line,
+    /// "gap" for a gap row), a gap row by its words, and placing a row in the view.
+    static let contextHelpers = """
+    if (!window.__errs) {
+      window.__errs = [];
+      window.addEventListener('unhandledrejection', e => window.__errs.push(String(e.reason?.stack ?? e.reason)));
+      window.addEventListener('error', e => window.__errs.push(String(e.error?.stack ?? e.message)));
+    }
+    window.__ctx = {
+      rows() { return [...document.querySelectorAll('#changes-lines .dl')]; },
+      id(r) { if (!r) return ''; if (r.classList.contains('gap')) return 'gap'; const n = r.querySelector('.no.new')?.dataset.v; return n || ('-' + (r.querySelector('.no.old')?.dataset.v ?? '')); },
+      ids() { return this.rows().map(r => this.id(r)); },
+      gaps() { return [...document.querySelectorAll('#changes-lines .dl.gap')].map(g => g.querySelector('.gap-n')?.textContent ?? ''); },
+      gap(words) { return [...document.querySelectorAll('#changes-lines .dl.gap')].find(g => g.querySelector('.gap-n')?.textContent === words); },
+      view() { return document.getElementById('changes-scroll'); },
+      place(e, f) { const v = this.view(), vr = v.getBoundingClientRect(); v.scrollTop += e.getBoundingClientRect().top - vr.top - f * vr.height; },
+      top(id) { const r = this.rows().find(r => this.id(r) === id); return r ? r.getBoundingClientRect().top : null; },
+      first() { const v = this.view().getBoundingClientRect(); const r = this.rows().find(e => e.getBoundingClientRect().bottom > v.top + 0.5); return r ? { id: this.id(r), top: r.getBoundingClientRect().top } : {}; },
+      copy() { const data = new DataTransfer(); document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })); return data.getData('text/plain'); },
+      settle() { return Promise.race([new Promise(r => requestAnimationFrame(r)), new Promise(r => setTimeout(r, 60))]); },
+    };
+    return true;
+    """
+
+    func contextFacts() async -> [String: Any] {
+        await js("const c = window.__ctx; return { ids: c.ids(), gaps: c.gaps() };") as? [String: Any] ?? [:]
+    }
+
+    /// Places a gap row, clicks one of its controls with a real click and reports what is under the
+    /// pointer afterwards, where the row on the far side of the gap moved, and the ten rows that
+    /// the click revealed.
+    func clickGap(_ words: String, _ how: String) async -> (pass: Bool, detail: String, revealed: [String]) {
+        let prepare = """
+        const c = window.__ctx, g = c.gap(words); if (!g) return {};
+        c.place(g, 0.4); await c.settle();
+        const b = g.querySelector(`button[data-how="${how}"]`); if (!b) return {};
+        const rows = c.rows(), at = rows.indexOf(g), far = how === 'above' ? rows[at - 1] : rows[at + 1];
+        const r = b.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, far: far ? c.id(far) : '', farTop: far ? far.getBoundingClientRect().top : 0, gapTop: g.getBoundingClientRect().top, scroll: c.view().scrollTop };
+        """
+        let before = await js(prepare, ["words": words, "how": how]) as? [String: Any] ?? [:]
+        guard let x = (before["x"] as? NSNumber)?.doubleValue, let y = (before["y"] as? NSNumber)?.doubleValue else {
+            return (false, "no \(how) control on \"\(words)\"", [])
+        }
+        await clickPoint(x: x, y: y)
+        let observe = """
+        const c = window.__ctx, e = document.elementFromPoint(x, y), g = e?.closest('.dl.gap'), rows = c.rows(), at = rows.indexOf(g);
+        return { how: e?.closest('button')?.dataset.how ?? '', gap: g?.querySelector('.gap-n')?.textContent ?? '', gapTop: g ? g.getBoundingClientRect().top : null,
+                 farTop: far ? c.top(far) : 0, before: rows.slice(Math.max(0, at - 10), at).map(r => c.id(r)), after: rows.slice(at + 1, at + 11).map(r => c.id(r)),
+                 under: c.id(e?.closest('.dl')), underTop: e?.closest('.dl')?.getBoundingClientRect().top ?? null,
+                 from: rows.slice(Math.max(0, rows.indexOf(e?.closest('.dl'))), rows.indexOf(e?.closest('.dl')) + 10).map(r => c.id(r)), scroll: c.view().scrollTop };
+        """
+        let after = await js(observe, ["x": x, "y": y, "far": before["far"] as? String ?? ""]) as? [String: Any] ?? [:]
+        let gapMoved = abs(((after["gapTop"] as? NSNumber)?.doubleValue ?? -999) - ((before["gapTop"] as? NSNumber)?.doubleValue ?? 0))
+        let farMoved = abs(((after["farTop"] as? NSNumber)?.doubleValue ?? -999) - ((before["farTop"] as? NSNumber)?.doubleValue ?? 0))
+        if how == "all" {
+            // The run is gone: its first line takes the gap row's place, under the pointer.
+            let moved = abs(((after["underTop"] as? NSNumber)?.doubleValue ?? -999) - ((before["gapTop"] as? NSNumber)?.doubleValue ?? 0))
+            let shown = after["from"] as? [String] ?? []
+            return (after["gap"] as? String == "" && moved < 1,
+                    "all on \"\(words)\": line \(after["under"] ?? "?") under the pointer, moved \(String(format: "%.1f", moved)) px from the gap row's place; lines from there \(shown.joined(separator: ","))",
+                    shown)
+        }
+        let revealed = (how == "below" ? after["before"] : after["after"]) as? [String] ?? []
+        let underPointer = after["how"] as? String == how
+        return (underPointer && gapMoved < 1 && farMoved < 1,
+                "\(how) on \"\(words)\": scroll \(before["scroll"] ?? "?") → \(after["scroll"] ?? "?"), row under pointer \(after["under"] ?? "?"); pointer over \(after["how"] ?? "?") of \"\(after["gap"] ?? "")\", gap row moved \(String(format: "%.1f", gapMoved)) px, far row \(before["far"] ?? "?") moved \(String(format: "%.1f", farMoved)) px, revealed \(revealed.joined(separator: ","))",
+                revealed)
+    }
+
+    /// Images of the shown state at each width, light and dark by default, with the named gap row
+    /// placed in view.
+    func contextImages(_ name: String, gap words: String?, to directory: URL?, widths: [Double] = [820], dark: [Bool] = [false, true]) async -> [String] {
+        guard directory != nil else { return [] }
+        var written: [String] = []
+        for value in widths {
+            await width(value)
+            if let words { _ = await js("const c = window.__ctx, g = c.gap(words); if (g) c.place(g, 0.3); return true;", ["words": words]) }
+            for mode in dark {
+                await appearance(dark: mode)
+                written.append(await capture("project-context-\(name)-\(Int(value))-\(mode ? "dark" : "light")", images: directory))
+            }
+        }
+        await appearance(dark: false)
+        await width(820)
+        return written
+    }
+
+    func numbers(_ range: ClosedRange<Int>) -> [String] { range.map(String.init) }
+
+    /// Runs a step that draws the shown diff again, such as Refresh, and waits until it is drawn:
+    /// the rows drawn before are marked, and the step is done when rows show and none is marked.
+    func redrawn(_ step: () async -> Void) async -> Bool {
+        _ = await js("document.querySelectorAll('#changes-lines .dl').forEach(r => { r.dataset.stale = ''; }); return true;")
+        await step()
+        return await wait(seconds: 10) {
+            await self.number("const l = document.getElementById('changes-lines'); return l.querySelector('.dl[data-stale]') ? -1 : l.querySelectorAll('.dl').length;") > 0
+        }
+    }
+
+    /// Shows the uncommitted diff of `path`, by way of another comparison, and waits until it is
+    /// drawn anew with `added` added rows: the rows drawn before are marked, and none of them counts.
+    func openDiff(_ path: String, added: Int) async -> Bool {
+        _ = await js("document.querySelectorAll('#changes-lines .dl').forEach(r => { r.dataset.stale = ''; }); return true;")
+        _ = await navigate(ProjectSubject(root: fixture.root, view: .changes, compare: .staged))
+        _ = await navigate(ProjectSubject(root: fixture.root, view: .changes, path: path, compare: .uncommitted))
+        return await wait(seconds: 10) {
+            let title = await self.text("return document.querySelector('#changes-head .diff-title .full')?.textContent ?? '';")
+            let rows = await self.number("const l = document.getElementById('changes-lines'); return l.querySelector('.dl[data-stale]') ? -1 : l.querySelectorAll('.dl[data-kind=\"added\"]').length;")
+            return title == path && rows == added
+        }
+    }
+
+    /// Incremental context in the diff with real clicks and keys: Show 10 lines below and above,
+    /// the count, a run of ten or fewer, the file's start and end, Show all and Collapse with
+    /// their anchored lines, hunk steps, the state across Refresh, Find in hidden lines, and Show
+    /// all at the 20,000-line limit with its timings.
+    func diffContext(images: URL?) async -> (checks: [Verification.Check], images: [String], measurements: [String: Any]) {
+        var checks: [Verification.Check] = []
+        var written: [String] = []
+        do {
+            try ProjectFixture.write(fixture.root, Self.contextPath, Self.contextText(changed: []))
+            try ProjectFixture.git(fixture.root, ["add", "--", Self.contextPath])
+            try ProjectFixture.git(fixture.root, ["commit", "-q", "-m", "Add the context file"])
+            try ProjectFixture.write(fixture.root, Self.contextPath, Self.contextText(changed: [60, 140, 155]))
+        } catch {
+            return ([.init(name: "context-setup", pass: false, detail: "\(error)")], [], [:])
+        }
+        await width(820)
+        let shown = await openDiff(Self.contextPath, added: 3)
+        _ = await js(Self.contextHelpers)
+        let initial = await contextFacts()
+        let gaps = initial["gaps"] as? [String] ?? []
+        let controls = await text("const g = window.__ctx.gap('73 unchanged lines'); return g ? [...g.querySelectorAll('button')].map(b => (b.dataset.how) + ':' + (b.title || b.textContent)).join('|') : '';")
+        written += await contextImages("gap", gap: "73 unchanged lines", to: images)
+        written += await contextImages("gap", gap: "73 unchanged lines", to: images, widths: [1175], dark: [false])
+        checks.append(.init(name: "context-gap-row",
+            pass: shown && gaps == ["56 unchanged lines", "73 unchanged lines", "Show 8 unchanged lines", "42 unchanged lines"]
+                && controls == "below:Show 10 lines below|above:Show 10 lines above|all:73 unchanged lines",
+            detail: "diff \(shown); gaps \(gaps); controls \(controls)"))
+
+        // A copy from a line above a gap row to a line below it holds the code lines only.
+        let copied = await text("""
+        const c = window.__ctx, rows = c.rows(), a = rows.find(r => c.id(r) === '143'), b = rows.find(r => c.id(r) === '152');
+        if (!a || !b) return 'no rows';
+        const range = document.createRange(); range.setStart(a.querySelector('.tx'), 0); range.setEnd(b.querySelector('.tx'), b.querySelector('.tx').childNodes.length);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(range); const out = JSON.stringify([c.copy(), s.toString()]); s.removeAllRanges(); return out;
+        """)
+        let pair = (try? JSONSerialization.jsonObject(with: Data(copied.utf8))) as? [String] ?? ["", ""]
+        checks.append(.init(name: "context-copy-across-a-gap-has-only-code",
+            pass: pair[0] == "export const value143 = 143;\nexport const value152 = 152;" && pair[0] == pair[1],
+            detail: "copied \(pair[0].debugDescription), the drawn rows' own text \(pair[1].debugDescription)"))
+
+        // Show 10 lines below twice, then Show 10 lines above twice, on the gap between the hunks.
+        let below1 = await clickGap("73 unchanged lines", "below")
+        let below2 = await clickGap("63 unchanged lines", "below")
+        let above1 = await clickGap("53 unchanged lines", "above")
+        let header = await text("return window.__ctx.gap('43 unchanged lines')?.querySelector('.hunk-h')?.textContent ?? '';")
+        checks.append(.init(name: "context-hunk-header-stays-while-lines-hide", pass: header == "@@ -137,7 +137,7 @@",
+            detail: "after Show 10 lines above, the gap row of 43 lines shows \"\(header)\""))
+        let above2 = await clickGap("43 unchanged lines", "above")
+        let afterFour = await contextFacts()
+        checks.append(.init(name: "context-show-10-below-twice",
+            pass: below1.pass && below2.pass && below1.revealed == numbers(64...73) && below2.revealed == numbers(74...83),
+            detail: "\(below1.detail); \(below2.detail)"))
+        checks.append(.init(name: "context-show-10-above-twice",
+            pass: above1.pass && above2.pass && above1.revealed == numbers(127...136) && above2.revealed == numbers(117...126)
+                && (afterFour["gaps"] as? [String] ?? []).contains("33 unchanged lines"),
+            detail: "\(above1.detail); \(above2.detail); gaps \(afterFour["gaps"] ?? [])"))
+        written += await contextImages("reveals", gap: "33 unchanged lines", to: images)
+        written += await contextImages("narrow", gap: "33 unchanged lines", to: images, widths: [420])
+        await PlaceLineProbe.run(page.webView, "step context-reveals")
+
+        // The count shows the rest of the gap; its first line takes the gap row's place.
+        let countPlace = await js("""
+        const c = window.__ctx, g = c.gap('33 unchanged lines'); if (!g) return {};
+        c.place(g, 0.4); await c.settle();
+        const r = g.querySelector('.gap-n').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, top: g.getBoundingClientRect().top };
+        """) as? [String: Any] ?? [:]
+        var countDetail = "no count control"
+        var countPass = false
+        if let x = (countPlace["x"] as? NSNumber)?.doubleValue, let y = (countPlace["y"] as? NSNumber)?.doubleValue {
+            await clickPoint(x: x, y: y)
+            let facts = await contextFacts()
+            let ids = facts["ids"] as? [String] ?? []
+            let top = await js("return window.__ctx.top('84');") as? NSNumber
+            let moved = abs((top?.doubleValue ?? -999) - ((countPlace["top"] as? NSNumber)?.doubleValue ?? 0))
+            let start = ids.firstIndex(of: "64") ?? -1
+            let run = start >= 0 && start + 73 <= ids.count ? Array(ids[start..<(start + 73)]) : []
+            countPass = run == numbers(64...136) && moved < 1
+            countDetail = "lines 64-136 in order \(run == numbers(64...136)); line 84 moved \(String(format: "%.1f", moved)) px from the gap row's place; gaps \(facts["gaps"] ?? [])"
+        }
+        checks.append(.init(name: "context-count-shows-the-gap", pass: countPass, detail: countDetail))
+
+        // Ten or fewer: one control that shows them all.
+        let small = await text("const g = window.__ctx.gap('Show 8 unchanged lines'); return g ? [...g.querySelectorAll('button')].map(b => b.dataset.how).join(',') : '';")
+        let smallClick = await clickGap("Show 8 unchanged lines", "all")
+        let smallIds = (await contextFacts())["ids"] as? [String] ?? []
+        let smallStart = smallIds.firstIndex(of: "144") ?? -1
+        let smallRun = smallStart >= 0 && smallStart + 8 <= smallIds.count ? Array(smallIds[smallStart..<(smallStart + 8)]) : []
+        checks.append(.init(name: "context-ten-or-fewer-one-control",
+            pass: small == "all" && smallRun == numbers(144...151) && smallClick.pass,
+            detail: "controls \(small); lines \(smallRun); \(smallClick.detail)"))
+
+        // The file's start offers only Show 10 lines above; its end only Show 10 lines below.
+        let startControls = await text("const g = window.__ctx.gap('56 unchanged lines'); return g ? [...g.querySelectorAll('button')].map(b => b.dataset.how).join(',') : '';")
+        let endControls = await text("const g = window.__ctx.gap('42 unchanged lines'); return g ? [...g.querySelectorAll('button')].map(b => b.dataset.how).join(',') : '';")
+        let startClick = await clickGap("56 unchanged lines", "above")
+        let endClick = await clickGap("42 unchanged lines", "below")
+        let edges = await contextFacts()
+        let edgeIds = edges["ids"] as? [String] ?? []
+        checks.append(.init(name: "context-file-start-and-end",
+            pass: startControls == "above,all" && endControls == "below,all" && startClick.pass && endClick.pass
+                && startClick.revealed == numbers(47...56) && endClick.revealed == numbers(159...168)
+                && edgeIds.first == "gap" && edgeIds.last == "gap" && (edges["gaps"] as? [String] ?? []) == ["46 unchanged lines", "32 unchanged lines"],
+            detail: "start controls \(startControls), end controls \(endControls); \(startClick.detail); \(endClick.detail); gaps \(edges["gaps"] ?? [])"))
+        await PlaceLineProbe.run(page.webView, "step context-count-small-edges")
+
+        // Show all with a real click on the head control, which sits above the lines: the first row
+        // in view, the gap at the file's start, gives its place to its first line.
+        _ = await js("window.__ctx.view().scrollTop = 0; return true;")
+        let firstBefore = await js("return window.__ctx.first();") as? [String: Any] ?? [:]
+        let allHelp = await text("return document.querySelector('#changes-head .all-b')?.title ?? '';")
+        let allClicked = await click("#changes-head .all-b")
+        let allShown = await wait(seconds: 5) { await number("return document.querySelectorAll('#changes-lines .dl.gap').length;") == 0 }
+        let firstAfter = await js("return window.__ctx.first();") as? [String: Any] ?? [:]
+        let allIds = (await contextFacts())["ids"] as? [String] ?? []
+        let collapseHelp = await text("return document.querySelector('#changes-head .all-b')?.title ?? '';")
+        let firstMoved = abs(((firstAfter["top"] as? NSNumber)?.doubleValue ?? -999) - ((firstBefore["top"] as? NSNumber)?.doubleValue ?? 0))
+        written += await contextImages("all", gap: nil, to: images)
+        written += await contextImages("all", gap: nil, to: images, widths: [1175], dark: [false])
+        checks.append(.init(name: "context-show-all-keeps-the-first-line",
+            pass: allClicked && allShown && allIds.count == 203 && allHelp == "Show all lines (⌥⌘A)" && collapseHelp == "Collapse to changes (⌥⌘A)"
+                && firstBefore["id"] as? String == "gap" && firstAfter["id"] as? String == "1" && firstMoved < 1,
+            detail: "help \"\(allHelp)\" → \"\(collapseHelp)\"; rows \(allIds.count); first line \(firstBefore["id"] ?? "?") → \(firstAfter["id"] ?? "?") moved \(String(format: "%.1f", firstMoved)) px"))
+
+        // Hunk steps with every line shown: one stop per hunk, at the hunk's first line.
+        _ = await js("window.__ctx.view().scrollTop = 0; window.__ctx.view().focus(); return true;")
+        var stops: [String] = []
+        for _ in 0..<3 {
+            await key(125, Self.down, flags: [.option])
+            stops.append((await js("return window.__ctx.first();") as? [String: Any])?["id"] as? String ?? "?")
+        }
+        await key(126, Self.up, flags: [.option])
+        let back = (await js("return window.__ctx.first();") as? [String: Any])?["id"] as? String ?? "?"
+        checks.append(.init(name: "context-hunk-steps-by-change",
+            pass: stops == ["57", "137", "152"] && back == "137", detail: "Option-Down stops \(stops); Option-Up \(back)"))
+
+        // Collapse to changes with its key: the first changed line in view stays where it was.
+        _ = await js("const c = window.__ctx, r = c.rows().find(r => c.id(r) === '140'); c.place(r, 0.5); return true;")
+        let changedBefore = await js("return window.__ctx.top('140');") as? NSNumber
+        await key(0, "å", flags: [.command, .option])
+        let collapsed = await wait(seconds: 5) { await number("return document.querySelectorAll('#changes-lines .dl.gap').length;") == 4 }
+        let changedAfter = await js("return window.__ctx.top('140');") as? NSNumber
+        let changedMoved = abs((changedAfter?.doubleValue ?? -999) - (changedBefore?.doubleValue ?? 0))
+        let defaultGaps = (await contextFacts())["gaps"] as? [String] ?? []
+        checks.append(.init(name: "context-collapse-keeps-the-changed-line",
+            pass: collapsed && changedMoved < 1 && defaultGaps == ["56 unchanged lines", "73 unchanged lines", "Show 8 unchanged lines", "42 unchanged lines"],
+            detail: "gaps \(defaultGaps); line 140 moved \(String(format: "%.1f", changedMoved)) px"))
+        await PlaceLineProbe.run(page.webView, "step context-all-collapse")
+
+        // Revealed lines stay across Refresh while both sides are unchanged, and go when one changed.
+        // Each Refresh draws the diff anew; the check waits for that drawing, as the state before and
+        // after a Refresh that keeps the lines is the same.
+        let kept = await clickGap("73 unchanged lines", "below")
+        let refreshed = await redrawn { await self.refreshKey() }
+        let keptFacts = await contextFacts()
+        let keptIds = keptFacts["ids"] as? [String] ?? []
+        try? ProjectFixture.write(fixture.root, Self.contextPath, Self.contextText(changed: [60, 100, 140, 155]))
+        let redrawnAfterChange = await redrawn { await self.refreshKey() }
+        let resetFacts = await contextFacts()
+        let reset = (resetFacts["gaps"] as? [String] ?? []) == ["56 unchanged lines", "33 unchanged lines", "33 unchanged lines", "Show 8 unchanged lines", "42 unchanged lines"]
+        let resetIds = resetFacts["ids"] as? [String] ?? []
+        // Two Refreshes in a row around a change of the file, after a reveal: the second may come
+        // while the first still draws. The page ends with the file as it is now, without an error.
+        let fourGaps = ["56 unchanged lines", "73 unchanged lines", "Show 8 unchanged lines", "42 unchanged lines"]
+        let fiveGaps = ["56 unchanged lines", "33 unchanged lines", "33 unchanged lines", "Show 8 unchanged lines", "42 unchanged lines"]
+        var overlaps: [String] = []
+        for round in 0..<4 {
+            let changed: Set<Int> = round % 2 == 0 ? [60, 140, 155] : [60, 100, 140, 155]
+            _ = await js("document.querySelector('#changes-lines button[data-how=\"below\"]')?.click(); await new Promise(r => setTimeout(r, 300)); return true;")
+            await refreshKey()
+            try? ProjectFixture.write(fixture.root, Self.contextPath, Self.contextText(changed: changed))
+            await refreshKey()
+            let want = round % 2 == 0 ? fourGaps : fiveGaps
+            let settled = await wait(seconds: 10) { ((await self.contextFacts())["gaps"] as? [String] ?? []) == want }
+            let seen = await js("const l = document.getElementById('changes-lines'); return { gaps: window.__ctx.gaps(), rows: l.querySelectorAll('.dl').length, chunks: l.querySelectorAll('.chunk').length, empty: [...l.querySelectorAll('.chunk')].filter(c => !c.children.length).length, head: document.querySelector('#changes-head .diff-title .full')?.textContent, hidden: document.getElementById('changes-head').hidden, toast: document.getElementById('toast')?.textContent, notices: document.getElementById('changes-notices').textContent };") as? [String: Any] ?? [:]
+            overlaps.append("\(want.count) gaps \(settled)" + (settled ? "" : " (saw \(seen))"))
+        }
+        let overlapErrors = await text("return JSON.stringify(window.__errs ?? []);")
+        let overlapPass = overlaps.allSatisfy { $0.hasSuffix("true") } && overlapErrors == "[]"
+        let finalFacts = await contextFacts()
+        checks.append(.init(name: "context-kept-across-refresh",
+            pass: kept.pass && refreshed && numbers(64...73).allSatisfy(keptIds.contains) && redrawnAfterChange && reset && !resetIds.contains("70")
+                && overlapPass && (finalFacts["gaps"] as? [String] ?? []) == fiveGaps,
+            detail: "Refresh drew anew \(refreshed), lines 64-73 kept \(numbers(64...73).allSatisfy(keptIds.contains)) (gaps \(keptFacts["gaps"] ?? [])); after the file changed, Refresh drew anew \(redrawnAfterChange), default context \(reset) (gaps \(resetFacts["gaps"] ?? [])), line 70 hidden \(!resetIds.contains("70")); two Refreshes around a change, four rounds: \(overlaps.joined(separator: ", ")), page errors \(overlapErrors)"))
+
+        // Find reaches a line that a gap hides and reveals it.
+        await key(3, "f", flags: [.command])
+        await type("findme")
+        let found = await wait(seconds: 5) { await self.text("return document.querySelector('.find .count')?.textContent ?? '';") == "1 of 1" }
+        let match = await js("""
+        const c = window.__ctx, rows = c.rows(), r = rows.find(r => r.hasAttribute('data-match'));
+        const at = rows.indexOf(r);
+        return { id: c.id(r), before: rows[at - 1]?.querySelector('.gap-n')?.textContent ?? c.id(rows[at - 1]), after: rows[at + 1]?.querySelector('.gap-n')?.textContent ?? c.id(rows[at + 1]) };
+        """) as? [String: Any] ?? [:]
+        await key(53, "\u{1b}")
+        checks.append(.init(name: "context-find-reveals-a-hidden-line",
+            pass: found && match["id"] as? String == "30" && match["before"] as? String == "29 unchanged lines" && match["after"] as? String == "26 unchanged lines",
+            detail: "count 1 of 1 \(found); match line \(match["id"] ?? "none") between \"\(match["before"] ?? "")\" and \"\(match["after"] ?? "")\""))
+        await PlaceLineProbe.run(page.webView, "step context-refresh-find")
+
+        // Another file and back in the same comparison: the revealed lines are still shown.
+        let away = await clickGap("33 unchanged lines", "below")
+        let left = await clickRow("controller.ts")
+        let otherShown = await wait(seconds: 5) { await self.text("return document.querySelector('#changes-head .diff-title .full')?.textContent ?? '';").hasSuffix("controller.ts") }
+        let returned = await clickRow("context.ts")
+        let contextBack = await wait(seconds: 5) { await self.text("return document.querySelector('#changes-head .diff-title .full')?.textContent ?? '';").hasSuffix("context.ts") }
+        _ = await wait(seconds: 5) { ((await self.contextFacts())["ids"] as? [String] ?? []).contains("64") }
+        let backFacts = await contextFacts()
+        let backIds = backFacts["ids"] as? [String] ?? []
+        checks.append(.init(name: "context-kept-across-another-file",
+            pass: away.pass && left && otherShown && returned && contextBack && numbers(64...73).allSatisfy(backIds.contains) && backIds.contains("30"),
+            detail: "revealed 64-73 \(away.pass); opened controller.ts \(otherShown); back to context.ts \(contextBack); lines 64-73 shown \(numbers(64...73).allSatisfy(backIds.contains)), line 30 from Find shown \(backIds.contains("30")); gaps \(backFacts["gaps"] ?? [])"))
+
+        let wrapped = await wrapContext(images: images)
+        checks += wrapped.checks
+        written += wrapped.images
+
+        let big = await bigContext()
+        checks += big.checks
+        checks.append(.init(name: "context-images-written", pass: images == nil || (written.count == 11 && written.allSatisfy { $0.hasSuffix(".png") }),
+            detail: images == nil ? "no image directory" : written.joined(separator: ", ")))
+        return (checks, written, big.measurements)
+    }
+
+    static let shortPath = "src/short.ts"
+
+    /// A diff shorter than the view: Show 10 lines below on its last gap keeps the gap row and the
+    /// control under the pointer, as the space after the text grows for the scroll.
+    func shortContext() async -> Verification.Check {
+        let lines = (1...40).map { "export const value\($0) = \($0);" }
+        do {
+            try ProjectFixture.write(fixture.root, Self.shortPath, lines.joined(separator: "\n") + "\n")
+            try ProjectFixture.git(fixture.root, ["add", "--", Self.shortPath])
+            try ProjectFixture.git(fixture.root, ["commit", "-q", "-m", "Add the short file"])
+            var edited = lines
+            edited[4] = "export const value5 = -5;"
+            try ProjectFixture.write(fixture.root, Self.shortPath, edited.joined(separator: "\n") + "\n")
+        } catch {
+            return .init(name: "context-short-diff-keeps-the-control", pass: false, detail: "setup: \(error)")
+        }
+        let shown = await openDiff(Self.shortPath, added: 1)
+        _ = await js(Self.contextHelpers)
+        let fits = await number("const v = document.getElementById('changes-scroll'); return v.scrollHeight <= v.clientHeight + 1 ? 1 : 0;") == 1
+        let gaps = await contextFacts()["gaps"] as? [String] ?? []
+        let first = await clickGap("32 unchanged lines", "below")
+        let second = await clickGap("22 unchanged lines", "below")
+        await PlaceLineProbe.run(page.webView, "step context-short-diff")
+        return .init(name: "context-short-diff-keeps-the-control",
+            pass: shown && fits && gaps == ["Show 1 unchanged line", "32 unchanged lines"] && first.pass && second.pass
+                && first.revealed == numbers(9...18) && second.revealed == numbers(19...28),
+            detail: "diff \(shown), fits the view \(fits), gaps \(gaps); \(first.detail); \(second.detail)")
+    }
+
+    static let crlfPath = "src/crlf.txt"
+
+    /// A file with CRLF line ends diffs line by line: one changed line, its context, and the gaps.
+    func crlfLines() async -> Verification.Check {
+        let old = (1...20).map { "line \($0)\r\n" }.joined()
+        do {
+            try ProjectFixture.write(fixture.root, Self.crlfPath, old)
+            try ProjectFixture.git(fixture.root, ["add", "--", Self.crlfPath])
+            try ProjectFixture.git(fixture.root, ["commit", "-q", "-m", "Add the CRLF file"])
+            try ProjectFixture.write(fixture.root, Self.crlfPath, old.replacingOccurrences(of: "line 10\r\n", with: "line ten\r\n"))
+        } catch {
+            return .init(name: "crlf-file-diffs-line-by-line", pass: false, detail: "setup: \(error)")
+        }
+        let shown = await openDiff(Self.crlfPath, added: 1)
+        _ = await js(Self.contextHelpers)
+        let rows = await text("""
+        return window.__ctx.rows().map(r => r.classList.contains('gap') ? 'gap ' + (r.querySelector('.gap-n')?.textContent ?? '')
+            : window.__ctx.id(r) + ' ' + JSON.stringify(r.querySelector('.tx').textContent)).join(' | ');
+        """)
+        let want = ["gap Show 6 unchanged lines", "7 \"line 7\"", "8 \"line 8\"", "9 \"line 9\"", "-10 \"line 10\"", "10 \"line ten\"",
+                    "11 \"line 11\"", "12 \"line 12\"", "13 \"line 13\"", "gap Show 7 unchanged lines"].joined(separator: " | ")
+        await PlaceLineProbe.run(page.webView, "step crlf-file-diffs-line-by-line")
+        return .init(name: "crlf-file-diffs-line-by-line", pass: shown && rows == want, detail: "diff \(shown); rows \(rows)")
+    }
+
+    static let wrapPath = "src/wrapped.ts"
+
+    /// Reveals and Show all with wrapped lines: a 120-line file of long lines, each several rows
+    /// tall in the code view, with lines 30 and 100 changed.
+    func wrapContext(images: URL?) async -> (checks: [Verification.Check], images: [String]) {
+        var checks: [Verification.Check] = []
+        func source(changed: Bool) -> String {
+            (1...120).map { n in
+                let words = (1...12).map { "word\($0) of line \(n)" }.joined(separator: " ")
+                return "export const value\(n) = \"\(words)\"; // \(changed && (n == 30 || n == 100) ? "changed" : "kept")"
+            }.joined(separator: "\n") + "\n"
+        }
+        do {
+            try ProjectFixture.write(fixture.root, Self.wrapPath, source(changed: false))
+            try ProjectFixture.git(fixture.root, ["add", "--", Self.wrapPath])
+            try ProjectFixture.git(fixture.root, ["commit", "-q", "-m", "Add the wrapped file"])
+            try ProjectFixture.write(fixture.root, Self.wrapPath, source(changed: true))
+        } catch {
+            return ([.init(name: "context-wrap", pass: false, detail: "setup: \(error)")], [])
+        }
+        let shown = await openDiff(Self.wrapPath, added: 2)
+        _ = try? await page.send(["v": ReaderBridgeCodec.envelopeVersion, "type": "command", "name": "applySettings", "args": ["codeWrap": true]])
+        _ = await js(CheckRunner.settleFrame)
+        let wrapOn = await number("return document.getElementById('app').hasAttribute('data-wrap') ? 1 : 0;") == 1
+        // A line of the file is several rows tall.
+        let rows = await number("const r = window.__ctx.rows().find(r => window.__ctx.id(r) === '27'); return r ? Math.round(r.getBoundingClientRect().height / parseFloat(getComputedStyle(r.querySelector('.tx')).lineHeight)) : 0;")
+        let wrapFacts = await text("const t = window.__ctx.rows().find(r => window.__ctx.id(r) === '27')?.querySelector('.tx'); if (!t) return 'no line 27'; const s = getComputedStyle(t); return `white-space ${s.whiteSpace}, text ${Math.round(t.getBoundingClientRect().width)} px, code ${Math.round(document.getElementById('changes-lines').getBoundingClientRect().width)} px`;")
+        let below1 = await clickGap("63 unchanged lines", "below")
+        let below2 = await clickGap("53 unchanged lines", "below")
+        let above1 = await clickGap("43 unchanged lines", "above")
+        let above2 = await clickGap("33 unchanged lines", "above")
+        // An image changes the appearance, which applies the stored settings again; it comes last.
+        checks.append(.init(name: "context-wrap-reveals-keep-their-place",
+            pass: wrapOn && shown && rows >= 2 && [below1, below2, above1, above2].allSatisfy(\.pass)
+                && below1.revealed == numbers(34...43) && below2.revealed == numbers(44...53)
+                && above1.revealed == numbers(87...96) && above2.revealed == numbers(77...86),
+            detail: "wrap on \(wrapOn); diff \(shown); line 27 is \(rows) rows tall (\(wrapFacts)); \([below1, below2, above1, above2].map(\.detail).joined(separator: "; "))"))
+
+        // Show all with a real click on the head control: the control stays under the pointer and
+        // the first row in view, the gap at the file's start, gives its place to line 1.
+        _ = await js("window.__ctx.view().scrollTop = 0; return true;")
+        let point = await js("const r = document.querySelector('#changes-head .all-b').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];") as? [Double] ?? []
+        let firstBefore = await js("return window.__ctx.first();") as? [String: Any] ?? [:]
+        if point.count == 2 { await clickPoint(x: point[0], y: point[1]) }
+        let allShown = await wait(seconds: 5) { await number("return document.querySelectorAll('#changes-lines .dl.gap').length;") == 0 }
+        let firstAfter = await js("return window.__ctx.first();") as? [String: Any] ?? [:]
+        let underPointer = point.count == 2
+            ? await js("return document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label') ?? '';", ["x": point[0], "y": point[1]]) as? String ?? ""
+            : ""
+        let moved = abs(((firstAfter["top"] as? NSNumber)?.doubleValue ?? -999) - ((firstBefore["top"] as? NSNumber)?.doubleValue ?? 0))
+        // Collapse with its key, with the changed line 100 in the middle of the view.
+        _ = await js("const c = window.__ctx, r = c.rows().find(r => c.id(r) === '100'); c.place(r, 0.5); return true;")
+        let changedBefore = await js("return window.__ctx.top('100');") as? NSNumber
+        await key(0, "å", flags: [.command, .option])
+        let collapsed = await wait(seconds: 5) { await number("return document.querySelectorAll('#changes-lines .dl.gap').length;") == 3 }
+        let changedAfter = await js("return window.__ctx.top('100');") as? NSNumber
+        let changedMoved = abs((changedAfter?.doubleValue ?? -999) - (changedBefore?.doubleValue ?? 0))
+        checks.append(.init(name: "context-wrap-show-all-and-collapse-keep-their-place",
+            pass: allShown && underPointer == "Collapse to changes" && firstBefore["id"] as? String == "gap" && firstAfter["id"] as? String == "1" && moved < 1
+                && collapsed && changedMoved < 1,
+            detail: "Show all \(allShown), control under the pointer \"\(underPointer)\", first row \(firstBefore["id"] ?? "?") → \(firstAfter["id"] ?? "?") moved \(String(format: "%.1f", moved)) px; Collapse \(collapsed), line 100 moved \(String(format: "%.1f", changedMoved)) px"))
+        let wrapStill = await number("return document.getElementById('app').hasAttribute('data-wrap') ? 1 : 0;") == 1
+        checks.append(.init(name: "context-wrap-stayed-on", pass: wrapStill, detail: "wrap on through the steps \(wrapStill)"))
+        let written = await contextImages("wrap", gap: "63 unchanged lines", to: images, dark: [false])
+        _ = try? await page.send(["v": ReaderBridgeCodec.envelopeVersion, "type": "command", "name": "applySettings", "args": ["codeWrap": false]])
+        await PlaceLineProbe.run(page.webView, "step context-wrap")
+        return (checks, written)
+    }
+
+    /// Show all on a file at the 20,000-line limit, with a real click: the time until every gap is
+    /// open, the rows the page holds, and the time until rows show after jumps through the file.
+    func bigContext() async -> (checks: [Verification.Check], measurements: [String: Any]) {
+        let lines = (1...ProjectLimits.diffLines).map { "export const value\($0) = \($0);" }
+        do {
+            try ProjectFixture.write(fixture.root, Self.bigPath, lines.joined(separator: "\n") + "\n")
+            try ProjectFixture.git(fixture.root, ["add", "--", Self.bigPath])
+            try ProjectFixture.git(fixture.root, ["commit", "-q", "-m", "Add the big file"])
+            var edited = lines
+            edited[4_999] = "export const value5000 = -5000;"
+            edited[7_999] = "export const value8000 = -8000;"
+            try ProjectFixture.write(fixture.root, Self.bigPath, edited.joined(separator: "\n") + "\n")
+        } catch {
+            return ([.init(name: "context-show-all-at-20000-lines", pass: false, detail: "setup: \(error)")], [:])
+        }
+        let shown = await openDiff(Self.bigPath, added: 2)
+        let fullStart = Date()
+        let wide = await request("projectDiff", ["compare": ["kind": "uncommitted"], "path": Self.bigPath, "context": "full"])
+        let fullRead = Date().timeIntervalSince(fullStart)
+        let fullRows = (wide["rows"] as? [Any])?.count ?? -1
+        _ = await js("""
+        window.addEventListener('unhandledrejection', e => { window.__err = String(e.reason?.stack ?? e.reason); });
+        window.addEventListener('error', e => { window.__err = String(e.error?.stack ?? e.message); });
+        window.__watch = (want) => {
+          const lines = document.getElementById('changes-lines'), big = window.__big = {};
+          for (const type of ['mousedown', 'keydown']) window.addEventListener(type, () => { big.start ??= performance.now(); }, { capture: true, once: true });
+          const toggle = document.querySelector('#changes-head .all-b');
+          const done = () => toggle.title.startsWith(want === 'open' ? 'Collapse' : 'Show all');
+          const watch = new MutationObserver(() => { if (big.done || !done()) return; big.done = performance.now(); watch.disconnect(); });
+          watch.observe(toggle, { attributes: true });
+        };
+        return true;
+        """)
+        func elapsed() async -> Double {
+            let big = await js("return window.__big;") as? [String: Any] ?? [:]
+            guard let start = (big["start"] as? NSNumber)?.doubleValue, let done = (big["done"] as? NSNumber)?.doubleValue else { return -1 }
+            return done - start
+        }
+        // Far rows are not drawn, so the head control tells whether lines are hidden.
+        let allOpen = "return document.querySelector('#changes-head .all-b')?.title.startsWith('Collapse') ? 1 : 0;"
+        _ = await js("window.__watch('open'); return true;")
+        let clicked = await click("#changes-head .all-b")
+        let opened = await wait(seconds: 10) { await number(allOpen) == 1 }
+        let showMs = await elapsed()
+        let held = await number("return document.querySelectorAll('#changes-lines .dl').length;")
+        let total = await number("return document.querySelectorAll('#changes-lines .chunk').length;")
+        // A jump sets the scroll and sends its scroll event at once; the time is the page's work
+        // until the row at the middle of the view is drawn.
+        let scroll = await js("""
+        const v = document.getElementById('changes-scroll'), out = [];
+        for (const f of [0.5, 0.95, 0.1, 0.75]) {
+          const t = performance.now(); v.scrollTop = (v.scrollHeight - v.clientHeight) * f; v.dispatchEvent(new Event('scroll'));
+          const r = v.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.dl');
+          out.push({ f, ms: performance.now() - t, line: e?.querySelector('.no.new')?.dataset.v ?? '' });
+        }
+        return out;
+        """) as? [[String: Any]] ?? []
+        _ = await js("window.__watch('closed'); return true;")
+        await key(0, "å", flags: [.command, .option])
+        let closed = await wait(seconds: 10) { await number(allOpen) == 0 }
+        let collapseMs = await elapsed()
+        _ = await js("window.__watch('open'); return true;")
+        await key(0, "å", flags: [.command, .option])
+        let reopened = await wait(seconds: 10) { await number(allOpen) == 1 }
+        let againMs = await elapsed()
+        let pageError = await text("return window.__err ?? '';")
+        let scrollMs = scroll.map { ($0["ms"] as? NSNumber)?.doubleValue ?? 9_999 }
+        let scrollLines = scroll.map { $0["line"] as? String ?? "" }
+        let measurements: [String: Any] = ["contextLines": ProjectLimits.diffLines, "contextFullReadSeconds": fullRead, "contextShowAllMs": showMs,
+                                           "contextCollapseMs": collapseMs, "contextShowAllAgainMs": againMs, "contextRowsHeld": held, "contextJumpMs": scrollMs]
+        let pass = pageError.isEmpty && shown && fullRows == ProjectLimits.diffLines + 2 && clicked && opened && closed && reopened
+            && [showMs, collapseMs, againMs].allSatisfy { $0 > 0 && $0 < 1_500 }
+            && held < 3_000 && scrollMs.allSatisfy { $0 < 100 } && scrollLines.allSatisfy { !$0.isEmpty }
+        let showAll = Verification.Check(name: "context-show-all-at-20000-lines", pass: pass,
+                      detail: "opened \(opened), collapsed \(closed), opened again \(reopened)\(pageError.isEmpty ? "" : "; page error \(pageError)"); " + String(format: "whole-file read %.3f s for %d rows; Show all %.0f ms from the click to every gap open (whole file read once), Collapse %.0f ms, Show all again %.0f ms",
+                                     fullRead, fullRows, showMs, collapseMs, againMs)
+                        + "; rows held \(held) in \(total) chunks; jumps \(zip(scrollLines, scrollMs).map { "line \($0.0) in \(String(format: "%.1f", $0.1)) ms" }.joined(separator: ", "))")
+        var all = measurements
+        // Select All and copy with the view in the middle of the file, where the chunks at both ends
+        // are empty: the copy holds every line of the whole file, in order, as the rows show them.
+        _ = await js("const v = document.getElementById('changes-scroll'); v.scrollTop = v.scrollHeight / 2; v.dispatchEvent(new Event('scroll')); return true;")
+        let wholeText = (wide["rows"] as? [[String: Any]] ?? []).map { $0["text"] as? String ?? "" }.joined(separator: "\n")
+        let longCopy = await copyAll(view: "changes", expected: wholeText)
+        let costs = await scrollCost(view: "changes")
+        all["contextScrollCost"] = costs.measurements
+        // Find reaches a line in a chunk that the scroll emptied, and marks it.
+        await key(3, "f", flags: [.command])
+        _ = await js("const f = document.querySelector('.find input'); f.value = ''; return true;")
+        await type("value2013 ")
+        let found = await wait(seconds: 5) { await self.text("return document.querySelector('.find .count')?.textContent ?? '';") == "1 of 1" }
+        let marked = await text("const r = document.querySelector('#changes-lines .dl[data-match]'); return r ? window.__ctx.id(r) : '';")
+        await key(53, "\u{1b}")
+        // Collapse forgets the revealed lines, so the next visit reads the whole file again.
+        await key(0, "å", flags: [.command, .option])
+        _ = await wait(seconds: 5) { await self.number(allOpen) == 0 }
+        let release = Verification.Check(name: "context-drawn-lines-stay-bounded", pass: costs.pass && found && marked == "2013",
+            detail: costs.detail + "; Find in an emptied chunk: \(found ? "1 of 1" : "not found"), marked line \(marked)")
+        let copyCheck = Verification.Check(name: "context-copy-of-every-line", pass: longCopy.pass, detail: longCopy.detail)
+        // The Files view shares the lines: the same file, read whole, scrolled the same way.
+        _ = await js("document.querySelectorAll('#files-lines .ln').forEach(r => { r.dataset.stale = ''; }); return true;")
+        _ = await navigate(ProjectSubject(root: fixture.root, view: .files, path: Self.bigPath))
+        let fileShown = await wait(seconds: 10) {
+            await self.number("const l = document.getElementById('files-lines'); return document.getElementById('app').dataset.view === 'files' && !l.querySelector('.ln[data-stale]') ? l.querySelectorAll('.ln').length : 0;") > 0
+        }
+        _ = await js("const v = document.getElementById('files-scroll'); v.scrollTop = v.scrollHeight / 2; v.dispatchEvent(new Event('scroll')); return true;")
+        let fileText = (try? String(contentsOfFile: fixture.root + "/" + Self.bigPath, encoding: .utf8))?.split(separator: "\n", omittingEmptySubsequences: false).dropLast().joined(separator: "\n") ?? ""
+        let fileCopy = await copyAll(view: "files", expected: fileText)
+        let fileCosts = await scrollCost(view: "files")
+        all["filesScrollCost"] = fileCosts.measurements
+        let files = Verification.Check(name: "files-drawn-lines-stay-bounded", pass: fileShown && fileCosts.pass, detail: fileCosts.detail)
+        let fileCopyCheck = Verification.Check(name: "files-copy-of-every-line", pass: fileCopy.pass, detail: fileCopy.detail)
+        let quick = await quickClicks()
+        return ([showAll, release, copyCheck, files, fileCopyCheck, quick], all)
+    }
+
+    /// Select All with its key in a view, then a copy through the page's copy event; the text
+    /// must equal `expected` while most rows are not drawn.
+    func copyAll(view: String, expected: String) async -> (pass: Bool, detail: String) {
+        _ = await js("document.getElementById(id).focus(); return true;", ["id": "\(view)-scroll"])
+        await key(0, "a", flags: [.command])
+        let result = await js("""
+        const lines = document.getElementById(target), drawn = lines.querySelectorAll('.dl, .ln').length;
+        const data = new DataTransfer(); document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
+        const s = getSelection(), held = s.rangeCount ? s.getRangeAt(0).toString().length : -1;
+        const text = data.getData('text/plain'); s.removeAllRanges();
+        return { text, drawn, view: document.getElementById('app').dataset.view, held };
+        """, ["target": "\(view)-lines"]) as? [String: Any] ?? [:]
+        let text = result["text"] as? String ?? ""
+        let drawn = (result["drawn"] as? NSNumber)?.intValue ?? -1
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let same = !expected.isEmpty && text == expected
+        let firstDiffer = zip(lines, expected.split(separator: "\n", omittingEmptySubsequences: false)).enumerated().first { $0.element.0 != $0.element.1 }
+        return (same && drawn > 0 && drawn < 3_000 && !text.contains("unchanged lines"),
+                "\(view) (page view \(result["view"] ?? "?"), selection of \(result["held"] ?? "?") drawn characters): Select All and copy with \(drawn) rows drawn: \(lines.count) lines, \(text.utf16.count) characters, equal to the file's lines \(same)"
+                    + (firstDiffer.map { "; first difference at line \($0.offset + 1): \(String($0.element.0).debugDescription) vs \(String($0.element.1).debugDescription)" } ?? ""))
+    }
+
+    /// The case13 method on one view's scroller, with the targets: a step under 30 ms, a theme
+    /// change under 200 ms, and at most 3,000 rows drawn.
+    func scrollCost(view: String) async -> (pass: Bool, detail: String, measurements: [String: Any]) {
+        let target = "\(view)-lines"
+        _ = await js("document.getElementById(id).dispatchEvent(new Event('scroll')); return true;", ["id": "\(view)-scroll"])
+        // The cost of scrolling after Show all, measured as the review did: ten batches of thirty
+        // steps of 1,500 px from the top, each step a scroll, its event and a forced layout; then
+        // steps of 60 px, one style change on a row, and a theme change.
+        let cost = await js("""
+        const v = document.getElementById(scroller), lines = document.getElementById(target);
+        const drawn = () => lines.querySelectorAll('.dl, .ln').length;
+        const step = (by) => { const t = performance.now(); v.scrollTop += by; v.dispatchEvent(new Event('scroll')); document.body.offsetHeight; v.getBoundingClientRect(); return performance.now() - t; };
+        const middle = (list) => { const s = [...list].sort((a, b) => a - b); return { median: s[Math.floor(s.length / 2)], max: s[s.length - 1] }; };
+        v.scrollTop = 0; await null;
+        const batches = [];
+        for (let k = 0; k < 10; k++) { const per = []; for (let i = 0; i < 30; i++) { per.push(step(1500)); await null; } batches.push({ ...middle(per), drawn: drawn() }); }
+        v.scrollTop = v.scrollHeight / 2; v.dispatchEvent(new Event('scroll')); await null;
+        const small = []; for (let i = 0; i < 30; i++) { small.push(step(60)); await null; }
+        let t = performance.now(); const row = lines.querySelector('.dl, .ln'); row.classList.add('probe'); document.body.offsetHeight; row.classList.remove('probe'); document.body.offsetHeight;
+        const style = performance.now() - t;
+        const html = document.documentElement, theme = html.dataset.theme;
+        t = performance.now(); html.dataset.theme = theme === 'dark' ? 'light' : 'dark'; document.body.offsetHeight; v.getBoundingClientRect();
+        const themeMs = performance.now() - t;
+        if (theme === undefined) delete html.dataset.theme; else html.dataset.theme = theme; document.body.offsetHeight;
+        return { batches, small: middle(small), style, theme: themeMs, drawn: drawn() };
+        """, ["target": target, "scroller": "\(view)-scroll"]) as? [String: Any] ?? [:]
+        let batches = cost["batches"] as? [[String: Any]] ?? []
+        let medians = batches.map { ($0["median"] as? NSNumber)?.doubleValue ?? 9_999 }
+        let maxima = batches.map { ($0["max"] as? NSNumber)?.doubleValue ?? 9_999 }
+        let drawnRows = batches.map { ($0["drawn"] as? NSNumber)?.intValue ?? -1 }
+        let small = cost["small"] as? [String: Any] ?? [:]
+        let smallMedian = (small["median"] as? NSNumber)?.doubleValue ?? 9_999
+        let style = (cost["style"] as? NSNumber)?.doubleValue ?? 9_999, theme = (cost["theme"] as? NSNumber)?.doubleValue ?? 9_999
+        let pass = !batches.isEmpty && (medians.max() ?? 9_999) < 30 && smallMedian < 30 && theme < 200 && drawnRows.allSatisfy { $0 > 0 && $0 < 3_000 }
+        let detail = "\(view): 1,500 px step medians \(medians.map { String(format: "%.0f", $0) }.joined(separator: "/")) ms (max \(String(format: "%.0f", maxima.max() ?? -1)) ms), rows drawn \(drawnRows.map(String.init).joined(separator: "/")); 60 px step median \(String(format: "%.0f", smallMedian)) ms; style change \(String(format: "%.0f", style)) ms; theme change \(String(format: "%.0f", theme)) ms"
+        return (pass, detail, ["stepMedianMs": medians, "stepMaxMs": maxima, "rowsDrawn": drawnRows, "smallStepMedianMs": smallMedian, "styleMs": style, "themeMs": theme])
+    }
+
+    /// Two quick clicks on Show 10 lines below while the whole file is still being read show
+    /// twenty lines.
+    func quickClicks() async -> Verification.Check {
+        _ = await openDiff(Self.bigPath, added: 2)
+        _ = await js(Self.contextHelpers)
+        _ = await wait(seconds: 5) { (await self.contextFacts()["gaps"] as? [String] ?? []).contains("2993 unchanged lines") }
+        let before = await contextFacts()["gaps"] as? [String] ?? []
+        _ = await js("const b = window.__ctx.gap('2993 unchanged lines')?.querySelector('button[data-how=\"below\"]'); b?.click(); b?.click(); return !!b;")
+        let twenty = await wait(seconds: 10) { (await self.contextFacts()["gaps"] as? [String] ?? []).contains("2973 unchanged lines") }
+        _ = await js("await new Promise(r => setTimeout(r, 300)); return true;")
+        let after = await contextFacts()["gaps"] as? [String] ?? []
+        return .init(name: "context-quick-clicks-during-the-read", pass: twenty && after.contains("2973 unchanged lines"),
+                     detail: "gaps \(before) → \(after)")
     }
 
     // MARK: - Sticky columns and the narrow place line

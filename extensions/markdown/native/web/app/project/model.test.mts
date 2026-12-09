@@ -454,20 +454,192 @@ test("diff rows take syntax colour from their own side and give one number per r
 	);
 });
 
-test("a gap opens to exactly the unchanged lines it stands for", () => {
+// A 60-line file with line 20 and line 45 replaced, as native sends it: the whole file, and the
+// diff with three unchanged lines around each change and a gap for each longer run.
+function wholeFile() {
 	const full: ProjectDiffRow[] = [];
-	for (let n = 1; n <= 4; n++) full.push({ kind: "context", old: n, new: n, text: `line ${n}` });
-	full.push(...rows.slice(1, 5));
-	full.push({ kind: "context", old: 8, new: 8, text: "eight" }, { kind: "context", old: 9, new: 9, text: "nine" });
-	full.push(...rows.slice(6));
+	for (let n = 1; n <= 60; n++) {
+		if (n === 20 || n === 45) {
+			full.push({ kind: "removed", old: n, text: `old ${n}` }, { kind: "added", new: n, text: `new ${n}` });
+		} else full.push({ kind: "context", old: n, new: n, text: `line ${n}` });
+	}
+	return full;
+}
+function collapsed(full: ProjectDiffRow[], context = 3) {
+	const out: ProjectDiffRow[] = [];
+	for (let index = 0; index < full.length; ) {
+		if (full[index].kind !== "context") {
+			out.push(full[index++]);
+			continue;
+		}
+		let end = index;
+		while (end < full.length && full[end].kind === "context") end++;
+		const head = index === 0 ? 0 : context,
+			tail = end === full.length ? 0 : context;
+		if (end - index > head + tail) {
+			const first = full[index + head];
+			out.push(...full.slice(index, index + head));
+			out.push({ kind: "gap", old: first.old, new: first.new, text: "", count: end - index - head - tail });
+			out.push(...full.slice(end - tail, end));
+		} else out.push(...full.slice(index, end));
+		index = end;
+	}
+	return out;
+}
+const whole = wholeFile(),
+	base = collapsed(whole);
+/** The shown rows in short: a line by its new (or old) number, a gap as its first line and size. */
+const brief = (rows: ProjectShownRow[]) =>
+	rows.map((row) => (row.kind === "gap" ? `gap ${row.new}+${row.count}` : String(model.rowNumber(row))));
+
+test("the gaps of a diff know their lines and their place in the whole file", () => {
 	same(
-		model.gapRows(rows, 0, full).map((row) => row.old),
-		[1, 2, 3, 4],
+		model.contextGaps(base).map((gap) => [gap.row, gap.at, gap.new, gap.count, gap.start, gap.end]),
+		[
+			[0, 0, 1, 16, true, false],
+			[9, 24, 24, 18, false, false],
+			[18, 50, 49, 12, false, true],
+		],
+	);
+	const rows = model.contextRows(base, [], null);
+	same(brief(rows), brief(base.map((row, at) => ({ ...row, at }))));
+	for (const row of rows) if (row.kind !== "gap") assert.equal(whole[row.at].text, row.text);
+	same(model.hiddenRuns(rows), [
+		{ old: 1, new: 1, count: 16 },
+		{ old: 24, new: 24, count: 18 },
+		{ old: 49, new: 49, count: 12 },
+	]);
+});
+
+test("ranges merge where they overlap or touch, in order", () => {
+	same(
+		model.mergeRanges([
+			[5, 8],
+			[1, 3],
+			[4, 4],
+			[11, 20],
+			[10, 12],
+			[30, 29],
+		]),
+		[
+			[1, 8],
+			[10, 20],
+		],
+	);
+	same(model.mergeRanges([]), []);
+});
+
+test("Show 10 lines below and above reveal from each end, and ten or fewer open whole", () => {
+	const middle = () =>
+		model.contextRows(base, revealed, whole).find((row) => row.kind === "gap" && !row.start && !row.end);
+	let revealed: ProjectRange[] = [];
+	const gap = middle() as ProjectShownRow;
+	same(model.revealStep(gap, "below"), [24, 33]);
+	same(model.revealStep(gap, "above"), [32, 41]);
+	same(model.revealStep(gap, "all"), [24, 41]);
+	revealed = [model.revealStep(gap, "below")];
+	const once = model.contextRows(base, revealed, whole);
+	same(brief(once).slice(6, 21), [
+		"21",
+		"22",
+		"23",
+		"24",
+		"25",
+		"26",
+		"27",
+		"28",
+		"29",
+		"30",
+		"31",
+		"32",
+		"33",
+		"gap 34+8",
+		"42",
+	]);
+	const rest = middle() as ProjectShownRow;
+	assert.ok(rest.tail);
+	same(model.revealStep(rest, "above"), [34, 41]);
+	revealed.push(model.revealStep(rest, "above"));
+	assert.equal(middle(), undefined);
+	same(model.mergeRanges(revealed), [[24, 41]]);
+	for (const row of model.contextRows(base, revealed, whole))
+		if (row.kind !== "gap")
+			same(row, { ...whole[row.at], at: row.at, ...(row.base === undefined ? {} : { base: row.base }) });
+});
+
+test("the last hidden run of a gap carries the next hunk's header while any line of the gap is hidden", () => {
+	const runs = (revealed: ProjectRange[]) =>
+		model
+			.contextRows(base, revealed, whole)
+			.filter((row) => row.kind === "gap" && row.base === 9)
+			.map((row) => `${row.new}+${row.count}${row.tail ? " header" : ""}`);
+	same(runs([]), ["24+18 header"]);
+	same(runs([[32, 41]]), ["24+8 header"]);
+	same(runs([[24, 33]]), ["34+8 header"]);
+	same(runs([[30, 30]]), ["24+6", "31+11 header"]);
+	same(runs([[30, 41]]), ["24+6 header"]);
+	same(runs([[24, 41]]), []);
+});
+
+test("the file's first gap reveals upward and its last gap downward", () => {
+	let rows = model.contextRows(base, [], whole);
+	const first = rows[0],
+		last = rows[rows.length - 1];
+	assert.ok(first.start && !first.end && last.end && !last.start);
+	same(model.revealStep(first, "above"), [7, 16]);
+	same(model.revealStep(last, "below"), [49, 58]);
+	rows = model.contextRows(base, [model.revealStep(first, "above"), model.revealStep(last, "below")], whole);
+	same(brief(rows).slice(0, 3), ["gap 1+6", "7", "8"]);
+	assert.ok(rows[0].start);
+	same(brief(rows).slice(-3), ["57", "58", "gap 59+2"]);
+	assert.ok(rows[rows.length - 1].end);
+});
+
+test("a line revealed inside a gap splits it, and the row of any line is found", () => {
+	const rows = model.contextRows(base, [[30, 30]], whole);
+	const at = rows.findIndex((row) => row.kind !== "gap" && row.new === 30);
+	same(brief(rows.slice(at - 1, at + 2)), ["gap 24+6", "30", "gap 31+11"]);
+	assert.ok(!rows[at - 1].tail && rows[at + 1].tail);
+	same(
+		model.shownIndex(
+			rows,
+			whole.findIndex((row) => row.new === 30),
+		),
+		{ index: at, hidden: false },
 	);
 	same(
-		model.gapRows(rows, 5, full).map((row) => row.old),
-		[8, 9],
+		model.shownIndex(
+			rows,
+			whole.findIndex((row) => row.new === 35),
+		),
+		{ index: at + 1, hidden: true },
 	);
+	same(
+		model.shownIndex(
+			rows,
+			whole.findIndex((row) => row.new === 24),
+		),
+		{ index: at - 1, hidden: true },
+	);
+	assert.throws(() => model.contextRows(base, [[30, 30]], null));
+});
+
+test("Show all reveals every gap as the whole file, and revealed lines outside gaps change nothing", () => {
+	const rows = model.contextRows(base, model.allRanges(base), whole);
+	same(
+		rows.map((row) => [row.at, row.text]),
+		whole.map((row, at) => [at, row.text]),
+	);
+	same(model.hiddenRuns(rows), []);
+	same(brief(model.contextRows(base, [[19, 23]], whole)), plain(brief(model.contextRows(base, [], whole))));
+});
+
+test("revealed lines stay across a refresh only while both sides of the file are unchanged", () => {
+	const saved = { oldDigest: "sha256:1", newDigest: "sha256:2", ranges: [[24, 33]] as ProjectRange[] };
+	same(model.keptRanges(saved, "sha256:1", "sha256:2"), [[24, 33]]);
+	same(model.keptRanges(saved, "sha256:1", "sha256:9"), []);
+	same(model.keptRanges(saved, "sha256:9", "sha256:2"), []);
+	same(model.keptRanges(undefined, "sha256:1", "sha256:2"), []);
 });
 
 test("hunk navigation finds the next and previous hunk from the view", () => {

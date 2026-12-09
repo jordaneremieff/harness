@@ -318,7 +318,18 @@ declare global {
 		diffTokens(rows: ProjectDiffRow[], language: string, syntax: ProjectSyntax): ProjectToken[][];
 		rowNumber(row: ProjectDiffRow): number | undefined;
 		rowSide(row: ProjectDiffRow): "old" | "new";
-		gapRows(rows: ProjectDiffRow[], gap: number, full: ProjectDiffRow[]): ProjectDiffRow[];
+		mergeRanges(ranges: readonly ProjectRange[]): ProjectRange[];
+		contextGaps(base: readonly ProjectDiffRow[]): ProjectContextGap[];
+		contextRows(
+			base: readonly ProjectDiffRow[],
+			revealed: readonly ProjectRange[],
+			full: readonly ProjectDiffRow[] | null,
+		): ProjectShownRow[];
+		revealStep(run: { new?: number; count?: number }, how: "below" | "above" | "all", step?: number): ProjectRange;
+		allRanges(base: readonly ProjectDiffRow[]): ProjectRange[];
+		hiddenRuns(rows: readonly ProjectShownRow[]): ProjectHiddenRun[];
+		keptRanges(saved: ProjectRevealed | undefined, oldDigest: string, newDigest: string): ProjectRange[];
+		shownIndex(rows: readonly ProjectShownRow[], at: number): { index: number; hidden: boolean };
 		hunkTarget(tops: number[], position: number, direction: 1 | -1): number;
 		findAnchor(lines: ProjectLine[], anchor: Pick<ProjectAnchor, "number" | "text">): number;
 		diffLines(rows: ProjectDiffRow[], side: "old" | "new"): (ProjectLine & { row: number })[];
@@ -333,11 +344,22 @@ declare global {
 		set(count: number, render: (index: number) => HTMLElement): void;
 		/** The element of a line, rendered now if it was not. */
 		element(index: number): HTMLElement | null;
+		/**
+		 * The line at a point of a selection inside the lines: the line whose element holds it, or,
+		 * at a boundary between lines (`row` null), the line it comes before. Null outside the lines.
+		 */
+		position(node: Node, offset: number): { index: number; row: HTMLElement | null } | null;
 		/** The first line in view and its distance below the top of the view. */
 		firstVisible(): { index: number; offset: number } | null;
 		reveal(index: number, mode?: "top" | "centre" | "nearest", offset?: number): void;
-		/** Replaces `remove` lines from `index`, all inside one chunk, with new elements. */
-		replace(index: number, remove: number, elements: HTMLElement[]): void;
+		/**
+		 * Replaces `remove` lines from `index` with `add` lines, after the lines themselves changed. A
+		 * few render at once; many render as they near the view. Lines outside the range keep their
+		 * elements, or their estimate when not drawn yet.
+		 */
+		splice(index: number, remove: number, add: number): void;
+		/** Calls `update` with each line drawn so far and its element. */
+		visit(update: (index: number, element: HTMLElement) => void): void;
 		/**
 		 * Sets the rows shown under each line, such as comments, which are not lines and take no index,
 		 * and the marks of each line, which every rendered line takes as it renders.
@@ -402,8 +424,37 @@ declare global {
 		/** The count of rows shown. */
 		readonly size: number;
 	}
-	/** A row of the shown diff: a row from native, or the fold that closes an opened gap. */
-	type ProjectShownRow = ProjectDiffRow | { kind: "fold"; count: number; gap: ProjectDiffRow; text: "" };
+	/** First and last line, inclusive. */
+	type ProjectRange = [number, number];
+	/** A gap of a diff from native: its row, the place of its first line in the whole file, and the lines it hides. */
+	interface ProjectContextGap {
+		row: number;
+		at: number;
+		old: number;
+		new: number;
+		count: number;
+		/** The gap starts the file or ends it. */
+		start: boolean;
+		end: boolean;
+	}
+	/** Unchanged lines hidden in one run, by the first line on each side. */
+	interface ProjectHiddenRun {
+		old: number;
+		new: number;
+		count: number;
+	}
+	/** The new-side lines revealed in a file, bound to the digests of its two sides. */
+	interface ProjectRevealed {
+		oldDigest: string;
+		newDigest: string;
+		ranges: ProjectRange[];
+	}
+	/**
+	 * A row of the shown diff: its place in the whole file, and its row in native's diff when it
+	 * came from there. A gap row is a hidden run: at the file's start or end, and whether it is the
+	 * last hidden run of native's gap, which carries the header of the hunk after the gap.
+	 */
+	type ProjectShownRow = ProjectDiffRow & { at: number; base?: number; start?: boolean; end?: boolean; tail?: boolean };
 	interface ProjectContext {
 		app: HTMLElement;
 		host: ReaderHost;
@@ -437,7 +488,7 @@ declare global {
 		/** Shows the view as it was left, loading it the first time. */
 		enter(): Promise<void>;
 		/** The lines Find searches, and how to show one match. */
-		findLines(): string[];
+		findLines(): string[] | Promise<string[]>;
 		revealMatch(match: { line: number; start: number; end: number } | null): void;
 		/** Asks native whether the shown content changed and shows the notice when it did. */
 		check(): Promise<void>;
@@ -465,6 +516,12 @@ declare global {
 		hunk(direction: 1 | -1): void;
 		file(direction: 1 | -1): void;
 		openInFiles(): void;
+		/** Shows every line of the shown file, or only the changes with their context when all show. */
+		toggleAll(): Promise<void>;
+		/** Reveals the hidden unchanged lines from `from` to `to` (new side) of the shown file. */
+		revealLines(from: number, to: number): Promise<boolean>;
+		/** The runs of unchanged lines the shown file hides now. */
+		hiddenRanges(): ProjectHiddenRun[];
 	}
 	interface ReaderCoreAPI {
 		projectModel: ProjectModelAPI;
@@ -490,6 +547,14 @@ declare global {
 		projectCodeLine(number: number, segments: ProjectSegment[]): HTMLElement;
 		projectText(target: HTMLElement, segments: ProjectSegment[]): void;
 		projectRange(root: Node, start: number, end: number): Range | null;
+		/**
+		 * Copies a selection that reaches into long text from the text itself rather than from the
+		 * drawn lines, so lines far from the view that are not drawn are copied too. `text` gives a
+		 * line's text, or null for a row that is not a line of text.
+		 */
+		projectCopy(container: HTMLElement, lines: ProjectLines, text: (index: number) => string | null): void;
+		/** The text a copy of the selection takes, from the lines of the view it reaches into; null outside them. */
+		projectSelectionText(): string | null;
 		/** Marks the current Find match in its line, or clears the mark for null. */
 		projectFind(line: HTMLElement | null, match: { start: number; end: number } | null): void;
 		/** Starts the project page against a host, or the native host when none is given. */

@@ -215,7 +215,7 @@ extension ProjectCheckSession {
     /// Expands every gap of the shown difference with real clicks, as a person does.
     func expandGaps() async {
         for _ in 0..<6 {
-            guard let point = await js("const g = document.querySelector('#changes-lines .dl[data-kind=\"gap\"] .gap-b'); if (!g) return []; g.scrollIntoView({ block: 'center' }); const r = g.getBoundingClientRect(); return [r.left + 30, r.top + r.height / 2];") as? [Double],
+            guard let point = await js("const g = document.querySelector('#changes-lines .dl.gap .gap-n'); if (!g) return []; g.scrollIntoView({ block: 'center' }); const r = g.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];") as? [Double],
                   point.count == 2 else { return }
             await clickPoint(x: point[0], y: point[1])
         }

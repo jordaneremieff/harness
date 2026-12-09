@@ -386,18 +386,155 @@
 			}
 		return tokens;
 	}
-	function lastOld(rows: ProjectDiffRow[], from: number, step: 1 | -1) {
-		for (let i = from; i >= 0 && i < rows.length; i += step) {
-			const old = rows[i].old;
-			if (old !== undefined && rows[i].kind !== "gap") return old;
+	// Context: the unchanged lines that the diff's gaps hide, revealed by ranges of new-side line
+	// numbers. The whole file is the diff with every gap opened; `at` is a line's place in it.
+
+	/** Ranges in order, with overlapping and touching ranges joined. */
+	function mergeRanges(ranges: readonly ProjectRange[]): ProjectRange[] {
+		const out: ProjectRange[] = [];
+		for (const [from, to] of [...ranges].filter(([a, b]) => a <= b).sort((a, b) => a[0] - b[0])) {
+			const last = out[out.length - 1];
+			if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to);
+			else out.push([from, to]);
 		}
-		return step < 0 ? 0 : Number.POSITIVE_INFINITY;
+		return out;
 	}
-	/** The unchanged lines that a gap stands for, taken from the full-context diff of the same file. */
-	function gapRows(rows: ProjectDiffRow[], gap: number, full: ProjectDiffRow[]) {
-		const before = lastOld(rows, gap - 1, -1),
-			after = lastOld(rows, gap + 1, 1);
-		return full.filter((row) => row.kind === "context" && row.old !== undefined && row.old > before && row.old < after);
+	/** The gaps of a diff: where each sits in the diff and in the whole file, and which lines it hides. */
+	function contextGaps(base: readonly ProjectDiffRow[]): ProjectContextGap[] {
+		const out: ProjectContextGap[] = [];
+		let shift = 0;
+		base.forEach((row, index) => {
+			if (row.kind !== "gap") return;
+			const count = row.count ?? 0;
+			out.push({
+				row: index,
+				at: index + shift,
+				old: row.old ?? 0,
+				new: row.new ?? 0,
+				count,
+				start: index === 0,
+				end: index === base.length - 1,
+			});
+			shift += count - 1;
+		});
+		return out;
+	}
+	/** The parts of a gap's lines, in order: each shown or hidden, by its offset and length. */
+	function gapParts(gap: ProjectContextGap, revealed: readonly ProjectRange[]) {
+		const parts: { from: number; count: number; shown: boolean }[] = [],
+			last = gap.new + gap.count - 1;
+		let at = gap.new;
+		for (const [from, to] of revealed) {
+			const a = Math.max(from, at),
+				b = Math.min(to, last);
+			if (a > b) continue;
+			if (a > at) parts.push({ from: at - gap.new, count: a - at, shown: false });
+			parts.push({ from: a - gap.new, count: b - a + 1, shown: true });
+			at = b + 1;
+		}
+		if (at <= last) parts.push({ from: at - gap.new, count: last - at + 1, shown: false });
+		return parts;
+	}
+	/**
+	 * The rows to show: the diff with the revealed lines of each gap in place, taken from the whole
+	 * file, and a gap row for each run that stays hidden. A run at the file's start or end says so.
+	 */
+	function contextRows(
+		base: readonly ProjectDiffRow[],
+		revealed: readonly ProjectRange[],
+		full: readonly ProjectDiffRow[] | null,
+	): ProjectShownRow[] {
+		const out: ProjectShownRow[] = [],
+			gaps = new Map(contextGaps(base).map((gap) => [gap.row, gap])),
+			ranges = mergeRanges(revealed);
+		let shift = 0;
+		base.forEach((row, index) => {
+			const gap = gaps.get(index);
+			if (gap) {
+				out.push(...openGap(gap, ranges, full));
+				shift += gap.count - 1;
+			} else out.push({ ...row, at: index + shift, base: index });
+		});
+		return out;
+	}
+	/** One gap's rows: its revealed lines from the whole file, and a gap row for each hidden run. */
+	function openGap(gap: ProjectContextGap, ranges: readonly ProjectRange[], full: readonly ProjectDiffRow[] | null) {
+		const out: ProjectShownRow[] = [],
+			parts = gapParts(gap, ranges),
+			last = parts.findLastIndex((part) => !part.shown);
+		parts.forEach((part, index) => {
+			const at = gap.at + part.from;
+			if (!part.shown) {
+				out.push(hiddenRow(gap, part, at, index === last));
+				return;
+			}
+			if (!full) throw new Error("The whole file is needed to show unchanged lines.");
+			for (let i = 0; i < part.count; i++) out.push({ ...full[at + i], at: at + i });
+		});
+		return out;
+	}
+	function hiddenRow(
+		gap: ProjectContextGap,
+		part: { from: number; count: number },
+		at: number,
+		tail: boolean,
+	): ProjectShownRow {
+		return {
+			kind: "gap",
+			old: gap.old + part.from,
+			new: gap.new + part.from,
+			text: "",
+			count: part.count,
+			at,
+			base: gap.row,
+			start: gap.start && part.from === 0,
+			end: gap.end && part.from + part.count === gap.count,
+			tail,
+		};
+	}
+	/**
+	 * The new-side lines one control reveals in a hidden run: 'below' extends the change above it
+	 * downward, 'above' extends the change below it upward, and 'all' shows the run. A run of `step`
+	 * lines or fewer opens whole.
+	 */
+	function revealStep(run: { new?: number; count?: number }, how: "below" | "above" | "all", step = 10): ProjectRange {
+		const first = run.new ?? 0,
+			last = first + (run.count ?? 0) - 1;
+		if (how === "all" || last - first + 1 <= step) return [first, last];
+		return how === "below" ? [first, first + step - 1] : [last - step + 1, last];
+	}
+	/** Every line that a gap of the diff hides. */
+	function allRanges(base: readonly ProjectDiffRow[]): ProjectRange[] {
+		return contextGaps(base).map((gap) => [gap.new, gap.new + gap.count - 1]);
+	}
+	/** The hidden runs of the shown rows, by their first line on each side and their size. */
+	function hiddenRuns(rows: readonly ProjectShownRow[]) {
+		return rows
+			.filter((row) => row.kind === "gap")
+			.map((row) => ({ old: row.old ?? 0, new: row.new ?? 0, count: row.count ?? 0 }));
+	}
+	/** The revealed ranges a file keeps: the saved ones while both of its sides are unchanged, else none. */
+	function keptRanges(saved: ProjectRevealed | undefined, oldDigest: string, newDigest: string): ProjectRange[] {
+		return saved && saved.oldDigest === oldDigest && saved.newDigest === newDigest ? saved.ranges : [];
+	}
+	/**
+	 * The shown row of a line of the whole file: the row itself, or the gap row that hides it, by
+	 * the rows' places in the whole file, which rise in order.
+	 */
+	function shownIndex(rows: readonly ProjectShownRow[], at: number) {
+		let low = 0,
+			high = rows.length - 1;
+		while (low < high) {
+			const mid = (low + high + 1) >> 1;
+			if (rows[mid].at <= at) low = mid;
+			else high = mid - 1;
+		}
+		const row = rows[low];
+		if (!row || row.at > at) return { index: -1, hidden: false };
+		if (row.at === at) return { index: low, hidden: row.kind === "gap" };
+		return row.kind === "gap" && at < row.at + (row.count ?? 0)
+			? { index: low, hidden: true }
+			: { index: -1, hidden: false };
 	}
 	/** The next or previous hunk from a position, by the ordered starts of the hunks; -1 when there is none. */
 	function hunkTarget(tops: number[], position: number, direction: 1 | -1) {
@@ -495,7 +632,14 @@
 		diffTokens,
 		rowNumber,
 		rowSide,
-		gapRows,
+		mergeRanges,
+		contextGaps,
+		contextRows,
+		revealStep,
+		allRanges,
+		hiddenRuns,
+		keptRanges,
+		shownIndex,
 		hunkTarget,
 		findAnchor,
 		diffLines,

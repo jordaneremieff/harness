@@ -17,6 +17,7 @@
 			outdatedSlot = get("#files-outdated"),
 			notices = api.createProjectNotices(get("#files-notices"));
 		const lines = api.createProjectLines(scroller, body);
+		api.projectCopy(body, lines, (index) => texts[index] ?? null);
 		const view: ProjectTreeView = { openFolders: false, toggled: new Set(), collapsed: new Set(), terms: [] };
 		let loading: Promise<void> | null = null,
 			current: ProjectFileReply | null = null,
