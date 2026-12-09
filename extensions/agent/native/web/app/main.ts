@@ -120,56 +120,46 @@ function radios(
 	};
 }
 
-function renderStart(): void {
-	radios(
-		id("start"),
-		START.map((item) => ({ value: item.value, build: (button) => (button.textContent = item.label) })),
-		state.start,
-		"chip",
-		(value) => {
-			state.start = value;
-			renderStart();
-			changed();
-		},
+function options(select: HTMLSelectElement, items: readonly { value: string; label: string }[], current: string): void {
+	select.replaceChildren(
+		...items.map((item) => {
+			const option = el("option", item.label);
+			option.value = item.value;
+			return option;
+		}),
 	);
+	select.value = current;
+}
+
+function renderStart(): void {
+	options(id<HTMLSelectElement>("start"), START, state.start);
 	id("brief").hidden = state.start === "message";
-	id("start-note").textContent = START.find((item) => item.value === state.start)?.note ?? "";
+	id("start-note").textContent =
+		state.start === "message" ? "" : (START.find((item) => item.value === state.start)?.note ?? "");
 }
 
 function presetLine(model: string, level?: string): string {
-	return [model, level].filter(Boolean).join(" · ");
+	return [model.slice(model.indexOf("/") + 1), level].filter(Boolean).join(" · ");
 }
 
 function renderPresets(): void {
 	if (!defaults) return;
 	const fallback = defaults.presets.find((preset) => preset.name === defaults?.preset);
-	const items = [
-		{
-			value: "",
-			title: "Default",
-			detail: fallback
-				? `${fallback.name}: ${presetLine(fallback.model, fallback.thinkingLevel)}`
-				: "The workspace's configured model",
-		},
-		...defaults.presets.map((preset) => ({
-			value: preset.name,
-			title: preset.name,
-			detail: presetLine(preset.model, preset.thinkingLevel),
-		})),
-	];
-	radios(
-		id("presets"),
-		items.map((item) => ({
-			value: item.value,
-			build: (button) => button.append(el("strong", item.title), el("span", item.detail)),
-		})),
+	options(
+		id<HTMLSelectElement>("preset"),
+		[
+			{
+				value: "",
+				label: fallback
+					? `Default: ${fallback.name} (${presetLine(fallback.model, fallback.thinkingLevel)})`
+					: "Default: the workspace's model",
+			},
+			...defaults.presets.map((preset) => ({
+				value: preset.name,
+				label: `${preset.name} (${presetLine(preset.model, preset.thinkingLevel)})`,
+			})),
+		],
 		state.preset,
-		"preset",
-		(value) => {
-			state.preset = value;
-			renderPresets();
-			changed();
-		},
 	);
 }
 
@@ -261,7 +251,7 @@ async function preview(): Promise<void> {
 
 /** A directory or trust problem opens the section that holds those fields. */
 function revealPlace(problem: string | undefined): void {
-	if (problem && /^(Directory|Trust):/u.test(problem)) id<HTMLDetailsElement>("more").open = true;
+	if (problem && /^(Directory|Trust|Handle):/u.test(problem)) id<HTMLDetailsElement>("advanced").open = true;
 }
 
 async function start(): Promise<void> {
@@ -477,7 +467,9 @@ async function init(): Promise<void> {
 	try {
 		const result = (await call("init")) as { defaults: NewAgentDefaults };
 		defaults = result.defaults;
-		id("where").textContent = defaults.cwd;
+		// The folder chip names the folder; its full path is the tooltip and the Directory field.
+		id("where").textContent = defaults.cwd.split("/").filter(Boolean).at(-1) ?? defaults.cwd;
+		id("where").title = defaults.cwd;
 		text("cwd").value = defaults.cwd;
 		renderStart();
 		renderPresets();
@@ -502,6 +494,15 @@ form.addEventListener("input", (event) => {
 		renderModels();
 		return;
 	}
+	changed();
+});
+id<HTMLSelectElement>("start").addEventListener("change", (event) => {
+	state.start = (event.target as HTMLSelectElement).value;
+	renderStart();
+	changed();
+});
+id<HTMLSelectElement>("preset").addEventListener("change", (event) => {
+	state.preset = (event.target as HTMLSelectElement).value;
 	changed();
 });
 id<HTMLSelectElement>("provider").addEventListener("change", (event) => {
@@ -537,7 +538,13 @@ if (check)
 			field.dispatchEvent(new Event("input", { bubbles: true }));
 		},
 		choose(group: "start" | "presets" | "models" | "levels", value: string) {
-			if (group === "models") id<HTMLDetailsElement>("custom").open = true;
+			if (group === "start" || group === "presets") {
+				const select = id<HTMLSelectElement>(group === "start" ? "start" : "preset");
+				select.value = value;
+				select.dispatchEvent(new Event("change", { bubbles: true }));
+				return;
+			}
+			id<HTMLDetailsElement>("advanced").open = true;
 			id(group)
 				.querySelector<HTMLButtonElement>(`[data-value="${CSS.escape(value)}"]`)
 				?.click();

@@ -61,8 +61,10 @@ and copies it to the clipboard in interactive mode; RPC prints without copying.
 ### New agent app
 
 On macOS in a Rex pane, `/agent new` without a task opens the Agent app in a float
-over the tab: a native window with a web page that holds the same options as the
-terminal form below. `/agent new --terminal` opens the terminal form instead, for a
+over the middle of the tab: a native window with a web page that holds the same
+options as the terminal form below. The task, the preset and the start kind are in
+view; Advanced holds the model and reasoning, name, handle and role, directory and
+project trust. `/agent new --terminal` opens the terminal form instead, for a
 client that cannot show the Mac's windows, such as a phone; `/agent new --terminal
 <task>` starts the task as `/agent new <task>` does. Outside Rex, off macOS,
 or while the app is not yet built, `/agent new` opens the terminal form.

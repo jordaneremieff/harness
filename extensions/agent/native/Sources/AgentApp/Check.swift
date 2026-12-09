@@ -29,10 +29,10 @@ enum AgentCheck {
         guard bytes.count <= 262_144, let script = String(data: bytes, encoding: .utf8) else {
             throw AppFailure("Use a UTF-8 script under 256 KiB.")
         }
-        let frame = CGRect(x: 0, y: 0, width: 900, height: 760)
+        let frame = CGRect(x: 0, y: 0, width: 820, height: 600)
         let host = try AgentHost(terminal: nil, backend: launch, checkFrame: frame)
         let page = host.page
-        let window = mount(page, 900)
+        let window = mount(page, 820)
         defer { window.close() }
         host.capture = { [weak page] name in
             guard let page, name.range(of: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", options: .regularExpression) != nil else {
@@ -47,7 +47,7 @@ enum AgentCheck {
         guard let json = result as? String else { throw AppFailure("The check did not return JSON.") }
         try Data((json + "\n").utf8).write(to: directory.appendingPathComponent("result.json"), options: .atomic)
         for theme in ["light", "dark"] {
-            for width in [900, 420] { try await capture(page, window, width, theme, directory) }
+            for (width, height) in [(820, 600), (420, 760)] { try await capture(page, window, width, height, theme, directory) }
         }
     }
 
@@ -56,7 +56,7 @@ enum AgentCheck {
     }
 
     private static func mount(_ page: AgentPage, _ width: Int) -> NSWindow {
-        let frame = NSRect(origin: NSScreen.main?.visibleFrame.origin ?? .zero, size: CGSize(width: width, height: 760))
+        let frame = NSRect(origin: NSScreen.main?.visibleFrame.origin ?? .zero, size: CGSize(width: width, height: 600))
         let window = CheckPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.alphaValue = 0
@@ -93,9 +93,9 @@ enum AgentCheck {
         _ = try await page.view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
     }
 
-    private static func capture(_ page: AgentPage, _ window: NSWindow, _ width: Int, _ theme: String, _ directory: URL) async throws {
+    private static func capture(_ page: AgentPage, _ window: NSWindow, _ width: Int, _ height: Int, _ theme: String, _ directory: URL) async throws {
         window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
-        window.setContentSize(CGSize(width: width, height: 760))
+        window.setContentSize(CGSize(width: width, height: height))
         let script = """
         document.documentElement.dataset.theme = theme;
         const main = document.querySelector('main');

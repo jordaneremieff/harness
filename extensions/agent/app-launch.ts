@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
 const captureProgram = fileURLToPath(new URL("../rex/terminal-origin.ts", import.meta.url));
 const paneProgram = fileURLToPath(new URL("../rex/terminal-pane.ts", import.meta.url));
 const backendProgram = fileURLToPath(new URL("./app-backend.ts", import.meta.url));
-/** The float's place as fractions of the tab: wide enough for two columns, clear of the tab's edges. */
-export const APP_BOUNDS: [number, number, number, number] = [0.08, 0.05, 0.84, 0.9];
+/** The float's place as fractions of the tab: a moderate landscape rectangle in the middle, the tab around it in view. */
+export const APP_BOUNDS: [number, number, number, number] = [0.22, 0.14, 0.56, 0.68];
 
 export type PaneOutcome = "created" | "stale" | "unavailable" | "uncertain";
 export type Helper = (program: string, verb: "capture" | "float", input?: object) => Promise<unknown>;

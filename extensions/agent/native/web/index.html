@@ -16,62 +16,54 @@
   </header>
   <main>
     <form id="form" class="sheet" autocomplete="off" novalidate>
-      <section class="card">
-        <label class="field">
-          <span class="label">What should the agent do?</span>
-          <textarea id="task" rows="5" placeholder="Describe the task in your own words. Leave it empty to create an idle agent." spellcheck="true"></textarea>
-        </label>
-        <div class="field">
-          <span class="label" id="start-label">Start as</span>
-          <div id="start" class="chips" role="radiogroup" aria-labelledby="start-label"></div>
-          <p id="start-note" class="note"></p>
-        </div>
+      <div class="task-card">
+        <textarea id="task" rows="4" aria-label="Task" placeholder="What should the agent do? Leave it empty for an idle agent." spellcheck="true"></textarea>
         <div id="brief" class="brief" hidden>
-          <label class="field"><span class="label">Done when</span><textarea id="endCondition" rows="2" placeholder="How the agent knows the work is finished"></textarea></label>
-          <label class="field"><span class="label">Report</span><textarea id="result" rows="2" placeholder="What the final report contains"></textarea></label>
+          <textarea id="endCondition" rows="1" aria-label="Done when" placeholder="Done when…"></textarea>
+          <textarea id="result" rows="1" aria-label="Report" placeholder="Report back with…"></textarea>
         </div>
-      </section>
+        <div class="task-bar">
+          <label class="pick"><span>Preset</span><select id="preset"></select></label>
+          <label class="pick"><span>As</span><select id="start"></select></label>
+        </div>
+      </div>
+      <p id="start-note" class="note"></p>
+      <p class="runs"><span>Runs as</span> <code id="runs">…</code></p>
 
-      <section class="card">
-        <h2>Model</h2>
-        <div id="presets" class="presets" role="radiogroup" aria-label="Preset"></div>
-        <details id="custom" class="custom">
-          <summary>Choose a model yourself</summary>
-          <div class="model-picker">
-            <div class="row">
-              <label class="field grow"><span class="label">Provider</span><select id="provider"></select></label>
-              <label class="field grow"><span class="label">Find</span><input id="find" type="search" placeholder="opus, gpt, glm…" spellcheck="false"></label>
-            </div>
-            <div id="models" class="models" role="radiogroup" aria-label="Model"></div>
+      <details id="advanced" class="advanced">
+        <summary>Advanced</summary>
+        <div class="group">
+          <h2>Model</h2>
+          <div class="row">
+            <label class="field grow"><span class="label">Provider</span><select id="provider"></select></label>
+            <label class="field grow"><span class="label">Find</span><input id="find" type="search" placeholder="opus, gpt, glm…" spellcheck="false"></label>
           </div>
-        </details>
-        <div class="field">
-          <span class="label" id="level-label">Reasoning</span>
-          <div id="levels" class="chips" role="radiogroup" aria-labelledby="level-label"></div>
+          <div id="models" class="models" role="radiogroup" aria-label="Model"></div>
+          <div class="field">
+            <span class="label" id="level-label">Reasoning</span>
+            <div id="levels" class="chips" role="radiogroup" aria-labelledby="level-label"></div>
+          </div>
         </div>
-        <p class="runs"><span class="label">Runs as</span> <span id="runs">…</span></p>
-      </section>
-
-      <section class="card">
-        <h2>Identity</h2>
-        <div class="row">
-          <label class="field grow"><span class="label">Name</span><input id="name" type="text" placeholder="Optional display name"></label>
-          <label class="field grow"><span class="label">Handle</span><input id="handle" type="text" placeholder="@optional-handle" spellcheck="false"></label>
+        <div class="group">
+          <h2>Identity</h2>
+          <div class="row">
+            <label class="field grow"><span class="label">Name</span><input id="name" type="text" placeholder="Optional"></label>
+            <label class="field grow"><span class="label">Handle</span><input id="handle" type="text" placeholder="@optional" spellcheck="false"></label>
+          </div>
+          <label class="field"><span class="label">Role</span><textarea id="role" rows="2" placeholder="Saved on the agent's profile"></textarea></label>
+          <p class="note">An existing handle is reused with its own settings.</p>
         </div>
-        <p class="note">A handle names a standing agent. An existing handle is reused with its own settings.</p>
-        <label class="field"><span class="label">Role</span><textarea id="role" rows="2" placeholder="Saved on the agent's profile"></textarea></label>
-      </section>
-
-      <details id="more" class="card more">
-        <summary>Directory and trust</summary>
-        <label class="field"><span class="label">Directory</span><input id="cwd" type="text" spellcheck="false"></label>
-        <label class="field"><span class="label">Project files</span>
-          <select id="trust">
-            <option value="ask">Use the saved decision</option>
-            <option value="yes">Trust: load the directory's extensions and settings</option>
-            <option value="no">Do not trust: start without them</option>
-          </select>
-        </label>
+        <div class="group">
+          <h2>Place</h2>
+          <label class="field"><span class="label">Directory</span><input id="cwd" type="text" spellcheck="false"></label>
+          <label class="field"><span class="label">Project files</span>
+            <select id="trust">
+              <option value="ask">Use the saved trust decision</option>
+              <option value="yes">Trust: load the directory's extensions and settings</option>
+              <option value="no">Do not trust: start without them</option>
+            </select>
+          </label>
+        </div>
       </details>
     </form>
 
