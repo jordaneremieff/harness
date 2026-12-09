@@ -650,7 +650,8 @@
 		async function copyLocation() {
 			const result = await selectionAnchor();
 			if (!result || "problem" in result) return ctx.toast(result ? result.problem : "Select code to copy it.");
-			const language = selectedRows()?.surface.language() ?? "";
+			// Rows of both sides are signed rows of a difference, fenced as the message to the agent fences them.
+			const language = result.code.side === "both" ? "diff" : (selectedRows()?.surface.language() ?? "");
 			void ctx.hostCommand("copy", { text: `${model.label(result.code)}\n${fence(result.code.quote, language)}` });
 			ctx.toast("Copied with location");
 		}
