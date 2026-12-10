@@ -258,7 +258,8 @@
   }
   .library-row:hover { background: var(--hover); }
   .library-row[aria-selected="true"] { background: var(--accent-soft); }
-  .library-row[data-tab-active]:not([aria-selected="true"]) { box-shadow: inset 2px 0 0 var(--accent); }
+  .library-row[data-tab-active]:not([aria-selected="true"]) { background: var(--hover); }
+  .library-row[data-tab-active]:not([aria-selected="true"]) .name { color: var(--accent-text); }
   .vlist:focus .library-row[data-active] { box-shadow: inset 0 0 0 1.5px var(--accent); }
   .library-row .tile { margin-top: 0; }
   .library-row[data-kind="published"] .tile { --c: var(--kind-published); }
