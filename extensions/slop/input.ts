@@ -9,7 +9,7 @@ const execFile = promisify(execFileCallback);
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 const inputLimit = 8 * 1024 * 1024;
 export type Collected = { lines: ScopedLine[]; skipped: string[] };
-type DiffRequest = { staged?: true; range?: string; paths?: string[]; kind?: ProseKind };
+type DiffRequest = { staged?: boolean; range?: string; paths?: string[]; kind?: ProseKind };
 
 function decode(bytes: Buffer): string | undefined {
 	try {

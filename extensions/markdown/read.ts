@@ -2,7 +2,20 @@ import { createHash } from "node:crypto";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
 import { ShowRequestSchema, type ShowRequest } from "./pane-state.ts";
-import { arr, bool, compile, int, lit, obj, opt, str, union, unknown, type Static } from "@earendil-works/pi-schema";
+import {
+	arr,
+	bool,
+	compile,
+	int,
+	lit,
+	obj,
+	opt,
+	str,
+	union,
+	unknown,
+	type Schema,
+	type Static,
+} from "@earendil-works/pi-schema";
 import { toolDisplay } from "./display.ts";
 import { coverageText, referenceSummary, ReferenceSummarySchema, type ReferenceSummary } from "./publish.ts";
 import { compareRevisions, ComparisonSchema, comparisonText } from "./revision-comparison.ts";
@@ -67,7 +80,11 @@ export const ReadParameters = obj(
 				description: "Pass nextCursor with the same query, contains and kind, even after an empty page.",
 			}),
 		),
-		kind: opt(union([lit("published"), lit("response"), lit("file")], { description: "Defaults to published." })),
+		kind: opt({
+			type: "string",
+			enum: ["published", "response", "file"],
+			description: "Defaults to published.",
+		} as Schema<"published" | "response" | "file">),
 		proof: opt(ProofParameters),
 		compare: opt(CompareParameters),
 	},

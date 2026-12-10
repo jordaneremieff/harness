@@ -1,4 +1,4 @@
-import { arr, bool, int, nul, num, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema";
+import { arr, bool, int, nul, num, obj, opt, type Schema, str, union } from "@earendil-works/pi-schema";
 import { GRANTS, SCOPES } from "./gws.ts";
 import { external, GoogleError, ok, TextBudget } from "./result.ts";
 import type { ToolSpec } from "./tools.ts";
@@ -126,7 +126,10 @@ export const sheetsTools: ToolSpec[] = [
 			range: Range,
 			limit: opt(int({ minimum: 1, maximum: 100, default: 50 })),
 			cursor: opt(str({ pattern: "^\\d+$", maxLength: 20 })),
-			valueRenderOption: opt(oneOf(["FORMATTED_VALUE", "UNFORMATTED_VALUE", "FORMULA"])),
+			valueRenderOption: opt({
+				type: "string",
+				enum: ["FORMATTED_VALUE", "UNFORMATTED_VALUE", "FORMULA"],
+			} as Schema<"FORMATTED_VALUE" | "UNFORMATTED_VALUE" | "FORMULA">),
 		}),
 		replay: "unsafe",
 		execute: async (value, runtime, signal) =>
@@ -175,8 +178,18 @@ export const sheetsTools: ToolSpec[] = [
 				spreadsheetId: SpreadsheetId,
 				range: Range,
 				values: Values,
-				valueInputOption: opt(oneOf(["RAW", "USER_ENTERED"])),
-				...(item.action === "append" ? { insertDataOption: opt(oneOf(["INSERT_ROWS", "OVERWRITE"])) } : {}),
+				valueInputOption: opt({
+					type: "string",
+					enum: ["RAW", "USER_ENTERED"],
+				} as Schema<"RAW" | "USER_ENTERED">),
+				...(item.action === "append"
+					? {
+							insertDataOption: opt({
+								type: "string",
+								enum: ["INSERT_ROWS", "OVERWRITE"],
+							} as Schema<"INSERT_ROWS" | "OVERWRITE">),
+						}
+					: {}),
 			}),
 			replay: "unsafe",
 			execute: async (value, runtime, signal) =>

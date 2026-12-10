@@ -59,7 +59,7 @@ const StringEnum = <const T extends readonly string[]>(values: T): Schema<T[numb
 	type: "string",
 	enum: [...values],
 });
-const StringLiteral = <const V extends string>(value: V): Schema<V> => ({ type: "string", const: value });
+const StringLiteral = <const V extends string>(value: V): Schema<V> => ({ type: "string", enum: [value] });
 const objectUnion = <S extends readonly Schema[]>(schemas: S): Schema<Static<S[number]>> => ({
 	...union(schemas),
 	type: "object",
@@ -77,7 +77,7 @@ const IndexChoices: Schema<Record<string, string[]>> = {
 	type: "object",
 	patternProperties: { "^(0|[1-9][0-9]*)$": StringList },
 };
-const PushSubcommand: Schema<"push"> = { type: "string", const: "push" };
+const PushSubcommand: Schema<"push"> = { type: "string", enum: ["push"] };
 
 const OperandsSchema = obj(
 	{
@@ -860,7 +860,7 @@ function proposalAdmissionError(value: unknown): string {
 		return "match/predicate/program: add/replace require exactly one authoring form; program requires language=facts/v1";
 	const branch = ProposalVariants.find((entry) => {
 		const fields = entry.properties as Record<string, Schema>;
-		if (fields.operation.const !== value.operation) return false;
+		if ((fields.operation.enum as readonly unknown[] | undefined)?.[0] !== value.operation) return false;
 		if (value.operation === "retire" || value.operation === "disable") return true;
 		if (!(forms[0] in fields)) return false;
 		if ("match" in fields)

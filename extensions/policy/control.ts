@@ -27,7 +27,7 @@ const StringEnum = <const T extends readonly string[]>(values: T): Schema<T[numb
 	type: "string",
 	enum: [...values],
 });
-const StringLiteral = <const V extends string>(value: V): Schema<V> => ({ type: "string", const: value });
+const StringLiteral = <const V extends string>(value: V): Schema<V> => ({ type: "string", enum: [value] });
 const objectUnion = <S extends readonly Schema[]>(schemas: S): Schema<Static<S[number]>> => ({
 	...union(schemas),
 	type: "object",

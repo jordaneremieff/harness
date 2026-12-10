@@ -156,7 +156,7 @@ describe("command-aware proposal admission", () => {
 		for (const operation of ["add", "replace"]) {
 			assert.deepEqual(cli.properties.cli.properties.subcommand, {
 				type: "array",
-				items: { type: "string", const: "push" },
+				items: { type: "string", enum: ["push"] },
 				minItems: 1,
 				maxItems: 1,
 			});

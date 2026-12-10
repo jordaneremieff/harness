@@ -12,6 +12,7 @@ import {
 	obj,
 	oneOf,
 	opt,
+	type Schema,
 	type Static,
 	str,
 	union,
@@ -38,20 +39,16 @@ const Range = obj(
 	{ start: int({ minimum: 0 }), end: int({ minimum: 0 }), expected: str(), replacement: str() },
 	{ open: false },
 );
-const CommentState = oneOf(["open", "closed"]);
+const stringEnum = <const T extends readonly string[]>(
+	values: T,
+	options: { description?: string } = {},
+): Schema<T[number]> => ({ type: "string", enum: [...values], ...options });
+
+const CommentState = stringEnum(["open", "closed"]);
 const CommentId = str({ maxLength: 39 });
 const LiveParameters = obj(
 	{
-		op: union([
-			lit("list"),
-			lit("show"),
-			lit("read"),
-			lit("apply"),
-			lit("claim"),
-			lit("release"),
-			lit("comments"),
-			lit("setComment"),
-		]),
+		op: stringEnum(["list", "show", "read", "apply", "claim", "release", "comments", "setComment"]),
 		handle: opt(str({ minLength: 1, maxLength: 73 })),
 		document: opt(str({ pattern: "^md-[a-f0-9]{20}$" })),
 		revision: opt(int({ minimum: 1 })),

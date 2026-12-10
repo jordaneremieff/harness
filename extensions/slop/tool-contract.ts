@@ -1,8 +1,13 @@
-import { arr, bool, int, lit, obj, opt, str, union, type Static } from "@earendil-works/pi-schema";
+import { arr, bool, int, obj, opt, str, type Schema, type Static } from "@earendil-works/pi-schema";
 import { domains, idPattern, proseKinds, scopes } from "./vocabulary.ts";
 
+const stringEnum = <const T extends readonly string[]>(
+	values: T,
+	options: { description?: string } = {},
+): Schema<T[number]> => ({ type: "string", enum: [...values], ...options });
+
 const Id = str({ pattern: idPattern, maxLength: 128 });
-const scope = union(scopes.map((name) => lit(name)));
+const scope = stringEnum(scopes);
 const nonempty = str({ minLength: 1 });
 const stringList = arr(nonempty, { minItems: 1 });
 const scopesList = arr(scope, { minItems: 1 });
@@ -16,13 +21,10 @@ export const ViewParams = obj({
 export const CheckParams = obj({
 	text: opt(str({ description: "Inline prose, up to 8 MiB. Set exactly one of text, path or diff." })),
 	kind: opt(
-		union(
-			proseKinds.map((name) => lit(name)),
-			{
-				description:
-					"Inline text defaults to reply. Set for unrecognised prose files; omit for code. Diff defaults to all supported additions and range commit messages. Use document for added document lines, or commit for range messages (no paths).",
-			},
-		),
+		stringEnum(proseKinds, {
+			description:
+				"Inline text defaults to reply. Set for unrecognised prose files; omit for code. Diff defaults to all supported additions and range commit messages. Use document for added document lines, or commit for range messages (no paths).",
+		}),
 	),
 	path: opt(
 		str({
@@ -33,7 +35,7 @@ export const CheckParams = obj({
 	diff: opt(
 		obj(
 			{
-				staged: opt(lit(true)),
+				staged: opt(bool({ description: "Check staged index changes versus HEAD." })),
 				range: opt(str({ minLength: 1, description: "Two commit endpoints A..B; omit staged." })),
 				paths: opt(
 					arr(str({ minLength: 1 }), {
@@ -65,7 +67,7 @@ const DetectorParams = obj({
 });
 const saveField = (text: string) => opt(str({ minLength: 1, description: `Required for a new entry: ${text}` }));
 export const RecordParams = obj({
-	action: union([lit("save"), lit("remove"), lit("disable"), lit("enable"), lit("import")]),
+	action: stringEnum(["save", "remove", "disable", "enable", "import"]),
 	id: opt(str({ pattern: idPattern, maxLength: 128, description: "Required except for import." })),
 	ids: opt(
 		arr(Id, {
@@ -73,12 +75,7 @@ export const RecordParams = obj({
 		}),
 	),
 	title: saveField("a short name for the habit itself, not for the topic of the reply."),
-	domain: opt(
-		union(
-			domains.map((name) => lit(name)),
-			{ description: "Required for a new entry." },
-		),
-	),
+	domain: opt(stringEnum(domains, { description: "Required for a new entry." })),
 	applies: opt(
 		arr(scope, {
 			minItems: 1,
@@ -109,7 +106,7 @@ export const RecordParams = obj({
 					minLength: 1,
 					description: "reply, document or commit for prose; file extension for code.",
 				}),
-				verdict: union([lit("slop"), lit("better")]),
+				verdict: stringEnum(["slop", "better"]),
 				text: str(),
 			}),
 			{ description: "Append examples that are not already in the entry." },

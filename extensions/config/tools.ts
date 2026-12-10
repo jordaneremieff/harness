@@ -2,26 +2,30 @@ import {
 	arr,
 	bool,
 	int,
-	lit,
 	map,
 	nullable,
 	obj,
 	opt,
+	type Schema,
 	type Static,
 	str,
-	union,
 	unknown,
 } from "@earendil-works/pi-schema";
 import { type ConfigDisplayDetails, describeConfigEdit, EDIT_TOOL_NAME } from "./display.ts";
 import type { ConfigBackend } from "./operations.ts";
 import type { ApplyState, Change, EditRequest, EditResult, Entry } from "./protocol.ts";
 
+const stringEnum = <const T extends readonly string[]>(
+	values: T,
+	options: { description?: string } = {},
+): Schema<T[number]> => ({ type: "string", enum: [...values], ...options });
+
 const id = str({
 	minLength: 3,
 	maxLength: 4096,
 	description: "ID from config_find, e.g. pi:/compaction/enabled.",
 });
-const scope = union([lit("global"), lit("project"), lit("machine")], {
+const scope = stringEnum(["global", "project", "machine"], {
 	description: "Pi: global (agent directory) or project. Harness: machine or omit.",
 });
 const saved = obj({ present: bool(), value: opt(unknown()) }, { description: "Prior stored value." });
@@ -34,7 +38,7 @@ export const FindParameters = obj(
 				description: "Match every word in IDs, names, sections, descriptions or environment names.",
 			}),
 		),
-		group: opt(union([lit("pi"), lit("harness")])),
+		group: opt(stringEnum(["pi", "harness"])),
 		limit: opt(int({ minimum: 1, maximum: 50 })),
 		offset: opt(int({ minimum: 0, maximum: 100000 })),
 	},
@@ -43,12 +47,12 @@ export const FindParameters = obj(
 export const GetParameters = obj({ ids: arr(id, { minItems: 1, maxItems: 10 }) }, {});
 export const EditParameters = obj(
 	{
-		mode: union([lit("preview"), lit("commit")]),
+		mode: stringEnum(["preview", "commit"]),
 		changes: arr(
 			obj(
 				{
 					id,
-					action: union([lit("set"), lit("unset"), lit("create"), lit("delete")]),
+					action: stringEnum(["set", "unset", "create", "delete"]),
 					scope: opt(scope),
 					value: opt(unknown({ description: "JSON for set or create." })),
 					base: opt(saved),

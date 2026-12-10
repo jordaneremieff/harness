@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
-import { obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
+import { obj, opt, type Schema, type Static, str } from "@earendil-works/pi-schema";
 import { type LaunchResult, launchText } from "./launch.ts";
 import type { AppPaneBuild } from "./native/build.mts";
 
@@ -10,6 +10,11 @@ const PATH_LIMIT = 4096;
 export type AppEntry = { name: string; path: string; bundleIdentifier?: string; running: boolean; browser: boolean };
 type Resolution = { app?: AppEntry; candidates?: AppEntry[] };
 
+const stringEnum = <const T extends readonly string[]>(
+	values: T,
+	options: { description?: string } = {},
+): Schema<T[number]> => ({ type: "string", enum: [...values], ...options });
+
 export const ShowParameters = obj(
 	{
 		app: str({
@@ -18,7 +23,9 @@ export const ShowParameters = obj(
 			description: "Name, bundle identifier, or absolute .app path.",
 		}),
 		action: opt(
-			oneOf(["plan", "launch"], { description: "Launch only when requested. Plan is the default and opens no pane." }),
+			stringEnum(["plan", "launch"], {
+				description: "Launch only when requested. Plan is the default and opens no pane.",
+			}),
 		),
 		url: opt(str({ minLength: 1, maxLength: 2048, description: "HTTP(S) address for a fresh browser window." })),
 		window: opt(str({ minLength: 1, maxLength: 256, description: "Attach to an existing window by title." })),

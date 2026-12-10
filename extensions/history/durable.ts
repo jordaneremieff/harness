@@ -34,7 +34,7 @@ import {
 	toolResult,
 } from "./reading.ts";
 
-const StringLiteral = <const V extends string>(value: V): Schema<V> => ({ type: "string", const: value });
+const StringLiteral = <const V extends string>(value: V): Schema<V> => ({ type: "string", enum: [value] });
 const StringEnum = <const T extends readonly string[]>(values: T, description: string): Schema<T[number]> => ({
 	type: "string",
 	enum: [...values],

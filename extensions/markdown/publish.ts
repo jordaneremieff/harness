@@ -5,7 +5,20 @@ import { isDeepStrictEqual } from "node:util";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
-import { arr, bool, compile, int, lit, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
+import {
+	arr,
+	bool,
+	compile,
+	int,
+	lit,
+	num,
+	obj,
+	opt,
+	type Schema,
+	type Static,
+	str,
+	union,
+} from "@earendil-works/pi-schema";
 import { buildBrief, formatBrief, type WritingBrief } from "./brief.ts";
 import { type BriefBuilder, makeBrief, nativeBrief, ordinaryBriefMessages, WritingBriefSchema } from "./brief-tool.ts";
 import { describeRules, RULE_IDS } from "./check-rules.ts";
@@ -46,9 +59,11 @@ export const PublishParameters = obj(
 		file: opt(
 			str({ minLength: 1, description: "Path to a UTF-8 file, absolute or relative to the working directory." }),
 		),
-		response: opt(
-			lit("previous", { description: "Newest assistant response with text before the latest user message." }),
-		),
+		response: opt({
+			type: "string",
+			enum: ["previous"],
+			description: "Newest assistant response with text before the latest user message.",
+		} as Schema<"previous">),
 		document: opt(str()),
 		expectedRevision: opt(int({ minimum: 1 })),
 		edits: opt(SavedEdits),

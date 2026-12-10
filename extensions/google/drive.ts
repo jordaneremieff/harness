@@ -1,5 +1,5 @@
 import { extname, join } from "node:path";
-import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, obj, opt, type Schema, str } from "@earendil-works/pi-schema";
 import {
 	ATTACHMENT_MAX_BYTES,
 	checkNewDestination,
@@ -370,8 +370,12 @@ export const driveTools: ToolSpec[] = [
 		description: "Create one Drive sharing permission with explicit notification control.",
 		parameters: obj({
 			fileId: FileId,
-			type: oneOf(["user", "group", "domain", "anyone"]),
-			role: oneOf(["reader", "commenter", "writer", "organizer"]),
+			type: { type: "string", enum: ["user", "group", "domain", "anyone"] } as Schema<
+				"user" | "group" | "domain" | "anyone"
+			>,
+			role: { type: "string", enum: ["reader", "commenter", "writer", "organizer"] } as Schema<
+				"reader" | "commenter" | "writer" | "organizer"
+			>,
 			emailAddress: opt(str({ minLength: 3, maxLength: 320 })),
 			domain: opt(str({ minLength: 1, maxLength: 320 })),
 			sendNotificationEmail: opt(bool({ default: false })),

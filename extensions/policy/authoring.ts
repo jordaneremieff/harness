@@ -25,7 +25,7 @@ const AUTHORING_LIMITS = {
 	guideBytes: 24576,
 	outputBytes: 24576,
 };
-const StringLiteral = <const V extends string>(value: V): Schema<V> => ({ type: "string", const: value });
+const StringLiteral = <const V extends string>(value: V): Schema<V> => ({ type: "string", enum: [value] });
 const objectUnion = <S extends readonly Schema[]>(schemas: S): Schema<Static<S[number]>> => ({
 	...union(schemas),
 	type: "object",

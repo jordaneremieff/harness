@@ -68,6 +68,21 @@ function tupleSchemaIssues(name: string, parameters: unknown): string[] {
 	return issues;
 }
 
+function visitPortableSchema(name: string, schema: unknown, path: string, issues: string[]): void {
+	if (!schemaObject(schema)) return;
+	if (Object.hasOwn(schema, "const"))
+		issues.push(`${name} ${path}["const"]: bare const breaks providers that drop const (use typed enum or boolean)`);
+	if (Object.hasOwn(schema, "enum") && typeof schema.type !== "string")
+		issues.push(`${name} ${path}["enum"]: untyped enum omits JSON Schema type`);
+	for (const [child, childPath] of schemaEntries(schema, path)) visitPortableSchema(name, child, childPath, issues);
+}
+
+function portableSchemaIssues(name: string, parameters: unknown): string[] {
+	const issues: string[] = [];
+	visitPortableSchema(name, JSON.parse(JSON.stringify(parameters)), "$", issues);
+	return issues;
+}
+
 test("loads exactly the requested entrypoints from isolated discovery directories", async (t) => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "pi-load-isolation-")));
 	t.after(() => rm(root, { recursive: true, force: true }));
@@ -231,6 +246,22 @@ test("serialized package registrations and built-in schemas exclude tuple notati
 	);
 	assert.deepEqual(
 		tools.flatMap((tool) => tupleSchemaIssues(tool.name, tool.parameters)),
+		[],
+	);
+	assert.deepEqual(
+		registered.flatMap((tool) => portableSchemaIssues(tool.name, tool.parameters)),
+		[],
+	);
+});
+
+test("portable schema inspection catches bare const and untyped enum while allowing typed enums", () => {
+	assert.equal(portableSchemaIssues("sample", { type: "object", properties: { a: { const: "x" } } }).length, 1);
+	assert.equal(portableSchemaIssues("sample", { type: "object", properties: { a: { enum: ["x", "y"] } } }).length, 1);
+	assert.deepEqual(
+		portableSchemaIssues("sample", {
+			type: "object",
+			properties: { a: { type: "string", enum: ["x", "y"] }, b: { type: "boolean" } },
+		}),
 		[],
 	);
 });

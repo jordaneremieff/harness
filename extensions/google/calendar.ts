@@ -1,11 +1,16 @@
-import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, obj, opt, type Schema, str } from "@earendil-works/pi-schema";
 import { SCOPES } from "./gws.ts";
 import { external, GoogleError, ok, TextBudget } from "./result.ts";
 import type { ToolSpec } from "./tools.ts";
 
+const stringEnum = <const T extends readonly string[]>(values: T): Schema<T[number]> => ({
+	type: "string",
+	enum: [...values],
+});
+
 const CalendarId = opt(str({ minLength: 1, maxLength: 1024, default: "primary" }));
 const EventId = str({ minLength: 1, maxLength: 1024 });
-const SendUpdates = opt(oneOf(["none", "externalOnly", "all"]));
+const SendUpdates = opt(stringEnum(["none", "externalOnly", "all"]));
 const DateTime = obj({
 	dateTime: opt(str({ minLength: 1, maxLength: 100 })),
 	date: opt(str({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" })),
@@ -15,7 +20,7 @@ const Attendee = obj({
 	email: str({ minLength: 3, maxLength: 320 }),
 	displayName: opt(str({ maxLength: 1024 })),
 	optional: opt(bool()),
-	responseStatus: opt(oneOf(["needsAction", "declined", "tentative", "accepted"])),
+	responseStatus: opt(stringEnum(["needsAction", "declined", "tentative", "accepted"])),
 });
 const EventFields = {
 	summary: opt(str({ maxLength: 4096 })),
@@ -135,7 +140,7 @@ export const calendarTools: ToolSpec[] = [
 			query: opt(str({ maxLength: 4096 })),
 			limit: opt(int({ minimum: 1, maximum: 50, default: 20 })),
 			cursor: opt(str({ minLength: 1, maxLength: 4096 })),
-			orderBy: opt(oneOf(["startTime", "updated"])),
+			orderBy: opt(stringEnum(["startTime", "updated"])),
 		}),
 		replay: "unsafe",
 		execute: async (value, runtime, signal) =>
@@ -306,8 +311,8 @@ export const calendarTools: ToolSpec[] = [
 		description: "Create one calendar access rule with notifications off by default.",
 		parameters: obj({
 			calendarId: CalendarId,
-			role: oneOf(["none", "freeBusyReader", "reader", "writer", "owner"]),
-			scopeType: oneOf(["default", "user", "group", "domain"]),
+			role: stringEnum(["none", "freeBusyReader", "reader", "writer", "owner"]),
+			scopeType: stringEnum(["default", "user", "group", "domain"]),
 			scopeValue: opt(str({ minLength: 1, maxLength: 1024 })),
 			sendNotifications: opt(bool({ default: false })),
 		}),
