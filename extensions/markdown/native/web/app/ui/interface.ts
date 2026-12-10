@@ -674,6 +674,8 @@
 		function dispatchKeyCommand(event: KeyboardEvent, isEmpty: boolean) {
 			const target = event.target as HTMLElement | null,
 				input = !target?.closest('[data-role="source-input"]') && !!target?.closest("input,textarea,select");
+			if (event.key === "Escape" && target instanceof HTMLInputElement && target.value && target.closest("#explorer"))
+				return false;
 			const found = api.uiLogic.keyCommand(event, { input });
 			if (!found || (isEmpty && !EMPTY_COMMANDS.has(found.name))) return false;
 			command(found.name, found.args);

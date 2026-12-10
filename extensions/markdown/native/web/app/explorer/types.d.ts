@@ -69,6 +69,7 @@ declare global {
 		refresh(force?: boolean): Promise<void>;
 		checkToken(): Promise<void>;
 		reset(): void;
+		setCompare(next: ProjectCompare): void;
 		setActive(tab: PaneTabPayload | undefined): void;
 		changedPaths(): Set<string>;
 		resolvedCompare(): ProjectCompare | null;

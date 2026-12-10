@@ -528,15 +528,15 @@ final class PaneContainer: NSView {
         let resolvedCompare = await session.projects.resolveCompare(compare, root: canonicalRoot)
         let subject = TabSubject.comparison(root: canonicalRoot, compare: resolvedCompare)
         let existingTab = session.findTab(matching: subject)
-        let title = PaneTab.comparisonTitle(resolvedCompare)
+        let title = PaneTab.comparisonTitle(compare)
         // Changes rows always open comparison tabs as ordinary tabs.
         let outcome = session.openTab(subject: subject, kind: "comparison", title: title,
                                       dirty: false, preview: false, id: existingTab?.id ?? UUID(),
-                                      shownPath: path ?? existingTab?.shownPath)
+                                      shownPath: path ?? existingTab?.shownPath, displayCompare: compare)
         showProjectPage()
         broadcastPane()
         let projectSubject = ProjectSubject(root: canonicalRoot, view: .changes, path: path ?? existingTab?.shownPath,
-                                            line: nil, compare: resolvedCompare, compareDefault: compareDefault)
+                                            line: nil, compare: compare, compareDefault: compareDefault)
         let accepted = await project.show(projectSubject)
         if accepted {
             var view = project.view
@@ -620,7 +620,8 @@ final class PaneContainer: NSView {
         case .comparison(let root, let compare):
             showProjectPage()
             broadcastPane()
-            let subject = ProjectSubject(root: root, view: .changes, path: tab.shownPath, line: nil, compare: compare, compareDefault: false)
+            let subject = ProjectSubject(root: root, view: .changes, path: tab.shownPath, line: nil,
+                                         compare: tab.displayCompare ?? compare, compareDefault: false)
             if await project.show(subject) {
                 var view = project.view
                 view?.root = session.root.path
@@ -783,9 +784,15 @@ final class PaneContainer: NSView {
                 }
             }
         case "explorerOpenChange":
-            guard let compare = ProjectCompare(json: args["compare"]),
-                  let path = args["path"] as? String, ProjectPath.isValid(path) else {
+            guard let compare = ProjectCompare(json: args["compare"]) else {
                 throw ProjectService.ServiceError("Invalid change arguments.")
+            }
+            var path: String?
+            if let value = args["path"] {
+                guard let text = value as? String, ProjectPath.isValid(text) else {
+                    throw ProjectService.ServiceError("Invalid change arguments.")
+                }
+                path = text
             }
             guard await openComparisonTab(root: session.root.path, compare: compare, path: path) else {
                 throw ProjectService.ServiceError("The comparison could not be opened.")
@@ -891,7 +898,7 @@ final class PaneContainer: NSView {
 
     private func liveBusyReason(_ workspace: EditorWorkspace) -> String? {
         if workspace.pageHeld != nil { return "A passage is open for writing." }
-        if !showingProject, !workspace.isEmptyPane, document.model.showingSource, document.model.lock == .writing {
+        if !showingProject, !workspace.isEmptyPane, document.model.lock == .writing {
             return "The active page is open for writing in Source."
         }
         if workspace.pageBusy || workspace.pageChangeInProgress || workspace.liveApplyInProgress || workspace.pickingImages

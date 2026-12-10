@@ -701,6 +701,7 @@
 			if (app) app.dataset.surface = "source";
 			install();
 			controller.setLock("writing");
+			controller.state({ overlay: "source" });
 			input.focus({ preventScroll: true });
 			follow();
 			report();
@@ -720,7 +721,7 @@
 			controller.setLock("reading");
 			controller.hold(null);
 			controller.emit("selection", null);
-			controller.state({ hasSelection: false, selection: undefined });
+			controller.state({ overlay: null, hasSelection: false, selection: undefined });
 			return true;
 		}
 		// The scroll that brings a rectangle into view: to the top edge, to the centre, or by need.

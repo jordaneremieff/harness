@@ -372,11 +372,17 @@
 
 		function choose(next: ProjectCompare) {
 			menu.hidePopover();
-			loading = load(next, true).catch((error) => {
-				loading = null;
-				note.hidden = false;
-				note.textContent = `The comparison failed: ${message(error)}`;
-			});
+			loading = load(next, true)
+				.then(() => {
+					const tree = filesTree.tree;
+					const first = tree ? model.fileOrder(tree, [])[0] : files[0]?.path;
+					void ctx.hostCommand("explorerOpenChange", { compare: next, ...(first ? { path: first } : {}) });
+				})
+				.catch((error) => {
+					loading = null;
+					note.hidden = false;
+					note.textContent = `The comparison failed: ${message(error)}`;
+				});
 		}
 
 		function backItem() {
@@ -514,6 +520,16 @@
 				note.textContent = "";
 				drawPick();
 			},
+			setCompare(next) {
+				if (hasCompare && model.sameCompare(next, compare) && loading) return;
+				compare = next;
+				hasCompare = true;
+				loading = load(next, false).catch((error) => {
+					loading = null;
+					note.hidden = false;
+					note.textContent = `The comparison failed: ${message(error)}`;
+				});
+			},
 			setActive(tab) {
 				const matches =
 					tab?.kind === "comparison" &&
@@ -555,7 +571,8 @@
 				}
 			},
 			focusList() {
-				void ensure();
+				void ensure().then(() => filesTree.redraw());
+				filesTree.redraw();
 				listBox.focus();
 			},
 			focusFilter(text) {

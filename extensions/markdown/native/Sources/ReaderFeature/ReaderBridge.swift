@@ -698,7 +698,9 @@ public enum ReaderBridgeCodec {
         case "explorerOpenChange":
             try BridgeField.keys(args, allowed: ["compare", "path"])
             guard ProjectCompare(json: args["compare"]) != nil else { throw ReaderBridgeError.invalid("compare") }
-            guard ProjectPath.isValid(try BridgeField.string(args, "path", limit: 4096)) else { throw ReaderBridgeError.invalid("path") }
+            if args["path"] != nil {
+                guard ProjectPath.isValid(try BridgeField.string(args, "path", limit: 4096)) else { throw ReaderBridgeError.invalid("path") }
+            }
         case "explorerOpenLibrary":
             try BridgeField.keys(args, allowed: ["ref", "preview"])
             _ = try BridgeField.string(args, "ref", limit: 8192)

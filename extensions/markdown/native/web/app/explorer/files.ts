@@ -179,7 +179,8 @@
 				syncLoaded(next.loaded);
 			},
 			focusList() {
-				void ensure();
+				void ensure().then(() => tree.redraw());
+				tree.redraw();
 				treeBox.focus();
 			},
 			focusFilter(text) {

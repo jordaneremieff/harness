@@ -87,6 +87,8 @@ struct PaneTab: Identifiable, Equatable, Sendable {
     var preview: Bool
     /// For comparison tabs, the currently displayed file path inside the comparison.
     var shownPath: String?
+    /// For comparison tabs, the typed comparison name shown in the place line and picker.
+    var displayCompare: ProjectCompare?
     /// For code tabs, the requested target line number.
     var line: Int?
 
@@ -182,13 +184,15 @@ final class PaneSession {
     /// the active tab. An ordinary open always inserts right of the active tab.
     @discardableResult
     func openTab(subject: TabSubject, kind: String, title: String, dirty: Bool = false, preview isPreview: Bool,
-                 id: UUID = UUID(), shownPath: String? = nil, line: Int? = nil) -> OpenOutcome {
+                 id: UUID = UUID(), shownPath: String? = nil, line: Int? = nil,
+                 displayCompare: ProjectCompare? = nil) -> OpenOutcome {
         if let index = tabs.firstIndex(where: { $0.subject.matchesIdentity(subject) }) {
             // Stored pin changes update the existing tab in place (pinning stops following;
             // unpinning makes it follow again).
             if case .stored = subject { tabs[index].subject = subject }
             if let shownPath { tabs[index].shownPath = shownPath }
             if let line { tabs[index].line = line }
+            if let displayCompare { tabs[index].displayCompare = displayCompare; tabs[index].title = title }
             if !isPreview, tabs[index].preview {
                 tabs[index].preview = false
                 if preview == tabs[index].id { preview = nil }
@@ -197,7 +201,7 @@ final class PaneSession {
             return OpenOutcome(tab: tabs[index], replacedPreview: nil, existed: true)
         }
         let next = PaneTab(id: id, subject: subject, kind: kind, title: title, dirty: dirty,
-                           preview: isPreview, shownPath: shownPath, line: line)
+                           preview: isPreview, shownPath: shownPath, displayCompare: displayCompare, line: line)
         if isPreview, let previewId = preview, let index = tabs.firstIndex(where: { $0.id == previewId }) {
             let replaced = tabs[index]
             tabs[index] = next

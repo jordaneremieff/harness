@@ -153,8 +153,17 @@
 			return true;
 		}
 
+		function redrawActiveSection() {
+			const section = shownSection();
+			if (section === "files") files.redraw();
+			else if (section === "changes") changes.redraw();
+		}
+
 		function openDrawer() {
 			app.dataset.drawer = "open";
+			applySectionDOM();
+			loadSection(shownSection());
+			redrawActiveSection();
 			focusActiveList();
 		}
 
@@ -194,6 +203,7 @@
 			}
 			applySectionDOM();
 			loadSection(shownSection());
+			redrawActiveSection();
 			focusActiveList();
 			sendMirror();
 		}

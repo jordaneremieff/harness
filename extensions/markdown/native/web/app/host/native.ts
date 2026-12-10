@@ -573,7 +573,7 @@
 		explorerOpenChange: (a) => {
 			keys(a, ["compare", "path"]);
 			projectCompare(a.compare);
-			ensure(relativePath(a.path));
+			ensure(optional(a.path, relativePath));
 		},
 		explorerOpenLibrary: (a) => {
 			keys(a, ["ref", "preview"]);

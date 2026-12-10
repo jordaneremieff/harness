@@ -437,7 +437,11 @@
 			const shown =
 				next.view === "files"
 					? files.show(next.path, next.line)
-					: changes.show(next.compare ?? { kind: "uncommitted" }, next.path);
+					: (() => {
+							const targetCompare = next.compare ?? { kind: "uncommitted" };
+							explorer.changes.setCompare(targetCompare);
+							return changes.show(targetCompare, next.path);
+						})();
 			void shown.then(() => restoreTabScroll(tabId, hasLine)).catch((error) => toast(message(error)));
 		}
 		function receiveProject(message: ProjectInfo) {
