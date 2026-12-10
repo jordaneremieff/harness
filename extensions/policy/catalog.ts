@@ -30,9 +30,18 @@ function policy(id: string, purpose: string, note: string, program: FactsProgram
 	});
 }
 const commandPurpose: Record<string, string> = {
+	routing: "Use an appropriate reader or direct command input for the requested information.",
 	form: "Use purpose-built commands and explicit traversal scope.",
 	bounds: "Keep discovery and text output within explicit limits.",
 };
+
+const READER_RULES = new Set([
+	"routing.cat-read",
+	"routing.sed-slice",
+	"routing.head-slice",
+	"routing.tail-slice",
+	"routing.inline-script-read",
+]);
 
 const PRECALL_BLOCKS = new Set([
 	"form.find-discovery",
@@ -51,6 +60,9 @@ export const PACKAGE_CATALOG: PackageDefinitionRow[] = [
 			purpose: commandPurpose[rule.id.split(".")[0]],
 			authority: "steer-or-block",
 			matcher: { kind: "code", key: rule.key },
+			...(READER_RULES.has(rule.id)
+				? { applicability: { op: "eq" as const, path: ["context", "tools", "read", "active"], value: true } }
+				: {}),
 			effect: PRECALL_BLOCKS.has(rule.id) ? "block" : "steer",
 			note: rule.note,
 		}),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { classify } from "./classify.ts";
 import { parseStatements } from "./shell.ts";
-import { RULES } from "./shell-rules.ts";
+import { predicateSuggestions, RULES } from "./shell-rules.ts";
 
 const bash = (command: string) => classify("bash", { command });
 
@@ -33,6 +33,42 @@ describe("qualified output guidance", () => {
 	});
 });
 
+describe("certain slice suggestions", () => {
+	it("omits mixed modes, repeated counts and uncertain paths", () => {
+		for (const command of [
+			"head -n 2 -c 7 notes.md",
+			"head -n 2 -n 7 notes.md",
+			"head notes.md -n 2",
+			"head -n 2 -- @notes.md",
+			"head -n 2 -- '*.md'",
+			"head -n 2 -- '~/notes.md'",
+		]) {
+			const stage = parseStatements(command)[0][0];
+			assert.deepEqual(predicateSuggestions("routing.head-slice", stage), [], command);
+		}
+	});
+	it("omits every sed form outside one plain script and one file", () => {
+		for (const command of [
+			"sed -n '3p' -- notes.md",
+			"sed -n '3p' --",
+			"sed -n -- '3p' notes.md",
+			"sed -n -- '3p' -notes.md",
+			"sed -n -e '3p' notes.md",
+			"sed -n -e '3p' 1,2p",
+			"sed -n -e '3p' -- -notes.md",
+			"sed -n -e '3p' -e '7p' notes.md",
+			"sed -n '3p' a.md b.md",
+			"sed -n -n '3p' notes.md",
+			"sed -n '3p' -e '7p' notes.md",
+			"sed -n '3, 7p' notes.md",
+			"sed -n '3p' -notes.md",
+		]) {
+			const stage = parseStatements(command)[0][0];
+			assert.deepEqual(predicateSuggestions("routing.sed-slice", stage), [], command);
+		}
+	});
+});
+
 describe("rule set", () => {
 	it("declares unique ids", () => {
 		assert.equal(new Set(RULES.map((rule) => rule.id)).size, RULES.length);
@@ -45,7 +81,114 @@ describe("rule set", () => {
 	});
 });
 
-describe("form rules", () => {});
+describe("routing rules", () => {
+	it("flags a one-file cat read and a cat pipe", () => {
+		assert.deepEqual(bash("cat README.md"), ["routing.cat-read"]);
+		assert.deepEqual(bash("cat notes.md 2>/dev/null"), ["routing.cat-read"]);
+		assert.deepEqual(bash("cat file 2>&1"), ["routing.cat-read"]);
+		assert.deepEqual(bash("cat data.json | jq .name"), ["routing.cat-pipe"]);
+	});
+
+	it("does not flag a heredoc, stdin cat, or redirected join", () => {
+		assert.deepEqual(bash("cat <<'EOF'\nbody\nEOF"), []);
+		assert.deepEqual(bash("cat < input.txt"), []);
+		assert.deepEqual(bash("cat a b > combined.txt"), []);
+		assert.deepEqual(bash("cat hash-a.txt hash-b.txt | shasum -a 256"), []);
+		assert.deepEqual(bash("cat -n data.txt | wc -c"), []);
+		assert.deepEqual(bash("cat -s data.txt"), []);
+		assert.deepEqual(bash("cat -"), []);
+	});
+
+	it("flags file slices but not pipeline slices", () => {
+		assert.deepEqual(bash("sed -n '1,40p' src/index.ts"), ["routing.sed-slice"]);
+		assert.deepEqual(bash("head -50 src/index.ts"), ["routing.head-slice"]);
+		assert.deepEqual(bash("ghead -50 src/index.ts"), ["routing.head-slice"]);
+		assert.deepEqual(bash("head -50 src/index.ts 2>/dev/null"), ["routing.head-slice"]);
+		assert.deepEqual(bash("sed -n '1,40p' src/index.ts 2>/dev/null"), ["routing.sed-slice"]);
+		assert.deepEqual(bash("tail -n +100 system.log"), ["routing.tail-slice"]);
+		assert.deepEqual(bash("tail +100 system.log"), ["routing.tail-slice"]);
+		assert.deepEqual(bash("rg -n x src/ | sed -n '1,5p' 2>/dev/null"), []);
+	});
+
+	it("permits the slices the read tool cannot give", () => {
+		assert.deepEqual(bash("tail -100 system.log"), []);
+		assert.deepEqual(bash("tail -n 20 system.log"), []);
+		assert.deepEqual(bash("tail -c 12000 system.log"), []);
+		assert.deepEqual(bash("tail system.log"), []);
+		assert.deepEqual(bash("head -c 12000 src/index.ts"), []);
+		assert.deepEqual(bash("head -n -5 src/index.ts"), []);
+	});
+
+	it("flags an inline script that reads a file", () => {
+		assert.deepEqual(bash("python3 -c \"print(open('/var/data/a').read())\""), ["routing.inline-script-read"]);
+		assert.deepEqual(bash('node -e "console.log(1+1)"'), []);
+		assert.deepEqual(bash('node -e \'console.log(require("fs").readFileSync("a.txt", "utf8"))\''), [
+			"routing.inline-script-read",
+		]);
+	});
+
+	it("permits an inline script that processes data instead of reading a file", () => {
+		assert.deepEqual(bash("python3 -c \"import json; print(len(json.load(open('a.json'))))\""), []);
+		assert.deepEqual(
+			bash('node -e \'console.log(JSON.parse(require("node:fs").readFileSync("data.json","utf8")).items.length)\''),
+			[],
+		);
+		assert.deepEqual(bash('node -e \'console.log(require("fs").readFileSync("a.txt","utf8").length)\''), []);
+		assert.deepEqual(bash("python3 -c \"print(len(open('a.json').read()))\""), []);
+		assert.deepEqual(bash("python3 -c 'for line in open(\"a.csv\"): print(line)'"), []);
+		assert.deepEqual(bash(`python3 -c 'with open("a.csv") as f:\n    print(f.read())'`), []);
+		assert.deepEqual(bash(`python3 -c '${`print(open("a").read())\n`.repeat(3)}'`), []);
+		assert.deepEqual(bash(`python3 -c "print(open('${"a".repeat(200)}').read())"`), []);
+	});
+
+	it("flags grep filtering piped output but not a quiet predicate", () => {
+		assert.deepEqual(bash("git config -l | grep hook"), ["routing.grep-pipe"]);
+		assert.deepEqual(bash("git status --porcelain | grep -q ."), []);
+	});
+});
+
+describe("form rules", () => {
+	it("flags grep against files in positional and option forms", () => {
+		assert.deepEqual(bash("grep -n pattern src/index.ts"), ["form.grep-file"]);
+		assert.deepEqual(bash("grep -e pattern src/index.ts"), ["form.grep-file"]);
+		assert.deepEqual(bash("grep -f patterns.txt src/index.ts"), ["form.grep-file"]);
+	});
+
+	it("flags the named discovery and traversal forms", () => {
+		assert.deepEqual(bash("find src -name '*.ts'"), ["form.find-discovery", "bounds.find-output-uncapped"]);
+		assert.deepEqual(bash("ls -R extensions"), ["form.ls-recursive", "bounds.ls-recursive-uncapped"]);
+		assert.deepEqual(bash("du -sh dist"), []);
+		assert.deepEqual(bash("du -sh dist | head -n 50"), []);
+		assert.deepEqual(bash("du -sh ."), ["form.du-traversal"]);
+		assert.deepEqual(bash("du -sh / | head -n 50"), ["form.du-traversal"]);
+		assert.deepEqual(bash("du dist"), ["bounds.du-uncapped"]);
+	});
+
+	it("flags whole-environment filtering", () => {
+		assert.deepEqual(bash("env | grep -i path"), ["routing.grep-pipe", "form.env-grep"]);
+		assert.deepEqual(bash("env FOO=1 | grep x"), ["routing.grep-pipe", "form.env-grep"]);
+		assert.deepEqual(bash("env -u FOO | grep PATH"), ["routing.grep-pipe", "form.env-grep"]);
+		assert.deepEqual(bash("env --help | grep PATH"), ["routing.grep-pipe"]);
+		assert.deepEqual(bash("env -S 'printf PATH' | grep PATH"), ["routing.grep-pipe"]);
+		assert.deepEqual(bash("printenv | rg PATH"), ["form.env-grep"]);
+	});
+
+	it("leaves a bounded pattern over printenv output clean", () => {
+		assert.deepEqual(bash("printenv | rg '^PATH$'"), ["form.env-grep"]);
+		assert.deepEqual(bash("printenv | rg -v KEY"), []);
+		assert.deepEqual(bash("printenv | rg '^PI_' | rg -v 'KEY|TOKEN|SECRET' | head -20"), []);
+		assert.deepEqual(bash("env | rg '^PI_'"), []);
+		assert.deepEqual(bash("env | rg -v KEY"), []);
+		assert.deepEqual(bash("env | rg 'PATH|HOME'"), []);
+		assert.deepEqual(bash("env | rg '^PATH$'"), ["form.env-grep"]);
+	});
+
+	it("classifies commands behind transparent prefixes and shell keywords", () => {
+		assert.deepEqual(bash("sudo find / -name core"), ["form.find-discovery", "bounds.find-output-uncapped"]);
+		assert.deepEqual(bash("command cat notes.md"), ["routing.cat-read"]);
+		assert.deepEqual(bash("if grep -q TODO file; then cat file; fi"), ["routing.cat-read", "form.grep-file"]);
+	});
+});
 
 describe("bounds rules", () => {
 	it("treats a streaming head and find -quit as producer caps", () => {
@@ -66,6 +209,7 @@ describe("bounds rules", () => {
 			"bounds.false-cap",
 		]);
 		assert.deepEqual(bash("find . | grep -c ts | head -1"), [
+			"routing.grep-pipe",
 			"form.find-discovery",
 			"bounds.find-output-uncapped",
 			"bounds.false-cap",
@@ -106,8 +250,8 @@ describe("bounds rules", () => {
 	});
 
 	it("applies output bounds to recursive grep, recursive ls, and du", () => {
-		assert.deepEqual(bash("grep -rn pattern ."), ["bounds.grep-recursive-uncapped"]);
-		assert.deepEqual(bash("grep -rn pattern . | head -10"), []);
+		assert.deepEqual(bash("grep -rn pattern ."), ["form.grep-file", "bounds.grep-recursive-uncapped"]);
+		assert.deepEqual(bash("grep -rn pattern . | head -10"), ["form.grep-file"]);
 		assert.deepEqual(bash("ls -R / | head -5"), ["form.ls-recursive"]);
 		assert.deepEqual(bash("du -sh x | sort | head -5"), []);
 		assert.deepEqual(bash("du x | sort | head -5"), ["bounds.du-uncapped", "bounds.false-cap"]);
@@ -240,17 +384,28 @@ describe("bounds rules", () => {
 
 describe("classification across shell structure", () => {
 	it("collects and deduplicates classes from every statement", () => {
-		assert.deepEqual(bash("cat a.txt && ls -R ."), ["form.ls-recursive", "bounds.ls-recursive-uncapped"]);
-		assert.deepEqual(bash("cat a.txt; cat b.txt"), []);
+		assert.deepEqual(bash("cat a.txt && ls -R ."), [
+			"routing.cat-read",
+			"form.ls-recursive",
+			"bounds.ls-recursive-uncapped",
+		]);
+		assert.deepEqual(bash("cat a.txt; cat b.txt"), ["routing.cat-read"]);
 	});
 
 	it("classifies nested substitutions without contaminating the parent pipeline", () => {
 		assert.deepEqual(bash("echo $(( cat n ))"), []);
-		assert.deepEqual(bash("echo $(( $(cat n) + 1 ))"), []);
+		assert.deepEqual(bash("echo $(( $(cat n) + 1 ))"), ["routing.cat-read"]);
 		const parameterExpansion = ["$", "{var/)/x}"].join("");
-		assert.deepEqual(bash(`echo $(echo ${parameterExpansion}); cat notes.md`), []);
-		assert.deepEqual(bash('jq . <<< "$(cat f.json)"\ngrep -rn secret .'), ["bounds.grep-recursive-uncapped"]);
-		assert.deepEqual(bash("find . | grep -vf <(git ls-files | sort) | head -5"), ["form.find-discovery"]);
+		assert.deepEqual(bash(`echo $(echo ${parameterExpansion}); cat notes.md`), ["routing.cat-read"]);
+		assert.deepEqual(bash('jq . <<< "$(cat f.json)"\ngrep -rn secret .'), [
+			"routing.cat-read",
+			"form.grep-file",
+			"bounds.grep-recursive-uncapped",
+		]);
+		assert.deepEqual(bash("find . | grep -vf <(git ls-files | sort) | head -5"), [
+			"routing.grep-pipe",
+			"form.find-discovery",
+		]);
 	});
 });
 

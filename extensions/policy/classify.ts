@@ -15,6 +15,7 @@ import {
 	type CodeMatcher,
 	captureShell,
 	codeMatcherStageEligible,
+	predicateSuggestions,
 	redactShell,
 	resolveCodeMatcher,
 } from "./shell-rules.ts";
@@ -217,6 +218,7 @@ export function evaluateCommandRecords(
 	const parsed = parseShellEvidence(captured);
 	const statements = parsed.statements;
 	// Compound commands do not establish the reader's working directory.
+	const suggest = parsed.complete && statements.length === 1 && statements[0].length === 1;
 	const decoded = new Map<Stage, CliEvidence>();
 	decodeStatementOptions(
 		statements,
@@ -232,6 +234,10 @@ export function evaluateCommandRecords(
 	for (const record of candidates) {
 		const onMatch = (stage: Stage) => {
 			result.segments.set(record.id, commandSegment(stage));
+			if (suggest && record.matcher.kind === "code") {
+				const suggestions = predicateSuggestions(record.matcher.key, stage);
+				if (suggestions.length) result.suggestions.set(record.id, suggestions);
+			}
 		};
 		if (record.matcher.kind === "code") {
 			const truth = evaluateCodeRecord(record, statements, resolveMatcher, onMatch);

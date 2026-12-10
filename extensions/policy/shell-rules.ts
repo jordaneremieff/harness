@@ -21,6 +21,9 @@ interface ShellRule extends PredicateRule {
 	key: string;
 }
 
+const READ_TOOL_NOTE = "Use the read tool for file contents, one call per file: read path=README.md.";
+const READ_SLICE_NOTE =
+	"Use the read tool for a file slice, one call per file: read path=src/index.ts offset=40 limit=20.";
 const OUTPUT_BOUND_NOTE =
 	"No recognised producer stop is present. Bound the selected input or traversal. Use a stopping streaming cap only when it preserves the task; a cap after global sorting or aggregation limits display, not upstream work.";
 const FD_BOUND_NOTE =
@@ -33,6 +36,20 @@ const GIT_GREP_SCOPE_NOTE =
 
 const GREP_COMMANDS = new Set(["grep", "egrep", "fgrep"]);
 const TEXT_FILTERS = new Set([...GREP_COMMANDS, "rg", "ripgrep", "ag", "ack"]);
+const INLINE_SCRIPT = new Map([
+	["python", "-c"],
+	["python3", "-c"],
+	["node", "-e"],
+]);
+const SCRIPT_LITERAL = /(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')/.source;
+const READ_ONLY_PYTHON = new RegExp(
+	`^print\\(\\s*open\\(\\s*(${SCRIPT_LITERAL})\\s*(?:,\\s*(?:"r"|'r'))?\\s*\\)\\.read\\(\\s*\\)\\s*\\)\\s*;?$`,
+);
+const READ_ONLY_NODE = new RegExp(
+	`^(?:console\\.log|process\\.stdout\\.write)\\(\\s*require\\(\\s*(?:"(?:node:)?fs"|'(?:node:)?fs')\\s*\\)\\.readFileSync\\(\\s*(${SCRIPT_LITERAL})\\s*,\\s*(?:"utf-?8"|'utf-?8')\\s*\\)\\s*\\)\\s*;?$`,
+);
+const MAX_READ_SCRIPT_BYTES = 200;
+const MAX_READ_SCRIPT_LINES = 2;
 const AWK_COMMANDS = new Set(["awk", "gawk", "mawk", "nawk"]);
 const HELP_FLAGS = ["help", "version", "V"];
 const WHOLE_INPUT_STAGES = new Set(["sort", "wc", "tac", "shuf", "sponge", "column", "datamash"]);
@@ -205,6 +222,68 @@ function falseCap(statement: Statement, index: number): boolean {
 		if (isWholeInputStage(stage)) blocked = true;
 	}
 	return false;
+}
+
+function isCatRead(stage: Stage): boolean {
+	if (stage.command !== "cat" || stage.fromPipe || stage.fromRedirect || stage.toRedirect) return false;
+	const files = operands(stage);
+	return files.length === 1 && files[0] !== "-" && flags(stage).every((flag) => flag === "u");
+}
+
+function isCatPipe(stage: Stage): boolean {
+	if (stage.command !== "cat" || stage.fromPipe || stage.fromRedirect || !stage.toPipe) return false;
+	const files = operands(stage);
+	return files.length === 1 && files[0] !== "-" && flags(stage).every((flag) => flag === "u");
+}
+
+function isSedSlice(stage: Stage): boolean {
+	if (stage.command !== "sed" || !hasFlag(stage, "n") || stage.fromPipe || stage.fromRedirect || stage.toRedirect)
+		return false;
+	const script = stage.args.find((arg) => /^\d+\s*,\s*\d+\s*p$/.test(arg) || /^\d+p$/.test(arg));
+	return (
+		(script !== undefined && operands(stage, new Set(["e", "f", "expression", "file"])).length > 1) ||
+		sedSuggestion(stage) !== undefined
+	);
+}
+
+function isFileSlice(stage: Stage, command: "head" | "tail"): boolean {
+	if (commandName(stage) !== command || stage.fromPipe || stage.fromRedirect || stage.toRedirect) return false;
+	return operands(stage, new Set(["n", "c", "lines", "bytes"])).length > 0;
+}
+
+/**
+ * A tail file slice that starts at an offset line: the shape the read tool
+ * covers. A from-end slice (last N lines or bytes) is a slice the read tool
+ * cannot give, so the harness command-line rules permit it.
+ */
+function isTailSliceFromStart(stage: Stage): boolean {
+	if (commandName(stage) !== "tail") return false;
+	const lines = optionValue(stage, "n", "lines");
+	if (lines?.startsWith("+") === true) return true;
+	return stage.args.some((arg) => /^\+\d+$/.test(arg));
+}
+
+/**
+ * A head file slice the read tool covers: a positive line count. Byte slices
+ * and all-but-last counts are slices the read tool cannot give, so the harness
+ * command-line rules permit them.
+ */
+function isHeadSliceReadable(stage: Stage): boolean {
+	if (hasFlag(stage, "c", "bytes")) return false;
+	const lines = optionValue(stage, "n", "lines");
+	return !(lines?.startsWith("-") === true);
+}
+
+/** Only literal, whole-file read expressions establish equivalence to the read tool. */
+function isInlineScriptRead(stage: Stage): boolean {
+	const flag = INLINE_SCRIPT.get(stage.command);
+	if (!flag) return false;
+	const position = stage.args.indexOf(flag);
+	if (position === -1) return false;
+	const script = (stage.args[position + 1] ?? "").trim();
+	if (Buffer.byteLength(script, "utf8") > MAX_READ_SCRIPT_BYTES) return false;
+	if (script.split("\n").length > MAX_READ_SCRIPT_LINES) return false;
+	return (stage.command === "node" ? READ_ONLY_NODE : READ_ONLY_PYTHON).test(script);
 }
 
 function isRecursiveGrep(stage: Stage): boolean {
@@ -507,11 +586,68 @@ function isSingleVariablePattern(pattern: string): boolean {
 	return /^[A-Za-z_][A-Za-z0-9_]*$/.test(pattern) || /^\^[A-Za-z_][A-Za-z0-9_]*\$$/.test(pattern);
 }
 
+function isGrepFile(stage: Stage): boolean {
+	if (!GREP_COMMANDS.has(stage.command) || stage.fromPipe) return false;
+	const values = new Set([
+		"e",
+		"regexp",
+		"f",
+		"file",
+		"m",
+		"max-count",
+		"A",
+		"after-context",
+		"B",
+		"before-context",
+		"C",
+		"context",
+	]);
+	const files = operands(stage, values);
+	return hasFlag(stage, "e", "regexp", "f", "file") ? files.length > 0 : files.length > 1;
+}
+
 function isUncapped(statement: Statement, index: number): boolean {
 	return !producerStopped(statement, index);
 }
 
 const PREDICATE_RULES: PredicateRule[] = [
+	{
+		id: "routing.cat-read",
+		note: READ_TOOL_NOTE,
+		matches: ({ stage }) => isCatRead(stage) && !stage.toPipe,
+	},
+	{
+		id: "routing.cat-pipe",
+		note: "Use the consumer's file argument or input redirection instead of a one-file cat pipe: jq . data.json.",
+		matches: ({ stage }) => isCatPipe(stage),
+	},
+	{ id: "routing.sed-slice", note: READ_SLICE_NOTE, matches: ({ stage }) => isSedSlice(stage) },
+	{
+		id: "routing.head-slice",
+		note: READ_SLICE_NOTE,
+		matches: ({ stage }) => isFileSlice(stage, "head") && isHeadSliceReadable(stage),
+	},
+	{
+		id: "routing.tail-slice",
+		note: READ_SLICE_NOTE,
+		matches: ({ stage }) => isFileSlice(stage, "tail") && isTailSliceFromStart(stage),
+	},
+	{
+		id: "routing.inline-script-read",
+		note: READ_TOOL_NOTE,
+		matches: ({ stage }) => isInlineScriptRead(stage),
+	},
+	{
+		id: "routing.grep-pipe",
+		note: "Filter with rg, or narrow the producing command: git config -l | rg hook.",
+		matches: ({ stage }) =>
+			GREP_COMMANDS.has(stage.command) && stage.fromPipe && !hasFlag(stage, "q", "quiet", "silent"),
+	},
+	{
+		id: "form.grep-file",
+		note: "Use rg for text search, or git grep for tracked text: rg -n pattern src/.",
+		matches: ({ stage }) => isGrepFile(stage),
+	},
 	{
 		id: "form.find-discovery",
 		note: "Use fd or rg --files for discovery: fd --max-results 50 -e ts src/. git ls-files lists tracked files only. For fd or rg to include ignored entries, add --no-ignore; for hidden entries, add --hidden.",
@@ -609,6 +745,101 @@ const PREDICATE_RULES: PredicateRule[] = [
 export const RULES: ShellRule[] = PREDICATE_RULES.map((rule) => ({ ...rule, key: rule.id }));
 
 const CODE_MATCHERS = new Map(RULES.map((rule) => [rule.key, rule.matches]));
+
+interface ReadSuggestion {
+	paths: string[];
+	offset?: number;
+	limit?: number;
+}
+
+function sedSuggestion(stage: Stage): ReadSuggestion | undefined {
+	const args = stage.args;
+	if (args.length !== 3 || args[0] !== "-n" || args[2].startsWith("-")) return undefined;
+	const script = args[1];
+	if (!/^\d+(?:,\d+)?p$/.test(script)) return undefined;
+	const [start, end = start] = script.slice(0, -1).split(",").map(Number);
+	if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) return undefined;
+	return { paths: [args[2]], offset: start, limit: end - start + 1 };
+}
+
+function inlineReadSuggestion(stage: Stage): ReadSuggestion | undefined {
+	const flag = INLINE_SCRIPT.get(stage.command);
+	if (!flag || stage.args.length !== 2 || stage.args[0] !== flag) return undefined;
+	const script = stage.args[1].trim();
+	const literal = (stage.command === "node" ? READ_ONLY_NODE : READ_ONLY_PYTHON).exec(script)?.[1];
+	// Escaped language literals need a language decoder, not shell-word evidence.
+	if (!literal || literal.includes("\\")) return undefined;
+	return { paths: [literal.slice(1, -1)] };
+}
+
+function leadingLineCount(args: string[], tail: boolean): { count?: string; next: number } {
+	const first = args[0] ?? "";
+	if (first === "-n" || first === "--lines") return { count: args[1], next: 2 };
+	if (first.startsWith("--lines=")) return { count: first.slice(8), next: 1 };
+	if (first.startsWith("-n")) return { count: first.slice(2), next: 1 };
+	const shorthand = tail ? /^\+\d+$/ : /^-\d+$/;
+	return { count: shorthand.test(first) ? (tail ? first : first.slice(1)) : undefined, next: 1 };
+}
+
+/** One leading line-count option followed by files, with an optional explicit boundary. */
+function sliceSuggestion(stage: Stage, tail: boolean): ReadSuggestion | undefined {
+	const args = stage.args;
+	const { count, next } = leadingLineCount(args, tail);
+	let index = next;
+	if (count === undefined || !(tail ? /^\+\d+$/ : /^\+?\d+$/).test(count)) return undefined;
+	const value = Number(count);
+	if (!Number.isSafeInteger(value) || value < 1) return undefined;
+	const literalPaths = args[index] === "--";
+	if (literalPaths) index++;
+	const paths = args.slice(index);
+	if (!paths.length || (!literalPaths && paths.some((path) => path.startsWith("-") || /^\+\d+$/.test(path))))
+		return undefined;
+	return tail ? { paths, offset: value } : { paths, limit: value };
+}
+
+/** Read parameters come only from the already matched stage. */
+function readSuggestion(key: string, stage: Stage): ReadSuggestion | undefined {
+	if (stage.commandLiteral === false || stage.shellReasons?.length || stage.argLiterals?.some((literal) => !literal))
+		return undefined;
+	switch (key) {
+		case "routing.cat-read":
+			return { paths: operands(stage) };
+		case "routing.sed-slice":
+			return sedSuggestion(stage);
+		case "routing.head-slice":
+			return sliceSuggestion(stage, false);
+		case "routing.tail-slice":
+			return sliceSuggestion(stage, true);
+		case "routing.inline-script-read":
+			return inlineReadSuggestion(stage);
+		default:
+			return undefined;
+	}
+}
+
+/** Concrete read calls for an already matched predicate, without shell expansion. */
+export function predicateSuggestions(key: string, stage: Stage): string[] {
+	const suggestion = readSuggestion(key, stage);
+	if (!suggestion) return [];
+	const { paths, offset, limit } = suggestion;
+	// Pi expands a leading tilde and strips a leading @, unlike literal shell operands.
+	if (
+		paths.some(
+			(path) =>
+				!path ||
+				path === "-" ||
+				/^(?:[~@]|file:\/\/)/.test(path) ||
+				/[\\*?{}[\]\p{Cc}\p{Cf}\u00a0\u2000-\u200a\u202f\u205f\u3000]/u.test(path),
+		)
+	)
+		return [];
+	return paths.flatMap((path) => {
+		const value = /^[A-Za-z0-9_./+-]+$/.test(path) ? path : JSON.stringify(path);
+		const suggestion = `read path=${value}${offset === undefined ? "" : ` offset=${offset}`}${limit === undefined ? "" : ` limit=${limit}`}`;
+		if (redactShell("bash", suggestion) !== suggestion) return [];
+		return Buffer.byteLength(suggestion, "utf8") <= 240 ? [suggestion] : [];
+	});
+}
 
 /** Resolve only predicates shipped by this installed package. */
 export function resolveCodeMatcher(key: string): CodeMatcher | undefined {
