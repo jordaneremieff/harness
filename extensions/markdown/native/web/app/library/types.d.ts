@@ -102,6 +102,8 @@ declare global {
 			index: number,
 			mode: "one" | "toggle" | "range",
 		): LibrarySelection;
+		/** The document row at `index` or the next after it, else the last before it; -1 for none. */
+		nearest(entries: LibraryEntry[], index: number): number;
 		/** Keep for rows not all kept, else take them out of Kept; null when none can be kept. */
 		keepAction(rows: { standing: LibraryStanding }[]): "keep" | "unkeep" | null;
 		/** Move to Trash, or Restore for rows in Trash; null when the rows are mixed or empty. */

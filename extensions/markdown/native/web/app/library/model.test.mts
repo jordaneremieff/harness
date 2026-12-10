@@ -108,6 +108,21 @@ test("a selection is one row, a Command toggle or a Shift range that skips the I
 	same(model.select(entries, selection, 2, "one"), plain(selection));
 });
 
+test("the nearest row skips the In text heading and is -1 for an empty list", () => {
+	const row = (id: string): LibraryEntry => ({ type: "row", row: stored(id) });
+	const head: LibraryEntry = { type: "head", text: "In text" };
+	const match: LibraryEntry = {
+		type: "match",
+		row: { id: stored("9").id, kind: "file", title: "T", standing: "inbox", excerpt: { line: 1, text: "x" } },
+	};
+	assert.equal(model.nearest([row("1"), row("2")], 0), 0);
+	assert.equal(model.nearest([row("1"), row("2")], -1), 0);
+	assert.equal(model.nearest([row("1"), row("2")], 7), 1);
+	assert.equal(model.nearest([head, match], 0), 1);
+	assert.equal(model.nearest([row("1"), head], 1), 0);
+	assert.equal(model.nearest([], 0), -1);
+});
+
 test("Keep and Trash actions follow the standing of every selected document", () => {
 	const inbox = { standing: "inbox" as const },
 		kept = { standing: "kept" as const },

@@ -94,6 +94,12 @@
 				.slice(0, limit);
 		},
 		select,
+		nearest(entries, index) {
+			const at = Math.min(Math.max(index, 0), entries.length - 1);
+			for (let i = at; i < entries.length; i++) if (selectable(entries[i])) return i;
+			for (let i = at - 1; i >= 0; i--) if (selectable(entries[i])) return i;
+			return -1;
+		},
 		keepAction(rows) {
 			if (!rows.length || rows.some((row) => row.standing === "trash")) return null;
 			return rows.every((row) => row.standing === "kept") ? "unkeep" : "keep";

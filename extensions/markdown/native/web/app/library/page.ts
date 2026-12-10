@@ -251,11 +251,12 @@
 				const focus = keep && indices.includes(keep.focus) ? keep.focus : indices[0];
 				return choose({ keys: indices.map((i) => model.key((entries[i] as RowEntry).row)), anchor: focus, focus });
 			}
-			choose(keep ? near(keep.focus) : { keys: [], anchor: -1, focus: -1 });
+			// With no saved selection the first row is chosen, so its document shows beside the list.
+			choose(near(keep ? keep.focus : 0));
 		}
 		/** The row at the place of a row that left the list, or no selection when the list is empty. */
 		function near(focus: number): LibrarySelection {
-			const at = Math.min(Math.max(focus, 0), entries.length - 1);
+			const at = model.nearest(entries, focus);
 			return at >= 0 ? model.select(entries, selection, at, "one") : { keys: [], anchor: -1, focus: -1 };
 		}
 
