@@ -32,10 +32,12 @@ function modelChoices(
 	available: ReturnType<ExtensionContext["modelRegistry"]["getAvailable"]>,
 	current: string,
 ): SelectItem[] {
-	return available.map((model) => {
+	const ranked = [...available].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+	return ranked.map((model) => {
 		const identity = `${model.provider}/${model.id}`;
 		const facts = [
 			sanitizeDisplay(model.name, false),
+			model.label ? sanitizeDisplay(model.label, false) : "",
 			model.reasoning ? "reasoning" : "",
 			identity === current ? "current" : "",
 		].filter(Boolean);

@@ -26,8 +26,10 @@ and tool filters. For one run, `pi --tools +codemode` adds only codemode to the
 inherited selection.
 
 Keep `codemode.mode` at `on` to preserve direct declarations alongside script
-access. In `only` mode Pi hides direct tool declarations. The inline list has a
-budget; use discovery for tools that do not fit.
+access. In `only` mode Pi hides direct tool declarations and lists them with
+their declarations and guidelines in the `codemode` system prompt section.
+`codemode.inlineBudget` defaults to `0`, so other script tools appear by name
+and namespace line until looked up with `api(...)`.
 
 Ordinary SDK sessions supply `createCodemodeExtension()` and
 `createToolSearchExtension()` to `DefaultResourceLoader`, activate the tools in
@@ -87,11 +89,13 @@ Historical evidence and discovery results do not grant permission.
 ## Find MCP and deferred tools
 
 `tool_search` exposes tools to the model; it is not the script's search API.
-Use `searchTools(query, { namespace, limit })`, `describeTool(name)` and
-`describeNamespace(name)` inside the script. A namespace lookup can return
-`undefined`. Bound the returned instructions and tool list. The `mcp_servers`
-section supplies a bounded list of server names and routes; use
-`describeNamespace()` for full server instructions.
+Inside a script, look up namespaces, tools, or queries with `await api(...)`
+(compact TypeScript); `searchTools(query, { namespace, limit })`,
+`describeTool(name)` and `describeNamespace(name)` remain available. A
+namespace lookup can return `undefined`. Bound the returned instructions and
+tool list. Connected MCP servers appear as namespace lines in the `codemode`
+section, and servers not yet connected appear in `mcp_servers`; use `api(name)`
+or `describeNamespace(name)` for full server instructions.
 [Registry's tool records](../extensions/registry/README.md#evidence-and-observation)
 report exposure, namespace and presence. The [checked Pi contract](pi-durable-harness.md#mcp-and-deferred-tool-discovery)
 owns which MCP tools wait, activate or appear, and how aliases resolve.

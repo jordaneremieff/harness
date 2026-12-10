@@ -26,6 +26,21 @@ export { RegistryParams };
  * Each surface is probed independently so one absent accessor is reported as
  * unavailable instead of collapsing the whole snapshot into an empty result.
  */
+function projectToolEntry(tool: ReturnType<ExtensionAPI["getAllTools"]>[number]): HostSnapshot["tools"][number] {
+	const entry: HostSnapshot["tools"][number] = {
+		name: tool.name,
+		sourceInfo: tool.sourceInfo,
+		parameters: tool.parameters,
+	};
+	if (tool.description !== undefined) entry.description = tool.description;
+	if (tool.outputSchema !== undefined) entry.outputSchema = tool.outputSchema;
+	if (tool.exposure !== undefined) entry.exposure = tool.exposure;
+	if (tool.namespace !== undefined) entry.namespace = projectNamespace(tool.namespace);
+	if (tool.annotations !== undefined) entry.annotations = { ...tool.annotations };
+	if (tool.promptGuidelines !== undefined) entry.promptGuidelines = [...tool.promptGuidelines];
+	return entry;
+}
+
 export function readSnapshot(
 	pi: ExtensionAPI,
 	observation: ObservationSnapshot | null,
@@ -52,16 +67,7 @@ export function readSnapshot(
 	try {
 		const all = pi.getAllTools();
 		if (Array.isArray(all)) {
-			tools = all.map((tool) => ({
-				name: tool.name,
-				...(tool.description === undefined ? {} : { description: tool.description }),
-				sourceInfo: tool.sourceInfo,
-				parameters: tool.parameters,
-				...(tool.exposure === undefined ? {} : { exposure: tool.exposure }),
-				...(tool.namespace === undefined ? {} : { namespace: projectNamespace(tool.namespace) }),
-				...(tool.annotations === undefined ? {} : { annotations: { ...tool.annotations } }),
-				...(tool.promptGuidelines === undefined ? {} : { promptGuidelines: [...tool.promptGuidelines] }),
-			}));
+			tools = all.map(projectToolEntry);
 			availability.tools = true;
 		}
 	} catch {

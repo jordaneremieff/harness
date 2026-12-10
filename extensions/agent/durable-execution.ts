@@ -10,8 +10,14 @@ import { pathToFileURL } from "node:url";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Context } from "@earendil-works/chord/context";
 import { awaitWithContext, BACKGROUND_CONTEXT, withAbortSignal, withCancel } from "@earendil-works/chord/context";
-import { CodemodeSandbox, parseCodemodeSource } from "@earendil-works/pi-codemode";
-import { createCodemodeExtension, createCodemodeTool } from "@earendil-works/pi-durable/codemode";
+import { CodemodeSandbox, type CodemodeJsonSchema, parseCodemodeSource } from "@earendil-works/pi-codemode";
+import { codemodeSection as renderCodemodeSection, offeredToolsLine } from "@earendil-works/pi-codemode/discovery";
+import {
+	createCodemodeExtension,
+	createCodemodeTool,
+	DEFAULT_CODEMODE_INLINE_BUDGET,
+	namespacesOf,
+} from "@earendil-works/pi-durable/codemode";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import type {
 	AuthProvider,
@@ -27,6 +33,7 @@ import type {
 import {
 	createMcpResultSchema,
 	createMcpToolName,
+	isMcpInputSchemaDeclarable,
 	isMcpServerOverride,
 	JSON_RPC_ERROR_CODES,
 	limitMcpContent,
@@ -980,6 +987,40 @@ function hasIndirectTools(config: McpServerConfig): boolean {
 	const exposures = configuredExposures(config);
 	return exposures.has("codemode") || exposures.has("deferred");
 }
+/** Render the `codemode` section in script-only mode so hidden direct tools stay declared inline. */
+function renderCodemodeOnlySection(agent: Durable.Agent, budget: number): string | undefined {
+	const hidden = scriptOnlyHiddenTools(agent);
+	const namespaces = namespacesOf(agent.extensions);
+	const declared = new Map<string, Durable.ToolNamespace>();
+	for (const extension of agent.extensions) {
+		if (extension.namespace !== undefined && !declared.has(extension.namespace.name))
+			declared.set(extension.namespace.name, extension.namespace);
+	}
+	const nonDeferred = agent.callable.filter((tool) => !tool.name.startsWith("__codemode_") && tool.deferred !== true);
+	const offered = nonDeferred.filter(
+		(tool) => !hidden.has(tool.name) && agent.tools.some((candidate) => candidate.name === tool.name),
+	);
+	const listed = nonDeferred.filter((tool) => !offered.includes(tool));
+	const declaration = (tool: Durable.ToolRegistration) => ({
+		name: tool.name,
+		description: tool.description,
+		inputSchema: tool.parameters as CodemodeJsonSchema,
+		outputSchema: (tool.structuredOutputSchema ?? { type: "string" }) as CodemodeJsonSchema,
+	});
+	const parts = [
+		offeredToolsLine(offered.map(declaration)),
+		renderCodemodeSection(
+			{
+				tools: listed.map((tool) => ({ ...declaration(tool), namespace: namespaces.get(tool.name)?.name })),
+				namespaces: [...declared.values()].sort((a, b) => a.name.localeCompare(b.name)),
+			},
+			budget,
+			hidden,
+		),
+	].filter((part): part is string => part !== undefined);
+	return parts.length === 0 ? undefined : parts.join("\n");
+}
+
 function truncateLine(text: string, max: number): string {
 	const first = (text.split("\n", 1)[0] ?? "").trim();
 	return first.length <= max ? first : max <= 1 ? "" : `${first.slice(0, max - 1).trimEnd()}…`;
@@ -1066,8 +1107,14 @@ class DurableExecutionRuntime implements DurableExecution {
 						render(input, context) {
 							const { agent } = input;
 							if (!offersCodemode(agent)) return undefined;
-							if (codemodeOnly()) return section.render(input, context);
-							const callable = agent.callable.filter((tool) => !isDirectRegistration(tool));
+							if (codemodeOnly()) {
+								const budget = settingsManager.getSettings().codemode?.inlineBudget ?? DEFAULT_CODEMODE_INLINE_BUDGET;
+								return renderCodemodeOnlySection(agent, budget);
+							}
+							const offeredNames = new Set(agent.tools.map((tool) => tool.name));
+							const callable = agent.callable.filter(
+								(tool) => offeredNames.has(tool.name) || !isDirectRegistration(tool),
+							);
 							return section.render({ ...input, agent: { ...agent, callable } }, context);
 						},
 					};
@@ -1344,13 +1391,21 @@ class DurableExecutionRuntime implements DurableExecution {
 
 	private defineMcpTool(server: McpServerConnection, tool: McpTool, name: string, exposure: McpExposure): NestedTool {
 		const key = server.toolKey(tool.name);
+		const demoted = exposure === "direct" && !isMcpInputSchemaDeclarable(tool.inputSchema);
+		if (demoted) {
+			this.host.services.diagnostics.push({
+				type: "warning",
+				message: `MCP tool ${server.entry.name}/${tool.name} has parameter names providers reject; reach it through codemode instead of direct declaration.`,
+			});
+		}
 		return {
 			name,
 			description: tool.description?.trim() || tool.title || `MCP tool ${tool.name} from server ${server.entry.name}`,
 			parameters: toParameters(tool.inputSchema),
 			structuredOutputSchema: createMcpResultSchema(tool.outputSchema),
 			replay: "unsafe",
-			...(exposure === "direct" ? {} : { deferred: true }),
+			...(exposure === "direct" && !demoted ? {} : { deferred: true }),
+			...(demoted ? { callers: ["tools" as const] } : {}),
 			execute: async (args, api, context) => {
 				const result = await server.callTool(tool.name, key, args as Record<string, unknown>, context.abortSignal);
 				const readableResources =

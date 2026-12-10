@@ -592,7 +592,10 @@ it("puts direct producer retry details first in bounded check-in text", { timeou
 		);
 		const live = await tx.doc(LiveDoc, conversationId);
 		live.run = { taskId: owner, inputs: [input.id], turns: 0 };
-		live.generation = { attempt: 18, retry: { at: Date.now() + 300000, error: "429 Weekly/Monthly Limit Exhausted" } };
+		live.generation = {
+			attempt: 18,
+			retry: { from: Date.now(), at: Date.now() + 300000, error: "429 Weekly/Monthly Limit Exhausted" },
+		};
 		live.tools = Array.from({ length: 4 }, (_, index) => ({
 			callId: `call-${index}`,
 			name: "read",

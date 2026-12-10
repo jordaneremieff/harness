@@ -110,14 +110,14 @@ it("does not treat automatic retries, compaction diagnostics or reply prose as i
 	const f = await fixture(t);
 	await f.harness.commit(async (tx) => {
 		const live = await tx.doc(LiveDoc, f.root.id);
-		live.generation = { attempt: 2, retry: { at: 5000, error: "synthetic throttle" } };
+		live.generation = { attempt: 2, retry: { from: 4000, at: 5000, error: "synthetic throttle" } };
 		live.compactions = [
 			{
 				taskId: 10 as TaskId<CompactionResult>,
 				trigger: "manual",
 				blocking: true,
 				attempt: 1,
-				retry: { at: 5000, error: "synthetic retry" },
+				retry: { from: 4000, at: 5000, error: "synthetic retry" },
 			},
 		];
 		live.compactionFailure = {

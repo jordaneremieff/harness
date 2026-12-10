@@ -107,7 +107,7 @@ poll, or build another result buffer. Admission, placement, settlement and
 acceptance are different facts.
 
 Inspect real changes and their defining sources. For independent review, the
-[brief preview](../extensions/agent/README.md#briefs) shows the assignment, not
+[brief preview](../extensions/agent/README.md#controls) shows the assignment, not
 all context. Use the registry's [observed context paths](../extensions/registry/README.md#evidence-and-observation)
 when source exposure matters. Hand off the exact evidence-only result, or the
 [document and revision](../extensions/markdown/README.md#read-tool) when the

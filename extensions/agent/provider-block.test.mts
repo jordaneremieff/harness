@@ -56,6 +56,8 @@ it("classifies account exhaustion across providers without treating throttle or 
 		"subscription_sharing_usage_limit_exceeded",
 		'{"error":{"code":"1308","message":"weekly usage limit reached"}}',
 		'{"error":{"code":"1310","message":"insufficient balance"}}',
+		"429 You've reached your monthly Google AI Ultra allowance in third-party apps. Resets in 12d 4h.",
+		"429 rate limit exceeded Monthly Google AI Ultra allowance reached (resets in 5h 18m). Use a Gemini API key until then.",
 	])
 		assert.equal(isProviderExhaustion(error), true, error);
 	for (const error of [
@@ -325,7 +327,10 @@ it("retains burst facts without a preterminal report while typed retry notice ID
 	await host.harness.commit(async (tx) => {
 		const live = await tx.doc(LiveDoc, 1 as ConversationId);
 		assert.ok(live.run);
-		live.generation = { attempt: 1, retry: { at: Date.now() + 100000, error: "429 too many requests" } };
+		live.generation = {
+			attempt: 1,
+			retry: { from: Date.now(), at: Date.now() + 100000, error: "429 too many requests" },
+		};
 		await retainProviderRetryNotices(tx, host.storageId, 1 as ConversationId, 21, Date.now());
 	}, BACKGROUND_CONTEXT);
 	const first = (await readRetainedDelivery(host.harness, BACKGROUND_CONTEXT, true))?.reports ?? [];

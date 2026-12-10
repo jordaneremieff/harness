@@ -545,6 +545,26 @@ function resolveCursor(
 	return { query: state.query, offset: state.offset, expectedStamp: state.file };
 }
 
+function appendToolDetail(block: Block, record: ResourceRecord): void {
+	block.detail.parameters = record.parameters ?? null;
+	block.detail.promptGuidelines = record.promptGuidelines ?? [];
+	block.lines.push(`  parameters: ${escapeJsonControls(JSON.stringify(record.parameters ?? null))}`);
+	if (record.outputSchema !== undefined) {
+		const serialized = escapeJsonControls(JSON.stringify(record.outputSchema));
+		const bytes = Buffer.byteLength(serialized, "utf8");
+		const prettyLines = JSON.stringify(record.outputSchema, null, 2).split("\n").length;
+		if (bytes <= 8192 && prettyLines <= 300) {
+			block.detail.outputSchema = record.outputSchema;
+			block.lines.push(
+				bytes <= 4096 ? `  outputSchema: ${serialized}` : `  outputSchema: (${bytes} bytes; see structured output)`,
+			);
+		} else {
+			block.lines.push(`  outputSchema: (${bytes} bytes, omitted from detail; inspect via codemode api())`);
+		}
+	}
+	block.lines.push(`  promptGuidelines: ${escapeJsonControls(JSON.stringify(record.promptGuidelines ?? []))}`);
+}
+
 function listingResult(
 	request: LookupRequest,
 	query: Query,
@@ -587,14 +607,7 @@ function listingResult(
 	}
 	const blocks: Block[] = page.items.map((record) => {
 		const block = recordBlock(record, fullRecordQuery(query));
-		if (query.detail) {
-			block.detail.parameters = record.parameters ?? null;
-			block.detail.promptGuidelines = record.promptGuidelines ?? [];
-			block.lines.push(
-				`  parameters: ${escapeJsonControls(JSON.stringify(record.parameters ?? null))}`,
-				`  promptGuidelines: ${escapeJsonControls(JSON.stringify(record.promptGuidelines ?? []))}`,
-			);
-		}
+		if (query.detail) appendToolDetail(block, record);
 		return block;
 	});
 	return finish(outcome, {

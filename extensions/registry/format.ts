@@ -254,7 +254,7 @@ export const MODEL_CATALOG_BOUNDARY =
 	'Chat models only. Classifier and image models are not queried; missing here does not establish their absence. In codemode, use models.getModelsOfType("classifier") or models.getModelsOfType("image") for catalog entries, or models.getAvailableOfType(type) for availability.';
 
 const NAMESPACE_INSTRUCTIONS_BOUNDARY =
-	"Namespace instructions are not shown here (instructionsOmitted). Read them with the codemode helper describeNamespace(name), where name is the record's namespace name.";
+	"Namespace instructions are not shown here (instructionsOmitted). Read them in codemode with api(name) or describeNamespace(name), where name is the record's namespace name.";
 
 /** Boundary wording a non-Pi entrypoint supplies in place of the ordinary lines. */
 export interface ResourceBoundaryContext {
@@ -297,7 +297,7 @@ export function resourceBoundaries(records: ResourceRecord[], context: ResourceB
 		...(kinds.has("tool")
 			? [
 					context.toolSchema ??
-						"Active, callable, and model-declared are separate facts. ctx.tools membership is not execution permission; tool-call checks still apply. Model declaration and output schemas are unavailable from getAllTools.",
+						"Active, callable, and model-declared are separate facts. ctx.tools membership is not execution permission; tool-call checks still apply. Model declaration is unavailable from getAllTools; use detail for parameter and output schemas.",
 				]
 			: []),
 		...(records.some((record) => record.namespace?.instructionsOmitted === true)

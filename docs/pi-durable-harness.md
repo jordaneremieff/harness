@@ -1,16 +1,15 @@
 # Pi durable-harness track
 
-Pi 1.8.0 supplies the ordinary coding agent and a separate Durable runtime.
+Pi 1.9.0 supplies the ordinary coding agent and a separate Durable runtime.
 Durable owns native conversations, generation, tool tasks, committed state and
 recovery. Native operator conversations do not require an ordinary primary. The
 Agent extension supplies resources for the working directory, detached processes,
 writer claims, controls and delivery. See [session host roles](conventions/session-host-roles.md)
 and the [Agent host contract](agent-host-contract.md).
 
-Source basis: the 2026-12-06 review compared the installed Pi 1.7.0 and 1.8.0
-manifests, declarations, implementations and release notes, including Chord and
-other runtime dependencies. Targeted source checks on 2026-12-07 used the 1.8.0
-checkout dependencies and the installed coding agent guides. In package citations,
+Source basis: the 2026-12-10 review compared the installed Pi 1.8.0 and 1.9.0
+manifests, declarations, implementations and release notes, including Chord,
+Durable, Codemode, MCP and other runtime dependencies. In package citations,
 `dist/`, `docs/` and `examples/` refer to the coding agent unless a peer package
 is named. A checkout graph, an installed release and a retained process's loaded
 modules are separate facts. Source checks do not establish live provider behaviour, conversion
@@ -18,7 +17,7 @@ acceptance or release acceptance. Older runtime trials are dated where cited.
 
 ## Release review coverage
 
-<!-- pi-release-reviewed-through: 1.8.0 -->
+<!-- pi-release-reviewed-through: 1.9.0 -->
 
 The declaration is one numeric `major.minor.patch` or `unknown`. Evo reads the
 file at the immutable tip of local main (`extensions/evo/release.ts`), not the
@@ -81,12 +80,15 @@ use `compile()` for data boundaries the extension owns. TypeBox refinements,
 codecs and `Format.Set()` do not add validation of tool arguments.
 
 `obj()` is closed by default; preserve `opt()` in composed property maps.
-`lit()` and `oneOf()` emit `const` and `enum` without a type. Use typed plain
-JSON Schema when a provider needs an explicit string type, or the builders do
-not express a constraint. String bounds count code points; preserve any
+`lit()` and `oneOf()` emit `const` and `enum` without a type. Google's
+Interactions API (`google-ai-ultra`, `pi-ai/dist/api/google-interactions.js`)
+forwards tool parameter schemas without `rewriteConstAsEnum`, so bare `const`
+literals and `anyOf` unions of `const` collapse into empty schemas on Gemini 4.
+Use explicit typed JSON Schema (`{ type: "string", enum: [...] }`) for all
+tool parameter enums and literals. String bounds count code points; preserve any
 separate grapheme limit at its owning boundary. `format` is an annotation unless
 validators include `./formats`. Sources: `pi-schema/{README.md,dist/builders.d.ts}`,
-`dist/core/extensions/types.d.ts` and `pi-ai/dist/utils/validation.js`.
+`dist/core/extensions/types.d.ts` and `pi-ai/dist/{utils/validation.js,api/google-interactions.js}`.
 
 ## Pi Durable runtime
 
@@ -158,7 +160,10 @@ values. Sources: `pi-durable/dist/types.d.ts` and `chord/dist/context/index.d.ts
   host loss counts against retry. Clean close does not count as a crash.
   `afterFailedRun` defaults to `keep` for queued inputs. `durationMs` measures
   time from the task's first start to settlement, including parks and recovery,
-  not just time inside `execute()`.
+  not just time inside `execute()`. `LiveDoc` generation and compaction `retry`
+  objects record `{ from, at, error }` so joining clients can compute elapsed
+  backoff. `planSystemEntry()` writes minimal section and tool patches while
+  keeping existing section and tool order stable until the next baseline.
 
 Sources: `pi-durable/dist/types.d.ts`, `pi-durable/dist/harness/types.d.ts` and
 `pi-durable/dist/harness/{tool,generation,inbox,parks,scheduler,submissions}.js`.
@@ -204,12 +209,12 @@ and `extensions/agent/{durable-services,provider-models}.ts`.
 ### Live transport
 
 Chord v2 owns typed calls, cancellation and watchable state. The harness Unix
-adapter admits peers of the same user and owns framing, byte bounds and close. Chord 1.8.0
-uses wire protocol 4 and refuses a different protocol at `hello`; equal wire
-versions alone do not establish compatibility. Named ticks enter the contract
-normal form even when empty, so the fingerprint changes without a change to the
-Agent's plain method membership. The Agent uses a direct link, not a worker
-route. Follow the [wire contract](agent-host-contract.md#chord-wire-contract)
+adapter admits peers of the same user and owns framing, byte bounds and close. Chord 1.9.0
+uses wire protocol 5 (bumped from 4 for `hold.rebind`) and refuses a different
+protocol at `hello`; equal wire versions alone do not establish compatibility.
+Named ticks enter the contract normal form even when empty, so the fingerprint
+changes without a change to the Agent's plain method membership. The Agent uses
+a direct link, not a worker route. Follow the [wire contract](agent-host-contract.md#chord-wire-contract)
 and [operation identities](agent-host-contract.md#current-operation-identities)
 for the harness negotiation rules. Sources: `chord/dist/{contracts,link,data/errors.js}`
 and `transport/{endpoint,unix-link}.ts`.
@@ -249,8 +254,7 @@ protects later writes before any live restoration. See
 
 ### Store format and retained task versions
 
-Checked against Durable and Chord 1.8.0 on 2026-12-06, with a targeted
-migration and task-source recheck on 2026-12-07.
+Checked against Durable and Chord 1.9.0 on 2026-12-10.
 
 - `SqliteStorage.open()` converts schema 1 or 2 to 3 on writable open, even
   when no task resumes. Schema 3 stores task kinds, submission request IDs,
@@ -263,12 +267,13 @@ migration and task-source recheck on 2026-12-07.
   cannot reopen the converted store. JSONL stays at format 1; unchanged format
   does not imply compatible task replay.
 - Stored task versions are independent of SQLite schema. `pi.tool` is version
-  4, `pi.generation` version 3, and `pi.live` document version 3; all retain their
-  version numbers from 1.7.0. Older task definitions cannot resume newer tasks
-  (`task_too_old`). Pi owns the version migrations. The harness supplies no
-  compatibility reader for older hosts.
+  4, `pi.generation` version 3, `pi.live` document version 3, and
+  `CODEMODE_MODULE_VERSION` is 2; all retain their version numbers from 1.8.0.
+  Older task definitions cannot resume newer tasks (`task_too_old`). Pi owns
+  the version migrations. The harness supplies no compatibility reader for
+  older hosts.
 
-Sources: `pi-durable/dist/{ids.js,storage/sqlite,harness/{tool,generation,live,scheduler}.js}`
+Sources: `pi-durable/dist/{ids.js,storage/sqlite,codemode/codemode.js,harness/{tool,generation,live,scheduler}.js}`
 and `chord/dist/sqlite/migrations.js`.
 
 ## Native codemode composition
@@ -278,6 +283,14 @@ Codemode uses a public sandbox and native nested tasks, not an ordinary shadow
 session. It journals delivered results and reattaches keyed nested calls on
 replay. Changed modules or sandbox fingerprints, divergence and expired deadlines
 end replay. Nested calls independently apply their replay policies.
+`DEFAULT_CODEMODE_INLINE_BUDGET` is `0`, so the `codemode` prompt section lists
+what offered tools resolve to in scripts, script-only tool names, and one-line
+namespace summaries while scripts look up APIs with `api(...)` (or
+`discoveryCatalog(agent)` for subagent pre-discovery). `mode: "only"` still
+lists hidden direct tools with their declarations regardless of budget.
+`searchTools(query, { namespace })` omits the namespace's own description and
+instructions so words shared across every tool do not inflate matches. Case- and
+punctuation-relaxed tool member names resolve when unique.
 
 | Result field | Recipient |
 |---|---|
@@ -323,11 +336,14 @@ See `pi-durable/package.json`.
 ## MCP and deferred tool discovery
 
 - `codemode` exposure is the default. Its deferred tools are neither direct
-  model declarations nor inline Codemode listings. Scripts discover them.
-  `direct`, `deferred` and `hidden` give different model and script reachability.
-  The bounded `mcp_servers` summary does not replace full namespace instructions.
-  Ordinary aliases participate in namespace discovery, not in raw
-  `mcp__<server>__<tool>` names.
+  model declarations nor inline Codemode listings; scripts discover them with
+  `api(...)`. `direct`, `deferred` and `hidden` give different model and script
+  reachability. Connected MCP servers appear in the `codemode` section and
+  unconnected ones in `mcp_servers`; neither summary replaces full namespace
+  instructions. A `direct` MCP tool whose input schema fails
+  `isMcpInputSchemaDeclarable()` (provider-rejected parameter names) is demoted
+  to codemode-only so it does not fail every model request. Ordinary aliases
+  participate in namespace discovery, not in raw `mcp__<server>__<tool>` names.
 - Connections start in the background. Direct calls have a bounded startup wait;
   orchestrators declare `reachesTools(input)` so MCP waits for the relevant
   servers. Codemode discovery and tool search reach all servers. Giving a
@@ -408,10 +424,15 @@ Sources: `docs/{extensions,session-format}.md`,
 Use the [installed Pi controls](architecture.md#native-pi-controls) for summary
 limits, cache warming, notices and settings. Model catalogs distinguish chat,
 classifier and image models; the virtual selection and physical dispatch model
-are separate. A reported cost is not necessarily provider-billed. Use Pi's retry
-and overflow classifiers; a provider response hook can see an error or a retry,
-not necessarily a completed run. Sources: `docs/virtual-models.md`,
-`dist/core/model-runtime.d.ts` and `pi-ai/dist/utils/{retry,overflow}.js`.
+are separate. `ProviderModelConfig` supports `label`, `rank`,
+`samplingParamsByThinkingLevel`, and classifier `compat`. `pi.getAllTools()`
+reports each tool's `outputSchema`. The `google-ai-ultra` subscription provider
+uses the stateless `google-interactions` API (`:createPerUserQuota`) with a
+shared monthly allowance. A reported cost is not necessarily provider-billed.
+Use Pi's retry and overflow classifiers; a provider response hook can see an
+error or a retry, not necessarily a completed run. Sources: `docs/{virtual-models,subscriptions,custom-provider}.md`,
+`dist/core/model-runtime.d.ts`, `dist/core/extensions/types.d.ts`, and
+`pi-ai/dist/{api/google-interactions.js,utils/{retry,overflow}.js}`.
 
 ## Terminal rendering boundary
 

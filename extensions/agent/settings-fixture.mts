@@ -43,7 +43,7 @@ export async function assertPreferenceEdits(
 			const prior = oldHead.sections?.["agent-preferences"],
 				current = newHead.sections?.["agent-preferences"];
 			assert.notEqual(prior, current);
-			assert.match(current ?? "", /Excluded providers:\n"fixture-provider"/u);
+			assert.match(current ?? "", /Excluded providers: "fixture-provider"/u);
 		} else assertPrefix(folded(previous), folded(next), `${label} on a model that folds system messages`);
 		previous = next;
 	}

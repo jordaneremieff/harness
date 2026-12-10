@@ -42,7 +42,7 @@ function fixture() {
 	const routes: { requests: RequestContext[] } = { requests: [] };
 	const live: LiveState = {
 		run: { taskId: 10 as TaskId, inputs: [], turns: 0 },
-		generation: { attempt: 1, retry: { at: 100, error: "429 too many requests" } },
+		generation: { attempt: 1, retry: { from: 0, at: 100, error: "429 too many requests" } },
 	};
 	const inputs = new Map<string, { type: "input"; id: SubmissionId; status: "placed" }>();
 	let outcome: "completed" | "failed" | "aborted" | "orphaned" | undefined;
@@ -106,7 +106,7 @@ it("retains burst facts without a report through every backoff and in-flight att
 	for (const attempt of [2, 3, 4]) {
 		f.live.generation = { attempt };
 		await f.retain();
-		f.live.generation.retry = { at: attempt * 100, error: "429 too many requests" };
+		f.live.generation.retry = { from: attempt * 100 - 50, at: attempt * 100, error: "429 too many requests" };
 		await f.retain();
 	}
 	assert.equal(f.ledger.reports.length, 0);
@@ -118,7 +118,7 @@ it("retains one failure summary with total attempts, retry count, and original r
 	const f = fixture();
 	f.add();
 	await f.retain();
-	f.live.generation = { attempt: 2, retry: { at: 200, error: "provider transport failed" } };
+	f.live.generation = { attempt: 2, retry: { from: 100, at: 200, error: "provider transport failed" } };
 	await f.retain();
 	f.routes.requests.length = 0;
 	f.end("failed");
@@ -177,7 +177,7 @@ it("a successful tool response ends one burst and the successor generation start
 	assert.ok(f.live.run);
 	f.live.run.taskId = 20 as TaskId;
 	delete f.live.tools;
-	f.live.generation = { attempt: 1, retry: { at: 300, error: "429 too many requests" } };
+	f.live.generation = { attempt: 1, retry: { from: 200, at: 300, error: "429 too many requests" } };
 	await f.retain();
 	assert.equal(f.ledger.reports.length, 0);
 	assert.equal(f.state.active?.runId, 20);
@@ -187,7 +187,7 @@ it("committed retry snapshots survive observation coalescing and stale replay do
 	const f = fixture();
 	f.add();
 	const snapshots = [structuredClone(f.live)];
-	f.live.generation = { attempt: 2, retry: { at: 200, error: "second retry" } };
+	f.live.generation = { attempt: 2, retry: { from: 100, at: 200, error: "second retry" } };
 	snapshots.push(structuredClone(f.live));
 	f.end("failed");
 	await f.retain(snapshots);
@@ -268,7 +268,7 @@ it("coalesces partial publications while a retention commit waits without losing
 	for (let attempt = 2; attempt <= 3; attempt++) {
 		f.live.generation = { attempt };
 		for (let index = 0; index < 1000; index++) publish();
-		f.live.generation.retry = { at: attempt * 100, error: `retry ${attempt}` };
+		f.live.generation.retry = { from: attempt * 100 - 50, at: attempt * 100, error: `retry ${attempt}` };
 		publish();
 	}
 	f.routes.requests.length = 0;

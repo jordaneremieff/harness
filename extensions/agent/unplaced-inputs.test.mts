@@ -333,7 +333,7 @@ it("names the step from the live state: unknown start, compaction, provider retr
 				trigger: "threshold" as never,
 				blocking: true,
 				attempt: 2,
-				retry: { at: EPOCH + 9000, error: "busy" },
+				retry: { from: EPOCH + 4000, at: EPOCH + 9000, error: "busy" },
 			},
 		];
 	});
@@ -344,7 +344,7 @@ it("names the step from the live state: unknown start, compaction, provider retr
 	await live(f, (state) => {
 		delete state.compactions;
 		state.run = { taskId: step.id, inputs: [], turns: 0 };
-		state.generation = { attempt: 3, retry: { at: EPOCH + 7000, error: "overloaded" } };
+		state.generation = { attempt: 3, retry: { from: EPOCH + 4000, at: EPOCH + 7000, error: "overloaded" } };
 	});
 	assert.equal(
 		await read(),

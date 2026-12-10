@@ -64,10 +64,10 @@ export function isProviderExhaustion(error: string, provider?: string): boolean 
 		/(?:GoUsageLimitError|FreeUsageLimitError|insufficient[_ -]quota|subscription_sharing_usage_limit_exceeded)/iu.test(
 			error,
 		) ||
-		/(?:quota|budget|credits?|balance).{0,80}(?:exhausted|exceeded|insufficient|depleted|empty|limit reached)|(?:insufficient|exhausted|exceeded|out of).{0,40}(?:quota|budget|credits?|balance)/iu.test(
+		/(?:quota|budget|credits?|balance|allowance).{0,80}(?:exhausted|exceeded|insufficient|depleted|empty|limit reached|reached)|(?:insufficient|exhausted|exceeded|out of|reached).{0,60}(?:quota|budget|credits?|balance|allowance)/iu.test(
 			error,
 		) ||
-		/(?:weekly|monthly|daily|subscription|usage|spending|five.hour|5.hour).{0,60}(?:limit|quota).{0,60}(?:reached|exceeded|exhausted)/iu.test(
+		/(?:weekly|monthly|daily|subscription|usage|spending|five.hour|5.hour).{0,60}(?:limit|quota|allowance).{0,60}(?:reached|exceeded|exhausted)/iu.test(
 			error,
 		) ||
 		(provider === "zai" && /(?:code|error[_ -]?code)["'\s:=]*["']?(?:1308|1310)\b/iu.test(error))

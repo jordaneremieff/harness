@@ -24,6 +24,12 @@ it("narrows only complete literal MCP requests", () => {
 	const select = (code: string) => scriptDiscoveryServers(code, servers, (name) => name);
 	assert.deepEqual(select('return await describeNamespace("dev_docs");'), ["dev-docs"]);
 	assert.deepEqual(select('return await describeNamespace("_numbered");'), ["1numbered"]);
+	assert.deepEqual(select('return await api("dev-docs");'), ["dev-docs"]);
+	assert.deepEqual(select('return await api("mcp__dev_docs");'), ["dev-docs"]);
+	assert.deepEqual(select('return await api("dev_docs.lookup");'), ["dev-docs"]);
+	assert.deepEqual(select('return await api({"query":"docs","namespace":"dev-docs"});'), ["dev-docs"]);
+	assert.deepEqual(select("return await api('mcp__one_more__lookup_doc');"), ["one_more"]);
+	assert.deepEqual(select('return await tools.MCP__One_More__lookup_doc({"topic":"x"});'), ["one_more"]);
 	assert.deepEqual(select("return await describeTool('mcp__one_more__lookup_doc');"), ["one_more"]);
 	assert.deepEqual(select('return await tools.list_mcp_resources({"server":"other"});'), ["other"]);
 	assert.deepEqual(select('return await tools.mcp__one_more__lookup_doc({"topic":"ALL_TOOLS"});'), ["one_more"]);

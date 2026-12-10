@@ -46,7 +46,7 @@ const resource = obj({
 			instructionsOmitted: opt(
 				lit(true, {
 					description:
-						"Pi supplied namespace instructions that registry does not carry. Read them with codemode describeNamespace(name).",
+						"Pi supplied namespace instructions that registry does not carry. Read them in codemode with api(name) or describeNamespace(name).",
 				}),
 			),
 		}),
@@ -59,8 +59,9 @@ const resource = obj({
 			openWorldHint: opt(bool()),
 		}),
 	),
-	// Registered parameter schemas are arbitrary JSON Schema, not registry-owned fields.
+	// Registered parameter and output schemas are arbitrary JSON Schema, not registry-owned fields.
 	parameters: opt(union([map(unknown()), nul()])),
+	outputSchema: opt(union([map(unknown()), nul()])),
 	promptGuidelines: opt(strings),
 	modelInvocable: opt(attestedBoolean),
 	baseDir: opt(attestedText),

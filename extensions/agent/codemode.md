@@ -3,8 +3,8 @@
 Codemode runs JavaScript that calls tools in one step, so raw payloads stay
 out of your context and only the shaped result returns. Paste
 a recipe into one `codemode` call and replace the values in the first lines.
-Find unlisted tools with `searchTools()` and check argument shapes with
-`describeTool()` before you change a recipe.
+Find unlisted tools and check argument shapes with `await api(...)` (or
+`searchTools()` and `describeTool()`) before you change a recipe.
 
 The Agent tools that the recipes call resolve to objects, in an ordinary
 session and inside a Durable agent. Inside a Durable agent, `agent_abort` and

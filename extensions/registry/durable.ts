@@ -204,6 +204,7 @@ function readDurableSnapshot(
 			description: tool.description,
 			sourceInfo: installedToolSourceInfo(extension.name, host.inventory, extensions),
 			parameters: tool.parameters,
+			...(tool.structuredOutputSchema === undefined ? {} : { outputSchema: tool.structuredOutputSchema }),
 		}));
 		availability.tools = true;
 	} catch {
@@ -384,7 +385,7 @@ function durableLookupContext(host: RegistryDurableHost): DurableLookupContext {
 		commandSurface: "resource loader and contribution inventory",
 		boundaries: {
 			toolSchema:
-				"The resolved agent's tools are the offered set. Tool-call checks still apply; output schemas are not shown here.",
+				"The resolved agent's tools are the offered set. Tool-call checks still apply; use detail for parameter and output schemas.",
 			commandDispatch:
 				"Contributed commands are invoked through the host's agent controls, not as slash commands; registration is not dispatch. Skill and prompt records come from the host resource loader.",
 			inventory:

@@ -10,8 +10,10 @@ The tool is deferred in ordinary and Durable sessions, so it is not declared to
 the model until something activates it. When the built-in `tool_search` is
 present, it can activate `registry` for the next model call. When `codemode` is
 present, scripts can call `tools.registry` without activation, and use
-`searchTools`, `describeTool` and `describeNamespace` for tool and namespace
-discovery; deferred tools are not listed in the codemode description. An SDK
+`api(...)` (or `searchTools`, `describeTool` and `describeNamespace`) for tool
+and namespace discovery; deferred tools are not listed in the codemode
+description, while their namespaces appear in the `codemode` system prompt
+section. An SDK
 host supplies whichever built-in factories it declares. Notes and observation
 remain active even when the model has not loaded the tool.
 
@@ -22,7 +24,7 @@ remain active even when the model has not loaded the tool.
 | `kind` | `tool`, `command`, `skill`, `prompt`, `model`, `context_file`, or `setting`. Without a kind, search covers tools and resources with slash commands. |
 | `name`, `match` | Match case in `exact` (default) and `substring` comparisons. Skills also match `skill:<name>`; ordinary sessions accept `/skill:<name>`. Models use canonical `provider/id`. |
 | `search` | Split search text on whitespace. Match every term literally in at least one field, in any order, and ignore case. Whitespace alone matches nothing. |
-| `detail` | With `kind: "tool"` and one exact name, return the input schema and registered usage guidance. Do not combine with `search` or `contains`. |
+| `detail` | With `kind: "tool"` and one exact name, return the input schema, any declared output schema, and registered usage guidance. Do not combine with `search` or `contains`. |
 | `contains` | Search current source lines in one uniquely resolved file-backed skill or prompt. The match is literal and case-insensitive. |
 | `provider`, `available`, `health` | With `kind: "model"`, select a provider, filter cached availability, or request an offline catalogue review. |
 | `limit`, `cursor` | Return a page of up to `limit` records (default 20, range 1–100). Pass a received cursor as the only argument to continue. |
@@ -46,10 +48,11 @@ visible to the model needs no lookup.
 
 - **Tools.** Configured presence, activation and access from other tools
   are separate. Registry does not see the final model declaration. A failed
-  accessor leaves its fact unknown. The public ordinary tool inventory omits
-  output schemas. Annotations are unverified hints. Namespace aliases are
+  accessor leaves its fact unknown. Parameter and output schemas appear when
+  `detail` is requested. Annotations are unverified hints. Namespace aliases are
   retained; `instructionsOmitted` means Pi supplied instructions, but their
-  text is excluded. Use codemode `describeNamespace(name)` for that text.
+  text is excluded. Use codemode `api(name)` or `describeNamespace(name)` for
+  that text.
   Registry does not wait for connecting MCP servers; a missing tool does not
   establish that a server has no tools or is not configured.
 - **Commands, skills and prompts.** Records preserve Pi's invocation and

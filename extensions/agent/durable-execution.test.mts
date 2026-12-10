@@ -178,8 +178,9 @@ it("lists script tools without repeating direct declarations or changing their r
 	assert.equal(declaredTool(request, "guarded"), undefined);
 	assert.equal(declaredTool(request, "script_only"), undefined);
 	const section = systemSection(request, "codemode") ?? "";
-	assert.match(section, /### `script_only`/u);
-	assert.doesNotMatch(section, /### `(?:read|structured|guarded)`/u);
+	assert.match(section, /\bscript_only\b/u);
+	assert.match(section, /tools\.structured\(\)/u);
+	assert.doesNotMatch(section, /\bguarded\b/u);
 });
 
 it("returns text and structured images from native nested read", { timeout: 30000 }, async (t) => {
@@ -802,9 +803,10 @@ it("reaches a stdio MCP server from codemode with normalized names and structure
 		for (const name of info.tools.filter((tool) => tool.startsWith("mcp__dev_docs__lookup_doc"))) {
 			routed[name] = (await tools[name]({ topic: "x" })).content[0].text;
 		}
-		const byDescription = await searchTools("product", { namespace: "dev-docs" });
-		const byInstructions = await searchTools("string", { namespace: "dev-docs" });
-		return { info, listed: listed.content[0].text, result: listed, routed, byDescription, byInstructions };`;
+		const byToolText = await searchTools("topic", { namespace: "dev-docs" });
+		const byNamespaceDesc = await searchTools("product", { namespace: "dev-docs" });
+		const apiSummary = await api("dev-docs");
+		return { info, listed: listed.content[0].text, result: listed, routed, byToolText, byNamespaceDesc, apiSummary };`;
 	const f = await executionFixture(t, {
 		code,
 		mcpServers: {
@@ -818,18 +820,20 @@ it("reaches a stdio MCP server from codemode with normalized names and structure
 	});
 	const result = await f.submit("look up the docs");
 	const before = systemSection(f.requests[0], "codemode") ?? "";
-	assert.match(before, /^## dev-docs\nSearch the product docs$/mu);
+	assert.match(before, /^- dev-docs: Search the product docs$/mu);
 	assert.doesNotMatch(before, /mcp__dev_docs__list_topics|Not part of the prompt description/u);
 	const output = JSON.parse(toolResultBody(result.toolResults.at(-1))) as {
 		info: { name: string; description: string; instructions: string; tools: string[] };
 		listed: string;
 		result: { content: { type: string; text: string }[]; isError?: boolean };
 		routed: Record<string, string>;
-		byDescription: Array<{ name: string }>;
-		byInstructions: Array<{ name: string }>;
+		byToolText: Array<{ name: string }>;
+		byNamespaceDesc: Array<{ name: string }>;
+		apiSummary: string;
 	};
-	assert.ok(output.byDescription.some((tool) => tool.name === "mcp__dev_docs__list_topics"));
-	assert.ok(output.byInstructions.some((tool) => tool.name === "mcp__dev_docs__list_topics"));
+	assert.ok(output.byToolText.some((tool) => tool.name === "mcp__dev_docs__list_topics"));
+	assert.equal(output.byNamespaceDesc.length, 0, "namespace text is omitted when searching within that namespace");
+	assert.match(output.apiSummary, /mcp__dev_docs__list_topics/u);
 	assert.equal(output.info.name, "dev-docs");
 	assert.equal(output.info.description, "Search the product docs");
 	assert.equal(output.info.instructions, "Documentation fixture server. Use lookup-doc with a topic string.");
@@ -965,7 +969,9 @@ it("keeps model-only tools declared with no inline tool budget in only mode", { 
 	});
 	await f.submit("say hi");
 	assert.deepEqual(declaredTools(f.requests[0]).sort(), ["agent_compact", "codemode", "model_probe", "tool_search"]);
-	assert.doesNotMatch(systemSection(f.requests[0], "codemode") ?? "", /^### /mu);
+	const section = systemSection(f.requests[0], "codemode") ?? "";
+	assert.match(section, /### `agent_status`/u, "hidden direct tools stay listed with declarations in only mode");
+	assert.doesNotMatch(section, /### `(?:agent_compact|model_probe)`/u);
 });
 
 for (const [mode, remove, reader, activate] of [

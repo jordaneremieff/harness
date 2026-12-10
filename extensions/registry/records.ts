@@ -89,6 +89,7 @@ export interface ResourceRecord {
 	/** Set on tools: the tool is configured in this session. */
 	configured?: boolean;
 	parameters?: ToolInfo["parameters"];
+	outputSchema?: ToolInfo["outputSchema"];
 	promptGuidelines?: string[];
 	/** Active membership does not establish the final model declaration. */
 	active?: boolean;
@@ -133,6 +134,7 @@ export interface HostSnapshot {
 		description?: string;
 		sourceInfo: SourceInfo;
 		parameters?: ToolInfo["parameters"];
+		outputSchema?: ToolInfo["outputSchema"];
 		promptGuidelines?: string[];
 		exposure?: ToolInfo["exposure"];
 		namespace?: ToolNamespace;
@@ -206,6 +208,7 @@ function buildToolRecord(
 	};
 	if (tool.description !== undefined) record.description = tool.description;
 	if (tool.parameters !== undefined) record.parameters = tool.parameters;
+	if (tool.outputSchema !== undefined) record.outputSchema = tool.outputSchema;
 	if (tool.promptGuidelines !== undefined) record.promptGuidelines = [...tool.promptGuidelines];
 	if (snapshot.availability.activeTools) record.active = active.has(tool.name);
 	if (tool.exposure !== undefined) record.exposure = tool.exposure;
