@@ -1,19 +1,19 @@
-/** macOS clipboard tools, stable history retrieval, and the /clipboard view below the transcript. */
+/** macOS clipboard tools and stable history retrieval. */
 
-import type { Static } from "@earendil-works/pi-schema";
 import { fileURLToPath } from "node:url";
-import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
-import { publishSettings } from "./settings.ts";
+import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
+import type { Static } from "@earendil-works/pi-schema";
+import { toolDisplay } from "./display.ts";
 import { clipboardContribution } from "./durable.ts";
 import {
+	COPY_DESCRIPTION,
+	COPY_GUIDELINES,
+	CopyParams,
 	clipboardCopy,
 	clipboardGet,
 	clipboardList,
 	clipboardPaste,
 	clipboardRestore,
-	COPY_DESCRIPTION,
-	COPY_GUIDELINES,
-	CopyParams,
 	GET_DESCRIPTION,
 	GetParams,
 	LIST_DESCRIPTION,
@@ -24,76 +24,13 @@ import {
 	RESTORE_DESCRIPTION,
 	RestoreParams,
 } from "./operations.ts";
-import type { Frame } from "./frame.ts";
-import { toolDisplay } from "./display.ts";
-import type { ClipboardOperations, ClipboardViewState } from "./operator-view.ts";
-import { readEntries, resolveClipboardDir } from "./store.ts";
-import { safeLine } from "./text.ts";
+import { publishSettings } from "./settings.ts";
+import { resolveClipboardDir } from "./store.ts";
 
 const storeDir = () => resolveClipboardDir(process.env, getAgentDir());
-const errorText = (error: unknown) => safeLine(error instanceof Error ? error.message : String(error));
-
-/** The archive operations behind the ordinary view, read at the moment of each call. */
-function archiveOperations(archive: typeof import("./browser-operations.ts")): ClipboardOperations {
-	return {
-		recent: (signal) => archive.loadRecentEntries(storeDir(), signal),
-		search: (query, cursor, signal) => archive.searchArchive(storeDir(), query, cursor, signal),
-		preview: (entry, signal) => archive.readExactEntry(storeDir(), entry, archive.PREVIEW_CONTENT_CHARS, signal),
-		restore: (entry, signal) => archive.restoreFromArchive(storeDir(), entry, signal),
-	};
-}
-
-async function notifyRecent(ctx: ExtensionContext): Promise<void> {
-	try {
-		const entries = await readEntries(storeDir(), { limit: 6, contentChars: 0 });
-		const amount =
-			entries.length > 5 ? "at least 5 entries" : `${entries.length} ${entries.length === 1 ? "entry" : "entries"}`;
-		ctx.ui.notify(
-			entries.length === 0
-				? "Clipboard history is empty."
-				: `Clipboard history has ${amount}; use clipboard_list to inspect it.`,
-			"info",
-		);
-	} catch (error) {
-		ctx.ui.notify(`Clipboard history could not be read: ${errorText(error)}`, "error");
-	}
-}
-
 export default function (pi: ExtensionAPI) {
-	let viewState: ClipboardViewState | undefined;
-	let frame: Frame | undefined;
-	let opening = false;
-	let closed = false;
-	async function openBrowser(ctx: ExtensionContext): Promise<void> {
-		if (opening || closed) return;
-		opening = true;
-		try {
-			const [{ openFrame }, module, archive] = await Promise.all([
-				import("./frame.ts"),
-				import("./operator-view.ts"),
-				import("./browser-operations.ts"),
-			]);
-			if (closed) return;
-			viewState ??= module.createClipboardViewState();
-			const state = viewState;
-			const operations = archiveOperations(archive);
-			await openFrame(
-				ctx,
-				(host) => module.clipboardView(host, operations, state),
-				(current) => {
-					frame = current;
-				},
-			);
-		} finally {
-			opening = false;
-		}
-	}
 	const stopSettings = publishSettings(pi.events, { agentDir: getAgentDir() });
-	pi.on("session_shutdown", () => {
-		closed = true;
-		frame?.close();
-		stopSettings();
-	});
+	pi.on("session_shutdown", () => stopSettings());
 	pi.events.emit(
 		"durable:contribution",
 		clipboardContribution(fileURLToPath(import.meta.url), pi.events, stopSettings),
@@ -175,17 +112,6 @@ export default function (pi: ExtensionAPI) {
 		...presentationFor("clipboard_restore"),
 		async execute(_toolCallId, params: Static<typeof RestoreParams>, signal) {
 			return clipboardRestore(storeDir(), params, signal);
-		},
-	});
-
-	pi.registerCommand("clipboard", {
-		description: "Browse clipboard history: recent entries, archive search, the exact record, and Restore",
-		handler: async (_args, ctx) => {
-			if (ctx.mode !== "tui") {
-				await notifyRecent(ctx);
-				return;
-			}
-			await openBrowser(ctx);
 		},
 	});
 }

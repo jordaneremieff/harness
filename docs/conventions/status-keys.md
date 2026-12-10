@@ -17,7 +17,7 @@ Each publisher owns its key in this registry.
 | `agent` | [Agent roster and coverage](../../extensions/agent/README.md#roster-and-coverage) | A dot for work that this session sent with the agent tools, then working and total agents created by the current primary session, including agents they create, with observed native cost, and `Agent app update` while the Agent app installs. Each primary receives its own figures. | No agents in that session scope and no such work out, primary lifecycle cleanup, or manager close. Retained idle agents remain in scope. |
 | `apps` | [App Pane setup](../../extensions/apps/README.md#setup-and-permissions) | App Pane is updating. A click shows App Pane instructions. | The update ends or the session shuts down. |
 | `jobs` | [Background job status](../../extensions/jobs/README.md#footer-status-and-terminal-records) | A dot, the local running/started count from the first local job, and a separate active count from this session's connected agents when nonzero. | No local history and no observed agent jobs, or session shutdown. The next runtime restores local history. |
-| `markdown` | [Markdown reader app updates](../../extensions/markdown/README.md#keeping-the-reader-app-current) | The Markdown reader app is updating. A click opens the Markdown document browser. | The update ends or the session shuts down. |
+| `markdown` | [Markdown reader app updates](../../extensions/markdown/README.md#keeping-the-reader-app-current) | The Markdown reader app is updating. A click opens the Library in the reader. | The update ends or the session shuts down. |
 
 ## Rules
 

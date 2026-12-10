@@ -191,8 +191,7 @@ own UI opens next, or text placed in the editor, sees the real editor.
 - State that should survive closing and reopening, such as a query and a
   selection, belongs to the extension instance, not to the view.
 
-Owners: jobs (`/jobs`), stash (`/stash`), clipboard (`/clipboard`), markdown
-(`/markdown`), pillars (`/pillars browse`), policy (`/policy`), and statusline
+Owners: jobs (`/jobs`), pillars (`/pillars browse`), policy (`/policy`), and statusline
 (`/statuses` and the Model view).
 
 ## Verification

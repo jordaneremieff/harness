@@ -6,10 +6,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createEventBus, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import * as Durable from "@earendil-works/pi-durable";
-import { publishSettings, readSettings, SETTINGS_PUBLISH, type SettingsPublication } from "./settings.ts";
 import type { DurableContribution } from "./durable.ts";
 import registerClipboard from "./index.ts";
-import { settings } from "./settings.ts";
+import { publishSettings, readSettings, SETTINGS_PUBLISH, type SettingsPublication, settings } from "./settings.ts";
 import { appendEntry, makeEntry, resolveClipboardDir } from "./store.ts";
 
 test("clipboard directory selects environment, document, or the host default", async () => {

@@ -1,6 +1,6 @@
 # Clipboard
 
-Agent tools for the macOS clipboard and a dedicated `/clipboard` history view.
+Agent tools for the macOS clipboard and its history archive. The tools sit in the `clipboard` codemode namespace.
 
 | Tool | Operation |
 |---|---|
@@ -35,18 +35,6 @@ The `clipboard` section of `<agentDir>/harness.json` selects the archive directo
 Each local day has one append-only `YYYY-MM-DD.jsonl` file. The extension enforces private directory and file modes (`0700` and `0600`), rejects a symlinked store, and does not follow archive symlinks. It refuses nonregular archive files and leaves malformed or oversized records unread. Each record has a stored id; readers do not invent ids or rewrite unrecognised records. Appends use one bounded write and a separator so recovery continues after a torn record. Reads are cancellable.
 
 History has no automatic expiry or entry-level deletion. Remove a closed day's file only upon an explicit request. Do not remove a file while a session might append to it.
-
-## History view
-
-`/clipboard` opens under the transcript in ordinary Pi. Non-interactive modes report whether history exists and refer callers to `clipboard_list`. The view starts in **Recent**, where the search field filters recent labels, ids and previews. In **Archive**, type a phrase and press Enter in the field to search all archived text. **Continue** follows a partial scan.
-
-Use `/` to focus search, Tab to change focus, PageUp and PageDown to scroll a preview, and Right to open it in a narrow window. Enter in the list restores; `r` refreshes; `x` opens More (`ctrl+n` from the search field). The footer also accepts clicks.
-
-Selection reads a bounded preview but does not restore. Restore requires a successful exact preview and remains unavailable if the selection is stale. It then rereads the full record, so a truncated preview never truncates the restored content. Refresh retries a failed preview. Leaving cancels reads; reopening the ordinary view restores the browsing position within the session.
-
-### Agent view
-
-The Agent app shows an agent's clipboard history in a **Clipboard** tab of the agent's drawer, under the [agent views convention](../../docs/conventions/agent-views.md). The view lists recent entries, searches the archive when you press Enter in its field, and shows the selected entry's exact record with **Restore to the clipboard**. Its requests go through the native `clipboard` command on the agent's running host as `recent`, `search`, `preview` or `restore` (`view-protocol.ts`). A command call without structured data returns a bounded recent listing. A failed read is not an empty history. Neither the view nor its command starts model work.
 
 ## Pi integration
 

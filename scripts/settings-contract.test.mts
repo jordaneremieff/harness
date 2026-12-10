@@ -146,7 +146,6 @@ function validValue(field: Field, baseline: unknown, agentDir: string): unknown 
 		case "path":
 			return join(agentDir, "configured");
 		case "string":
-			if (field.env === "PI_STASH_WRITER_MODEL") return "fixture/model";
 			return "s".repeat(Math.max(field.minLength ?? 1, Math.min(12, field.maxLength ?? 12)));
 		case "json":
 			return baseline ?? {};
