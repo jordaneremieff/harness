@@ -108,6 +108,16 @@
 			app.dataset.drawer = "open";
 			part().focusPanel();
 		}
+		/**
+		 * Files with no file open has only its tree to show: in a narrow window, entering it opens
+		 * the drawer on the tree rather than an empty page. Changes always shows a file or says why
+		 * it has none.
+		 */
+		function offerTree() {
+			if (subject.view !== "files" || files.shownPath() || !narrow() || app.dataset.drawer === "open") return;
+			openDrawer();
+			panelButton.setAttribute("aria-pressed", String(panelShown()));
+		}
 		function panelShown() {
 			return narrow() ? app.dataset.drawer === "open" : app.dataset.outline !== "closed";
 		}
@@ -462,6 +472,7 @@
 		async function enter(view: ProjectSubject["view"]) {
 			setView(view);
 			await part().enter();
+			offerTree();
 		}
 		function reset() {
 			files.reset();
@@ -474,7 +485,7 @@
 			setView(next.view);
 			const shown =
 				next.view === "files"
-					? files.show(next.path, next.line)
+					? files.show(next.path, next.line).then(offerTree)
 					: changes.show(next.compare ?? { kind: "uncommitted" }, next.path);
 			void shown.catch((error) => toast(message(error)));
 		}

@@ -665,6 +665,10 @@ final class ProjectCheckSession {
         checks.append(.init(name: "narrow-drawer",
             pass: drawerOpened && open && closed, detail: "opened \(open); Escape closed \(closed); images \(drawerImages)"))
 
+        let onEntry = await drawerOnEntry(images: images)
+        checks.append(onEntry.check)
+        drawerImages += onEntry.images
+
         let sticky = await stickyColumns(images: images)
         checks += sticky.checks
 
@@ -1896,6 +1900,65 @@ final class ProjectCheckSession {
         let after = await contextFacts()["gaps"] as? [String] ?? []
         return .init(name: "context-quick-clicks-during-the-read", pass: twenty && after.contains("2973 unchanged lines"),
                      detail: "gaps \(before) → \(after)")
+    }
+
+    // MARK: - The drawer on entry
+
+    /// "tree" when the drawer is open and on screen with tree rows in it; else what is missing.
+    static let treeInDrawer = """
+    const app = document.getElementById('app'), panel = document.getElementById('panel').getBoundingClientRect();
+    const rows = [...document.querySelectorAll('#tree .tree-row')].filter(r => { const b = r.getBoundingClientRect(); return b.width && b.left >= panel.left - 0.5 && b.right <= panel.right + 0.5 && b.top < innerHeight; });
+    if (app.dataset.drawer !== 'open') return 'drawer closed';
+    if (panel.left < -0.5 || panel.right <= 0) return `panel off screen at ${panel.left.toFixed(0)}`;
+    return rows.length ? 'tree' : 'no rows in view';
+    """
+
+    /// At 820 px and a page zoom of 150% the panel is a drawer. Files with no file open opens the
+    /// drawer on its tree at launch and on a switch back to Files; choosing a file closes it.
+    func drawerOnEntry(images: URL?) async -> (check: Verification.Check, images: [String]) {
+        let root = URL(fileURLWithPath: fixture.root).deletingLastPathComponent().appendingPathComponent("drawer-entry")
+        try? ProjectFixture.write(root.path, "notes/plan.md", "# Plan\n")
+        try? ProjectFixture.write(root.path, "main.ts", "export const main = 1;\n")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let canonical = ProjectRepository.canonical(root.path) ?? root.path
+        /// A real click on an element under page zoom, whose page pixels are larger than the view's points.
+        func zoomedClick(_ selector: String, text: String = "") async -> Bool {
+            let point = await js("""
+            const e = [...document.querySelectorAll(s)].find(e => e.getClientRects().length && e.textContent.includes(t)); if (!e) return [];
+            const r = e.getBoundingClientRect(); return [r.left + Math.min(r.width / 2, 60), r.top + r.height / 2];
+            """, ["s": selector, "t": text]) as? [Double] ?? []
+            guard point.count == 2 else { return false }
+            let zoom = Double(page.webView.pageZoom)
+            await clickPoint(x: point[0] * zoom, y: point[1] * zoom)
+            return true
+        }
+        await width(820)
+        page.webView.pageZoom = 1.5
+        _ = await js("await new Promise(r => setTimeout(r, 300)); return true;")
+        let narrow = await number("return document.getElementById('app').clientWidth;")
+        _ = await navigate(ProjectSubject(root: canonical, view: .files))
+        let atLaunch = await wait(seconds: 5) { await text(Self.treeInDrawer) == "tree" }
+        let launchState = await text(Self.treeInDrawer)
+        var written: [String] = []
+        written.append(await capture("project-drawer-entry-820-zoom150-light", images: images))
+        await key(53, "\u{1b}")
+        _ = await zoomedClick("#b-changes")
+        let inChanges = await wait(seconds: 5) { await text(Self.viewName) == "changes" }
+        let changesClosed = await text("return document.getElementById('app').dataset.drawer ?? '';").isEmpty
+        _ = await zoomedClick("#b-files")
+        let onSwitch = await wait(seconds: 5) { await text(Self.treeInDrawer) == "tree" }
+        _ = await zoomedClick("#tree .tree-row[data-kind=\"file\"]", text: "main.ts")
+        let chosen = await wait(seconds: 5) {
+            let lines = await number("return document.querySelectorAll('#files-lines .ln').length;")
+            let drawer = await text("return document.getElementById('app').dataset.drawer ?? '';")
+            return lines == 1 && drawer.isEmpty
+        }
+        page.webView.pageZoom = 1
+        _ = await js("await new Promise(r => setTimeout(r, 300)); return true;")
+        await PlaceLineProbe.run(page.webView, "step files-drawer-on-entry")
+        return (.init(name: "files-drawer-opens-on-entry-without-a-file",
+            pass: narrow < 560 && atLaunch && inChanges && changesClosed && onSwitch && chosen,
+            detail: "page \(narrow) px wide at 150%; at launch \(launchState); Changes \(inChanges) leaves it closed \(changesClosed); back to Files \(onSwitch); a chosen file shows and closes it \(chosen)"), written)
     }
 
     // MARK: - Sticky columns and the narrow place line
