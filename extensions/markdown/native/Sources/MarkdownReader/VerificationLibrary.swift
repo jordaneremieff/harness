@@ -37,14 +37,15 @@ struct LibraryVerification {
 @MainActor
 final class LibraryCheckSession {
     let context: Context
-    let surface: ReaderSurface
+    let container: PaneContainer
+    var surface: ReaderSurface { container.document }
     let window: NSWindow
     let root: URL
     /// The scratch documents by name.
     let ids: [String: String]
 
-    private init(context: Context, surface: ReaderSurface, window: NSWindow, ids: [String: String]) {
-        self.context = context; self.surface = surface; self.window = window; self.ids = ids
+    private init(context: Context, container: PaneContainer, window: NSWindow, ids: [String: String]) {
+        self.context = context; self.container = container; self.window = window; self.ids = ids
         root = context.store.root
     }
 
@@ -69,33 +70,34 @@ final class LibraryCheckSession {
             ids[document.name] = id
         }
         let root = FileAccess.canonicalPath(context.store.root.path)
+        let session = PaneSession(root: PaneRoot(path: root), state: state, storeRoot: root,
+                                  stateDirectory: workspace, initialSection: .library)
         let model = ReaderModel(reference: .file(path: "library:" + root), platform: CheckRunner.platform(), state: state)
         let surface = ReaderSurface(model: model, state: state, draftDirectory: workspace.appendingPathComponent("Drafts"))
+        let project = ProjectSurface(state: state, platform: CheckRunner.platform(), stateDirectory: workspace, projectService: session.projects)
+        let container = PaneContainer(session: session, document: surface, project: project)
         let window = CheckRunner.FocusedPanel(contentRect: NSRect(x: -20000, y: -20000, width: 820, height: 760),
                                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
         window.isExcludedFromWindowsMenu = true
-        window.contentView = surface
-        surface.frame = NSRect(x: 0, y: 0, width: 820, height: 760)
+        window.contentView = container
+        container.frame = NSRect(x: 0, y: 0, width: 820, height: 760)
         window.orderFrontRegardless()
-        surface.libraryStore = root
-        await surface.showLibrary()
-        guard let library = surface.library else { throw CheckRunner.CheckError.unavailable("The Library page was not created.") }
-        library.page.webView.isInspectable = true
+        await container.showEmpty(focusSection: .library)
         model.page.webView.isInspectable = true
-        _ = try? await library.page.callJavaScript("document.documentElement.setAttribute('data-check-mode', ''); return true;")
-        return LibraryCheckSession(context: context, surface: surface, window: window, ids: ids)
+        _ = try? await model.page.callJavaScript("document.documentElement.setAttribute('data-check-mode', ''); return true;")
+        return LibraryCheckSession(context: context, container: container, window: window, ids: ids)
     }
 
     func close() {
-        surface.library?.close()
+        container.project.close()
         window.close()
     }
 
     // MARK: - Helpers
 
-    var libraryView: WKWebView? { surface.library?.page.webView }
+    var libraryView: WKWebView? { surface.model.page.webView }
     var documentView: WKWebView { surface.model.page.webView }
 
     func js(_ view: WKWebView?, _ body: String, _ arguments: [String: Any] = [:]) async -> Any? {
@@ -377,10 +379,9 @@ final class LibraryCheckSession {
         if openShown { await click(libraryView, "#a-open") }
         else { await click(libraryView, "#library-list .library-row[data-id=\"\(ids["plan"] ?? "")\"]", count: 2) }
         let opened = await wait(seconds: 10) {
-            !self.surface.showingLibrary && self.surface.model.snapshot?.document?.id == self.ids["plan"] && self.surface.model.page.documentReady
+            self.surface.model.snapshot?.document?.id == self.ids["plan"] && self.surface.model.page.documentReady
         }
         let toggle = await wait { await self.doc("const b = document.getElementById('b-keep'); return !!b && !b.hidden && b.getAttribute('aria-pressed') === 'true';") as? Bool == true }
-        let backLabel = surface.model.backLabel
         written += await shots("document-keep", view: documentView, to: images)
         window.makeFirstResponder(documentView)
         _ = await doc("document.activeElement?.blur?.(); return true;")
@@ -389,18 +390,14 @@ final class LibraryCheckSession {
         await commandK(documentView)
         let unpressed = await wait { await self.doc("return document.getElementById('b-keep')?.getAttribute('aria-pressed') === 'false';") as? Bool == true }
         let unkept = onDisk("plan", before: beforeUnkeep, expected: .inbox)
-        // The bar's Back control; Command-[ is the pane menu's Go Back, which check modes do not have.
-        let backShown = await doc("const b = document.getElementById('b-back'); return !!b && b.checkVisibility() ? b.textContent.trim() || b.getAttribute('aria-label') || '' : '';") as? String ?? ""
-        await click(documentView, "#b-back")
-        let back = await wait(seconds: 5) { self.surface.showingLibrary }
         let backPlace = await loaded("kept")
         let reselected = await lib("return document.querySelector('#library-list .library-row[aria-selected=\"true\"]')?.dataset.id ?? '';") as? String ?? ""
         let afterCounts = await counts()
         let notice = surface.workspace?.notice ?? "none"
         let toastText = await lib("const t = document.getElementById('toast'); return t && !t.hidden ? t.textContent.trim() : '';") as? String ?? ""
-        checks.append(.init(name: "library-open-keep-toggle-and-back", pass: opened && toggle && backLabel == "Back to Library" && unpressed && unkept.0
-                                && back && backPlace && afterCounts["kept"] == 2,
-                            detail: "selected \(openSelected), head \(headState); Open shown \(openShown) (else a double click); opened \(opened) (notice \(notice); toast \"\(toastText)\"; showing Library \(surface.showingLibrary); document \(surface.model.snapshot?.document?.id ?? "none")); Keep toggle pressed \(toggle); back label \(backLabel ?? "none"); Command-K unpressed \(unpressed); \(unkept.1); Back control '\(backShown)'; back to the Library \(back) at Kept \(backPlace), selected \(reselected == ids["plan"] ? "the opened document" : reselected.isEmpty ? "none" : reselected); counts \(afterCounts)"))
+        checks.append(.init(name: "library-open-keep-toggle-and-back", pass: opened && toggle && unpressed && unkept.0
+                                && backPlace && afterCounts["kept"] == 2,
+                            detail: "selected \(openSelected), head \(headState); Open shown \(openShown) (else a double click); opened \(opened) (notice \(notice); toast \"\(toastText)\"; document \(surface.model.snapshot?.document?.id ?? "none")); Keep toggle pressed \(toggle); Command-K unpressed \(unpressed); \(unkept.1); Kept \(backPlace), selected \(reselected == ids["plan"] ? "the opened document" : reselected.isEmpty ? "none" : reselected); counts \(afterCounts)"))
 
         checks.append(.init(name: "library-images-written", pass: images == nil || (!written.isEmpty && written.allSatisfy { $0.hasSuffix(".png") }),
                             detail: images == nil ? "no image directory" : written.joined(separator: ", ")))

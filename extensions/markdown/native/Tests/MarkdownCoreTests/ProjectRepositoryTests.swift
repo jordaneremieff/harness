@@ -428,6 +428,37 @@ private struct Fixture {
         #expect(throws: ProjectError.gitTimeout) { try runner.run(root: directory.path, .showToplevel) }
         #expect(Date().timeIntervalSince(started) < 3)
     }
+
+    @Test func repositoryRootResolvesMainWorktreeAndPlainFolder() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.write("a.md", "# Title\n")
+        try fixture.commitAll("initial")
+        let mainRepo = try ProjectRepository.open(fixture.root, runner: fixture.runner)
+        #expect(mainRepo.repositoryRoot == mainRepo.root)
+        #expect(try GitRequest.gitCommonDir.arguments(root: mainRepo.root).suffix(3) == ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+
+        let linked = FileManager.default.temporaryDirectory.appendingPathComponent("linked-wt-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: linked) }
+        try fixture.git("worktree", "add", "-b", "wt-branch", linked.path)
+        let linkedRepo = try ProjectRepository.open(linked.path, runner: fixture.runner)
+        #expect(linkedRepo.root != mainRepo.root)
+        #expect(linkedRepo.repositoryRoot == mainRepo.root)
+
+        let plain = FileManager.default.temporaryDirectory.appendingPathComponent("plain-root-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: plain) }
+        let plainRepo = try ProjectRepository.open(plain.path, runner: fixture.runner)
+        #expect(plainRepo.git == nil)
+        #expect(plainRepo.repositoryRoot == plainRepo.root)
+
+        #expect(ProjectPath.isMarkdown("docs/plan.md"))
+        #expect(ProjectPath.isMarkdown("README.MARKDOWN"))
+        #expect(ProjectPath.isMarkdown("notes.mdown"))
+        #expect(ProjectPath.isMarkdown("draft.mkd"))
+        #expect(!ProjectPath.isMarkdown("src/main.swift"))
+        #expect(!ProjectPath.isMarkdown("notes.txt"))
+    }
 }
 
 @Suite struct ProjectLineTests {

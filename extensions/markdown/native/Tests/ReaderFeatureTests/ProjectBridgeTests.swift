@@ -21,13 +21,12 @@ import Testing
             envelope("projectCompare", ["compare": ["kind": "commit", "rev": "--output=x"]]),
             envelope("projectCompare", ["compare": ["kind": "everything"]]),
             envelope("projectDiff", ["compare": ["kind": "uncommitted"], "path": "a", "context": -1]),
-            envelope("projectOpenFile", ["path": "a.md", "line": 0]),
+            envelope("projectOpenFile", ["path": "a.md"]),
             envelope("command", ["name": "openProject", "args": ["root": "relative"]]),
+            envelope("command", ["name": "back", "args": [:]]),
         ]
         for message in refused { #expect(throws: ReaderBridgeError.self) { try ReaderBridgeCodec.decode(body: message) } }
         #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "openFolder", "args": [:]])).type == .command)
-        #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "back", "args": [:]])).type == .command)
-        #expect(throws: ReaderBridgeError.self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": "back", "args": ["to": "x"]])) }
     }
 
     @Test func projectTreeTakesAnOptionalFolderPath() throws {

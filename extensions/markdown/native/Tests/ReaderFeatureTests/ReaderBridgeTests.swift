@@ -28,7 +28,7 @@ import Testing
         ] {
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: bad) }
         }
-        for version in [5, 7] {
+        for version in [6, 8] {
             #expect(throws: ReaderBridgeError.version) {
                 try ReaderBridgeCodec.decode(body: ["v": version, "type": "ready"])
             }
@@ -411,19 +411,23 @@ import Testing
         }
     }
 
-    @Test func libraryQueriesAndStandingCommandsValidateTheirArguments() throws {
+    @Test func libraryQueriesExplorerAndTabCommandsValidateTheirArguments() throws {
         let id = "md-0123456789abcdef0123"
+        let tabId = UUID().uuidString
         let valid: [[String: Any]] = [
-            ["kind": "library", "scope": "inbox", "sort": "updated"], ["kind": "library", "scope": "trash", "sort": "read"],
-            ["kind": "librarySearch", "scope": "kept", "text": "needle"], ["kind": "librarySearch", "scope": "drafts", "text": String(repeating: "é", count: 200)],
-            ["kind": "libraryPreview", "document": id],
+            ["kind": "library", "scope": "inbox", "sort": "updated"],
+            ["kind": "library", "scope": "repository", "sort": "updated"],
+            ["kind": "library", "scope": "trash", "sort": "read"],
+            ["kind": "librarySearch", "scope": "kept", "text": "needle"],
+            ["kind": "librarySearch", "scope": "repository", "text": "plan"],
+            ["kind": "librarySearch", "scope": "drafts", "text": String(repeating: "é", count: 200)],
         ]
         for query in valid { #expect(try ReaderBridgeCodec.decode(body: envelope("query", query)).type == .query) }
         let invalid: [[String: Any]] = [
             ["kind": "library", "scope": "recent", "sort": "updated"], ["kind": "library", "scope": "inbox"], ["kind": "library", "scope": "inbox", "sort": "title"],
             ["kind": "library", "scope": "inbox", "sort": "updated", "query": "x"], ["kind": "librarySearch", "scope": "inbox", "text": ""],
-            ["kind": "librarySearch", "scope": "inbox", "text": String(repeating: "a", count: 201)], ["kind": "libraryPreview", "document": "md-1"],
-            ["kind": "libraryPreview", "document": id, "revision": 1],
+            ["kind": "librarySearch", "scope": "inbox", "text": String(repeating: "a", count: 201)],
+            ["kind": "libraryPreview", "document": id],
         ]
         for query in invalid { #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("query", query)) } }
         for action in ["keep", "unkeep", "trash", "restore"] {
@@ -435,16 +439,50 @@ import Testing
                                     ["documents": [id], "action": "keep", "standing": "kept"]] {
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": "setStanding", "args": args])) }
         }
-        let from: [String: Any] = ["scope": "kept", "sort": "read", "selected": id]
-        for args: [String: Any] in [["document": id], ["document": id, "from": from], ["document": id, "from": ["scope": "inbox", "sort": "updated", "selected": NSNull()]]] {
-            #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "openDocument", "args": args])).type == .command)
+        // Tab and Explorer commands.
+        for name in ["tabActivate", "tabClose", "tabKeep"] {
+            #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": name, "args": ["id": tabId]])).type == .command)
+            #expect(throws: ReaderBridgeError.self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": name, "args": ["id": "not-a-uuid"]])) }
         }
-        for args: [String: Any] in [["document": "md-1"], ["document": id, "from": ["scope": "inbox", "sort": "updated"]],
-                                    ["document": id, "from": ["scope": "recent", "sort": "updated", "selected": NSNull()]], ["document": id, "ref": "x"]] {
-            #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": "openDocument", "args": args])) }
+        for name in ["tabNew", "toggleExplorer"] {
+            #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": name])).type == .command)
+            #expect(throws: ReaderBridgeError.self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": name, "args": ["extra": true]])) }
         }
-        #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "showLibrary"])).type == .command)
-        #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": "showLibrary", "args": ["scope": "kept"]])) }
+        #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "explorerOpenPath", "args": ["path": "src/a.ts", "preview": true]])).type == .command)
+        #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "explorerOpenChange", "args": ["compare": ["kind": "uncommitted"], "path": "src/a.ts"]])).type == .command)
+        #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "explorerOpenLibrary", "args": ["ref": "tok-1", "preview": false]])).type == .command)
+        for bad: [String: Any] in [
+            ["name": "explorerOpenPath", "args": ["path": "../escape", "preview": true]],
+            ["name": "explorerOpenPath", "args": ["path": "a.md"]],
+            ["name": "explorerOpenChange", "args": ["compare": ["kind": "bad"], "path": "a.ts"]],
+            ["name": "explorerOpenLibrary", "args": ["ref": "", "preview": true]],
+            ["name": "back", "args": [:]],
+            ["name": "showLibrary", "args": [:]],
+            ["name": "openDocument", "args": ["document": id]],
+            ["name": "toggleOutline", "args": [:]],
+            ["name": "saveSettings", "args": ["patch": ["outlineWidth": 260]]],
+            ["name": "saveSettings", "args": ["patch": ["outlineOpen": true]]],
+        ] {
+            #expect(throws: ReaderBridgeError.self) { try ReaderBridgeCodec.decode(body: envelope("command", bad)) }
+        }
+        #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "saveSettings", "args": ["patch": ["explorerWidth": 280, "explorerOpen": false]]])).type == .command)
+        // Explorer state mirror envelope (both directions) and pane/empty native envelopes.
+        let explorerState = ExplorerState(open: true, width: 280, section: .library,
+                                          files: .init(filter: "md", toggled: ["src"], collapsed: [], loaded: ["vendor"]),
+                                          changes: .init(compare: .uncommitted, filter: "", toggled: [], collapsed: []),
+                                          library: .init(scope: .repository, sort: .read, filter: "plan", selected: [id]))
+        let decodedExplorer = try ReaderBridgeCodec.decode(body: envelope("explorer", ["state": explorerState.json]))
+        #expect(decodedExplorer.type == .explorer)
+        #expect(decodedExplorer.explorerState == explorerState)
+        try ReaderBridgeCodec.validateNativeEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "explorer", "state": explorerState.json])
+        try ReaderBridgeCodec.validateNativeEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "empty"])
+        try ReaderBridgeCodec.validateNativeEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "pane", "tabs": [], "root": ["path": "/srv/r", "display": "/srv/r", "git": true], "explorerAvailable": true])
+        #expect(throws: ReaderBridgeError.self) {
+            try ReaderBridgeCodec.validateNativeEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "library", "scope": "inbox"])
+        }
+        #expect(throws: ReaderBridgeError.self) {
+            try ReaderBridgeCodec.validateNativeEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "empty", "extra": true])
+        }
         #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "chooseStore"])).type == .command)
         #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "chooseStore", "args": [String: Any]()])).type == .command)
         #expect(throws: (any Error).self) {

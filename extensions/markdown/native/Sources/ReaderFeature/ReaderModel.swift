@@ -57,9 +57,6 @@ public final class ReaderModel {
     public var live = false
     @ObservationIgnored private var draftIdentity: UUID?
     @ObservationIgnored private var metadata: [String: Any] = [:]
-    /// The label of the bar's Back control while the shown document was opened from another
-    /// view of this window, such as a project. Nil hides the control.
-    @ObservationIgnored public var backLabel: String?
     @ObservationIgnored private var sentBlockKeys: Set<String> = []
     @ObservationIgnored private var requestedSourceGeneration: UInt64 = 0
     @ObservationIgnored private var mirrorSequence = 0
@@ -74,6 +71,8 @@ public final class ReaderModel {
     @ObservationIgnored public private(set) var standing: Standing?
     /// Called when the watcher finds that the shown stored document's standing changed.
     @ObservationIgnored public var onStanding: ((_ document: String, _ standing: Standing) -> Void)?
+    /// Called after the document page updates presentation settings (`codeWrap`, `explorerWidth`, `explorerOpen`).
+    @ObservationIgnored public var onSettingsChanged: (() -> Void)?
     public private(set) var snapshot: DocumentSnapshot?
     public private(set) var rendered: RenderedDocument?
     public private(set) var isDraft = false
@@ -92,12 +91,12 @@ public final class ReaderModel {
     public private(set) var timings: ReaderTimings?
     public private(set) var lastRestore: PositionRestore = .none
     public private(set) var recoveries = 0
-    public var outlineVisible = true
+    public var explorerVisible = true
 
-    public func toggleOutline() {
-        outlineVisible.toggle()
-        state.setPresentation(outlineOpen: outlineVisible)
-        Task { await sendCommand("toggleOutline") }
+    public func toggleExplorer() {
+        explorerVisible.toggle()
+        state.setPresentation(explorerOpen: explorerVisible)
+        Task { await sendCommand("toggleExplorer") }
     }
 
     public var readingStatus: String {
@@ -176,7 +175,7 @@ public final class ReaderModel {
         self.platform = platform
         self.state = state
         self.settings = state.settings
-        self.outlineVisible = state.outlineOpen
+        self.explorerVisible = state.explorerOpen
         self.page = ReaderPageFactory.make(assets: assets, root: webRoot)
         page.receiveMessage = { [weak self] message in try await self?.receive(message) }
         page.contentProcessTerminated = { [weak self] in
@@ -563,7 +562,6 @@ public final class ReaderModel {
             meta["standing"] = value.rawValue
         } else { standing = nil }
         meta = mergedMetadata(meta, override: metadata)
-        if let backLabel { meta["back"] = ["label": backLabel] } else { meta.removeValue(forKey: "back") }
         let starts = Self.anchorStarts(rendered.blocks)
         let headings: [[String: Any]] = rendered.outline.map { heading in
             ["level": heading.level, "text": heading.title, "anchor": heading.id, "start": starts[heading.id] ?? 0]
@@ -573,7 +571,7 @@ public final class ReaderModel {
             "source": snapshot.source, "generation": generation,
             "blocks": blockPayload(rendered, incremental: false), "headings": headings,
             "settings": ["zoom": ReaderZoom.shared.payload, "codeWrap": settings.wrapCode, "appearance": state.appearance, "darkTheme": state.darkTheme,
-                         "outlineWidth": state.outlineWidth, "outlineOpen": state.outlineOpen] as [String: Any],
+                         "explorerWidth": state.explorerWidth, "explorerOpen": state.explorerOpen] as [String: Any],
             "live": live,
         ]
         if let position, let start = position.blockStart, let offset = position.offsetY {
@@ -664,7 +662,7 @@ public final class ReaderModel {
         case .query:
             if page.onMessage != nil {
                 if ["reviewComments", "reviewDraft"].contains(message.fields["kind"] as? String) { return nil }
-                if ["library", "librarySearch", "libraryPreview"].contains(message.fields["kind"] as? String) { return nil }
+                if ["library", "librarySearch"].contains(message.fields["kind"] as? String) { return nil }
                 if message.fields["kind"] as? String == "review", message.fields["against"] as? String == "base" { return nil }
             }
             return try await query(message.fields)
@@ -676,9 +674,12 @@ public final class ReaderModel {
         case .edits, .agentRefused, .prompt:
             guard page.onMessage != nil else { throw ReaderBridgeError.invalid("No edit or prompt owner") }
             return nil
-        case .projectTree, .projectFile, .projectCompare, .projectDiff, .projectToken, .projectLog, .projectOpenFile,
+        case .explorer:
+            return page.onMessage != nil ? nil : [:]
+        case .projectTree, .projectFile, .projectCompare, .projectDiff, .projectToken, .projectLog,
              .projectReviewed, .projectSetReviewed:
-            throw ReaderBridgeError.invalid("A document page has no project")
+            guard page.onMessage != nil else { throw ReaderBridgeError.invalid("A document page has no project") }
+            return nil
         }
     }
 
@@ -727,8 +728,9 @@ public final class ReaderModel {
         case "saveSettings":
             let patch = args["patch"] as? [String: Any] ?? args
             settings = PageSettings(wrapCode: patch["codeWrap"] as? Bool ?? settings.wrapCode)
-            state.setPresentation(appearance: patch["appearance"] as? String, darkTheme: patch["darkTheme"] as? String, outlineWidth: patch["outlineWidth"] as? Double, outlineOpen: patch["outlineOpen"] as? Bool)
-            if let open = patch["outlineOpen"] as? Bool { outlineVisible = open }
+            state.setPresentation(appearance: patch["appearance"] as? String, darkTheme: patch["darkTheme"] as? String, explorerWidth: patch["explorerWidth"] as? Double, explorerOpen: patch["explorerOpen"] as? Bool)
+            if let open = patch["explorerOpen"] as? Bool { explorerVisible = open }
+            onSettingsChanged?()
         default: throw ReaderBridgeError.invalid("Unsupported command")
         }
         return [:]
@@ -1243,10 +1245,47 @@ public final class ReaderModel {
         settings = PageSettings(wrapCode: !settings.wrapCode)
     }
 
+    /// Clears the shown document and tells the page to display the empty state with no open tabs.
+    public func showEmpty() async {
+        await waitForSnapshotDelivery()
+        guard !closed else { return }
+        await savePosition()
+        generation += 1
+        loadPending = false
+        supersedeDisplay()
+        preparations.discardWaiting()
+        updates.stop()
+        positionTask?.cancel()
+        review.close()
+        inspection.close()
+        snapshot = nil
+        rendered = nil
+        isDraft = false
+        draftIdentity = nil
+        draftGeneration = nil
+        metadata = [:]
+        standing = nil
+        displayedPresentation = nil
+        pageState = nil
+        showingSource = false
+        findVisible = false
+        lock = .reading
+        update = nil
+        failure = nil
+        latestRevision = nil
+        sentBlockKeys = []
+        assets.replace([:])
+        mirrorSequence += 1
+        sourceGeneration = 0
+        renderedGeneration = nil
+        phase = .ready
+        _ = try? await sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "empty"])
+    }
+
     private func applySettings() async {
         await sendCommand("applySettings", args: ["zoom": ReaderZoom.shared.payload, "codeWrap": settings.wrapCode,
                                                   "appearance": state.appearance, "darkTheme": state.darkTheme,
-                                                  "outlineWidth": state.outlineWidth, "outlineOpen": state.outlineOpen])
+                                                  "explorerWidth": state.explorerWidth, "explorerOpen": state.explorerOpen])
     }
 
     public func toggleSource() async {

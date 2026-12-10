@@ -11,8 +11,8 @@ struct NativeLaunch {
         if let index = arguments.firstIndex(of: "--live") {
             guard index + 1 < arguments.count, arguments[index + 1].hasPrefix("/"),
                   arguments.filter({ $0 == "--live" }).count == 1,
-                  ["--pane", "--editor", "--project", "--library", "--ask-check", "--code-ask-check"].contains(arguments.first) else {
-                return Self(mode: .usage("--live requires one private absolute configuration path with --pane, --editor, --project, --library, --ask-check or --code-ask-check"), livePath: nil)
+                  ["--pane", "--editor", "--project", "--ask-check", "--code-ask-check"].contains(arguments.first) else {
+                return Self(mode: .usage("--live requires one private absolute configuration path with --pane, --editor, --project, --ask-check or --code-ask-check"), livePath: nil)
             }
             livePath = arguments[index + 1]
             arguments.removeSubrange(index...index + 1)
@@ -28,23 +28,31 @@ enum LaunchMode {
     case editor(EditorLaunch)
     /// Shows a project folder: its files and its changes.
     case project(ProjectLaunch)
-    /// Shows the Library of one store.
-    case library(LibraryLaunch)
-    /// Shows one stored document in a reader window over the terminal pane that runs the
-    /// program, for as long as the pane and the reader stay open.
-    case pane(PaneTarget)
+    /// Shows a document, Markdown file, or empty tabbed pane over the terminal pane that runs the
+    /// program, with the Explorer rooted at `--root`.
+    case pane(PaneLaunch)
 
-    enum PaneTarget: Sendable {
-        struct Pin: Sendable {
+    struct PaneLaunch: Equatable, Sendable {
+        enum Explorer: String, Equatable, Sendable { case files, library }
+        struct Pin: Equatable, Sendable {
             let revision: Int
             let digest: String
         }
+        enum Subject: Equatable, Sendable {
+            case document(store: String, document: String, pin: Pin?)
+            case request(String)
+            case file(String)
+            case empty
+        }
 
-        case document(store: String, document: String, pin: Pin?)
-        case request(String)
+        let root: String
+        let store: String?
+        let explorer: Explorer
+        let origin: LaunchOrigin?
+        let subject: Subject
     }
 
-    private static let paneUsage = "--pane <open request.json> | --pane --store <store directory> [--revision <positive integer> --digest <sha256:digest>] <document ID>"
+    private static let paneUsage = "--pane --root <absolute directory> [--store <store directory>] [--explorer files|library] [--origin <JSON>] [<document ID> [--revision <positive integer> --digest <sha256:digest>] | --file <absolute path> | <open request.json>]"
     /// Renders one document into a PNG image of the page. `review` names the revision to compare
     /// the document's revision with (`previous` for the one before it); the image then shows the
     /// comparison. `darkTheme` names the Catppuccin flavour of the dark appearance; `click` names a
@@ -83,14 +91,14 @@ enum LaunchMode {
 
     var isCheck: Bool {
         switch self {
-        case .direct, .pane, .editor, .project, .library: false
+        case .direct, .pane, .editor, .project: false
         default: true
         }
     }
 
     var isPane: Bool {
         switch self {
-        case .pane, .editor, .project, .library: true
+        case .pane, .editor, .project: true
         default: false
         }
     }
@@ -104,10 +112,6 @@ enum LaunchMode {
         if first == "--project" {
             do { return .project(try ProjectLaunch.parse(Array(arguments.dropFirst()))) }
             catch { return .usage(String(describing: error)) }
-        }
-        if first == "--library" {
-            guard let launch = LibraryLaunch.parse(Array(arguments.dropFirst())) else { return .usage(LibraryLaunch.usage) }
-            return .library(launch)
         }
         var options: [String: String] = [:]
         var positional: [String] = []
@@ -126,15 +130,7 @@ enum LaunchMode {
         }
         switch first {
         case "--pane":
-            guard positional.count == 1, let document = positional.first, !document.hasPrefix("--") else { return .usage(paneUsage) }
-            if options.isEmpty { return .pane(.request(document)) }
-            guard let store = options["store"] else { return .usage(paneUsage) }
-            if options.count == 1 { return .pane(.document(store: store, document: document, pin: nil)) }
-            if options.count == 3, let number = options["revision"], let revision = Int(number), revision > 0,
-               let digest = options["digest"], digest.wholeMatch(of: /sha256:[a-f0-9]{64}/) != nil {
-                return .pane(.document(store: store, document: document, pin: .init(revision: revision, digest: digest)))
-            }
-            return .usage(paneUsage)
+            return parsePane(options: options, positional: positional)
         case "--export-image":
             guard let output = options["out"], let input = positional.first else {
                 return .usage("--export-image --out <image.png> [--width 900] [--max-height 6000] [--appearance light|dark] [--dark-theme frappe|macchiato|mocha] [--review previous|n] [--click <selector>] [--answer <answer.md>] <file.md | open request>")
@@ -180,8 +176,58 @@ enum LaunchMode {
         default:
             // An unknown option is an error, so that a caller that expects a newer mode never
             // starts an older mode in its place.
-            return .usage("unknown option \(first); options: --pane, --editor, --project, --library, --export-image, --verify, --source-check, --project-check, --library-check, --ask-check, --code-ask-check")
+            return .usage("unknown option \(first); options: --pane, --editor, --project, --export-image, --verify, --source-check, --project-check, --library-check, --ask-check, --code-ask-check")
         }
+    }
+
+    private static func parsePane(options: [String: String], positional: [String]) -> LaunchMode {
+        let allowed: Set<String> = ["root", "store", "file", "explorer", "revision", "digest", "origin"]
+        guard Set(options.keys).isSubset(of: allowed), positional.count <= 1 else { return .usage(paneUsage) }
+        func absolute(_ value: String?) -> String? {
+            guard let value, value.hasPrefix("/"), value.utf8.count <= 4096, !value.utf8.contains(0) else { return nil }
+            return value
+        }
+        guard let root = absolute(options["root"]) else { return .usage(paneUsage) }
+        if options["store"] != nil, absolute(options["store"]) == nil { return .usage(paneUsage) }
+        let store = options["store"]
+        let explorer: PaneLaunch.Explorer
+        if let raw = options["explorer"] {
+            guard let parsed = PaneLaunch.Explorer(rawValue: raw) else { return .usage(paneUsage) }
+            explorer = parsed
+        } else {
+            explorer = .files
+        }
+        var origin: LaunchOrigin?
+        if let json = options["origin"] {
+            guard json.utf8.count <= 8192, let decoded = try? JSONDecoder().decode(LaunchOrigin.self, from: Data(json.utf8)), decoded.isUsable else {
+                return .usage(paneUsage)
+            }
+            origin = decoded
+        }
+        let hasRevision = options["revision"] != nil
+        let hasDigest = options["digest"] != nil
+        guard hasRevision == hasDigest else { return .usage(paneUsage) }
+        var pin: PaneLaunch.Pin?
+        if let revText = options["revision"], let digest = options["digest"] {
+            guard let revision = Int(revText), revision > 0,
+                  digest.wholeMatch(of: /sha256:[a-f0-9]{64}/) != nil else { return .usage(paneUsage) }
+            pin = PaneLaunch.Pin(revision: revision, digest: digest)
+        }
+        if let file = options["file"] {
+            guard absolute(file) != nil, positional.isEmpty, pin == nil else { return .usage(paneUsage) }
+            return .pane(PaneLaunch(root: root, store: store, explorer: explorer, origin: origin, subject: .file(file)))
+        }
+        if let argument = positional.first {
+            guard !argument.hasPrefix("--") else { return .usage(paneUsage) }
+            if let store {
+                return .pane(PaneLaunch(root: root, store: store, explorer: explorer, origin: origin,
+                                        subject: .document(store: store, document: argument, pin: pin)))
+            }
+            guard pin == nil else { return .usage(paneUsage) }
+            return .pane(PaneLaunch(root: root, store: nil, explorer: explorer, origin: origin, subject: .request(argument)))
+        }
+        guard pin == nil else { return .usage(paneUsage) }
+        return .pane(PaneLaunch(root: root, store: store, explorer: explorer, origin: origin, subject: .empty))
     }
 }
 

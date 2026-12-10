@@ -117,7 +117,7 @@ struct LibraryQueries {
         try store.publish(2, "# Report\n\nNew text.\n")
         let model = reader(ReadingStateStore(directory: nil))
         try await model.showSnapshot(DocumentLoader.load(store.reference))
-        let reply = try await model.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:6,type:'query',id:'stored-review',kind:'review',against:1});") as? [String: Any]
+        let reply = try await model.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:7,type:'query',id:'stored-review',kind:'review',against:1});") as? [String: Any]
         #expect(reply?["ok"] as? Bool == true)
         let summary = try #require(reply?["summary"] as? [String: Any])
         #expect(Set(summary.keys) == Set(["base", "target", "changedRegions", "addedLines", "removedLines", "assetChanges", "partial", "line"]))
@@ -133,24 +133,5 @@ struct LibraryQueries {
         #expect(html.contains("Old text."))
         #expect(html.contains("New text."))
         await model.close()
-    }
-
-    /// The preview renders the latest revision as Read does and names its standing and source path.
-    @Test func previewRendersTheLatestRevisionWithItsStanding() async throws {
-        let store = try LibraryQueryStore()
-        defer { try? FileManager.default.removeItem(at: store.root) }
-        let id = try store.add(1, source: "# Preview\n\nA paragraph.\n", title: "Preview")
-        try Data(#"{"version":1,"standing":"kept","at":"2026-12-10T00:00:00.000Z"}"#.utf8)
-            .write(to: store.root.appendingPathComponent("documents/\(id)/standing.json"))
-        _ = NSApplication.shared
-        let library = LibraryPage(webRoot: ReaderHostFixture.root)
-        let preview = try await library.preview(root: FileAccess.canonicalPath(store.root.path), storeId: store.storeId, document: id)
-        let document = try #require(preview["document"] as? [String: Any])
-        #expect(document["id"] as? String == id && document["kind"] as? String == "published" && document["revision"] as? Int == 1)
-        #expect(document["standing"] as? String == "kept")
-        #expect((document["path"] as? String)?.hasSuffix("documents/\(id)/revisions/1/source.md") == true)
-        let blocks = try #require(preview["blocks"] as? [[String: Any]])
-        #expect(blocks.count == 2 && (blocks.first?["html"] as? String)?.contains("Preview") == true)
-        #expect((preview["headings"] as? [[String: Any]])?.first?["text"] as? String == "Preview")
     }
 }

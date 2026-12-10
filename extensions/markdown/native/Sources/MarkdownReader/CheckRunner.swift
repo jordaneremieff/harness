@@ -55,7 +55,7 @@ struct CheckRunner {
         case .usage(let text):
             FileHandle.standardError.write(Data(TerminalText.line("usage: MarkdownReader \(text)").utf8))
             status = 2
-        case .direct, .pane, .editor, .project, .library:
+        case .direct, .pane, .editor, .project:
             status = 0
         }
         Self.checkPasteboard.releaseGlobally()

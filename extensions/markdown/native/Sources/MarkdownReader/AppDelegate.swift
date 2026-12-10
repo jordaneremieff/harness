@@ -80,11 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func finishLaunch() {
         if case .editor(let launch) = mode { startEditor(launch); return }
         if case .project(let launch) = mode { startProject(launch); return }
-        if case .library(let launch) = mode { startLibrary(launch); return }
-        if case .pane(let target) = mode {
-            startPane(target)
-            return
-        }
+        if case .pane(let launch) = mode { startPane(launch); return }
         if case .direct = mode { refuseDirectLaunch(); return }
         Task { await CheckRunner(mode: mode, windows: windows, live: liveConfiguration).run() }
     }
@@ -100,8 +96,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // A quit request to a pane reader, such as a scripted quit or a logout, ends it like its
-        // close control: the position is saved and the terminal restored before the exit.
         guard let paneHost else { return .terminateNow }
         paneHost.end(status: 0)
         return .terminateCancel
@@ -112,100 +106,86 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let terminal = PaneTerminal() else {
                 await failLaunch("The editor pane needs terminal input and output.", status: 2)
             }
+            guard let canonicalRoot = await Task.detached(operation: { ProjectRepository.canonical(launch.root) }).value else {
+                await failLaunch("\(launch.root) is not a folder.")
+            }
             do {
                 let (record, origin) = try await Task.detached { try launch.load() }.value
                 let workspace = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: launch.store)
-                workspace.launchOrigin = origin; workspace.add(record)
-                if let liveConfiguration { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
+                workspace.rootPath = canonicalRoot
+                workspace.launchOrigin = origin
+                workspace.add(record)
                 let model = ReaderModel(reference: .file(path: "draft:" + record.id.uuidString), platform: windows.platform, state: windows.state)
-                let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace)
+                let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace,
+                                    root: canonicalRoot, storeRoot: launch.store, initialExplorerSection: .files,
+                                    initialSubject: .draft)
+                host.onWorkspaceChange = { [weak self] window, workspace in self?.windows.adoptEditor(window, workspace: workspace) }
                 paneHost = host
-                windows.adoptEditor(host.start(startupDeadline: startupDeadline), workspace: workspace)
+                let window = host.start(origin: origin, startupDeadline: startupDeadline)
+                if let liveConfiguration { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
+                windows.adoptEditor(window, workspace: workspace)
             } catch {
                 await failLaunch("Editor not opened: \(error)")
             }
         }
     }
 
-    /// `--project`: a pane over the terminal that shows a project folder. With `--live` the
-    /// conversation connects through a workspace, as an editor pane does.
+    /// `--project`: a pane over the terminal that shows a project folder in the unified tabbed container.
     private func startProject(_ launch: ProjectLaunch) {
         Task { @MainActor in
             guard let terminal = PaneTerminal() else {
                 await failLaunch("The project pane needs terminal input and output.", status: 2)
             }
             let root = launch.subject.root
-            guard await Task.detached(operation: { ProjectRepository.canonical(root) }).value != nil else {
+            guard let canonicalRoot = await Task.detached(operation: { ProjectRepository.canonical(root) }).value else {
                 await failLaunch("\(root) is not a folder.")
             }
-            var workspace: EditorWorkspace?
-            if liveConfiguration != nil {
-                let live = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: launch.store)
-                live.launchOrigin = launch.origin
-                workspace = live
-            }
-            let model = ReaderModel(reference: .file(path: "project:" + root), platform: windows.platform, state: windows.state)
-            let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace)
-            host.project = launch.subject
+            var subject = launch.subject
+            subject.root = canonicalRoot
+            let workspace = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: launch.store)
+            workspace.rootPath = canonicalRoot
+            workspace.launchOrigin = launch.origin
+            let model = ReaderModel(reference: .file(path: "project:" + canonicalRoot), platform: windows.platform, state: windows.state)
+            let initialSection: ExplorerState.Section = (subject.compare != nil || subject.view == .changes) ? .changes : .files
+            let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace,
+                                root: canonicalRoot, storeRoot: launch.store, initialExplorerSection: initialSection,
+                                initialSubject: .project(subject))
             host.projectOrigin = launch.origin
             host.onWorkspaceChange = { [weak self] window, workspace in self?.windows.adoptEditor(window, workspace: workspace) }
             paneHost = host
-            if let liveConfiguration, let workspace { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
             let window = host.start(origin: launch.origin, startupDeadline: startupDeadline)
-            if let workspace { windows.adoptEditor(window, workspace: workspace) } else { windows.adopt(window, model: model) }
+            if let liveConfiguration { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
+            windows.adoptEditor(window, workspace: workspace)
         }
     }
 
-    /// `--library`: a pane on the Library of one store. The store is checked before the terminal
-    /// changes. With `--live` the conversation connects through a workspace, as a project pane does.
-    private func startLibrary(_ launch: LibraryLaunch) {
-        Task { @MainActor in
-            let store = launch.store
-            let checked = await Task.detached { () -> Result<String, any Error> in
-                Result { FileAccess.canonicalPath(try DirectoryStore(root: URL(fileURLWithPath: store)).root.path) }
-            }.value
-            let root: String
-            switch checked {
-            case .success(let canonical): root = canonical
-            case .failure(let error): await failLaunch("The Library of \(store) cannot be shown: \(error)")
-            }
-            guard let terminal = PaneTerminal() else {
-                await failLaunch("The Library pane needs terminal input and output.", status: 2)
-            }
-            var workspace: EditorWorkspace?
-            if liveConfiguration != nil {
-                let live = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: root)
-                live.launchOrigin = launch.origin
-                workspace = live
-            }
-            let model = ReaderModel(reference: .file(path: "library:" + root), platform: windows.platform, state: windows.state)
-            let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace)
-            host.library = root
-            host.onWorkspaceChange = { [weak self] window, workspace in self?.windows.adoptEditor(window, workspace: workspace) }
-            paneHost = host
-            if let liveConfiguration, let workspace { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
-            let window = host.start(origin: launch.origin, startupDeadline: startupDeadline)
-            if let workspace { windows.adoptEditor(window, workspace: workspace) } else { windows.adopt(window, model: model) }
-        }
-    }
-
-    /// Pane mode: checks the store and the document before the terminal changes, so that a wrong
-    /// argument ends with one error line and a nonzero status in the pane.
-    private func startPane(_ target: LaunchMode.PaneTarget) {
+    /// `--pane`: validates `--root` and the optional subject before entering the terminal.
+    private func startPane(_ launch: LaunchMode.PaneLaunch) {
         let label: String
-        switch target {
+        switch launch.subject {
         case .document(_, let document, _): label = document
         case .request(let path): label = URL(fileURLWithPath: path).lastPathComponent
+        case .file(let path): label = URL(fileURLWithPath: path).lastPathComponent
+        case .empty: label = launch.root
         }
         Task {
             guard let terminal = PaneTerminal() else {
                 await failLaunch("--pane needs a terminal on standard input and output.", status: 2)
             }
-            let load = Task.detached { () -> Result<(DocumentReference, Int?, String?, LaunchOrigin?), OpenIntakeError> in
+            guard let canonicalRoot = await Task.detached(operation: { ProjectRepository.canonical(launch.root) }).value else {
+                await failLaunch("\(launch.root) is not a folder.")
+            }
+            let initialSection: ExplorerState.Section = launch.explorer == .library ? .library : .files
+            enum Resolved {
+                case stored(root: String, storeId: String, document: String, revision: Int?, digest: String?, origin: LaunchOrigin?)
+                case file(path: String, origin: LaunchOrigin?)
+                case empty(origin: LaunchOrigin?)
+            }
+            let load = Task.detached { () -> Result<Resolved, OpenIntakeError> in
                 do {
-                    switch target {
-                    case .document(let root, let document, let pin):
-                        let store = try DirectoryStore(root: URL(fileURLWithPath: root))
+                    switch launch.subject {
+                    case .document(let storePath, let document, let pin):
+                        let store = try DirectoryStore(root: URL(fileURLWithPath: storePath))
                         if let pin {
                             let loaded = try store.loadRevision(document, revision: pin.revision)
                             guard loaded.record.digest == pin.digest else {
@@ -214,12 +194,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                         } else {
                             _ = try store.document(document)
                         }
-                        return .success((.stored(root: FileAccess.canonicalPath(root), storeId: store.storeId, document: document), pin?.revision, pin?.digest, nil))
+                        return .success(.stored(root: FileAccess.canonicalPath(storePath), storeId: store.storeId,
+                                                document: document, revision: pin?.revision, digest: pin?.digest, origin: launch.origin))
                     case .request(let path):
                         let target = try OpenIntake.classify(URL(fileURLWithPath: path))
                         guard case .stored(let store, let request, let file) = target else { throw OpenIntakeError.notAnOpenRequest }
                         _ = try OpenIntake.accept(store, request, requestFile: file)
-                        return .success((target.reference, request.revision, request.digest, request.launchOrigin))
+                        return .success(.stored(root: FileAccess.canonicalPath(store.root.path), storeId: store.storeId,
+                                                document: request.document, revision: request.revision, digest: request.digest,
+                                                origin: request.launchOrigin ?? launch.origin))
+                    case .file(let path):
+                        guard let canonical = ProjectRepository.canonicalFile(path) else {
+                            throw OpenIntakeError.invalidRequest("\(path) is not an existing regular file")
+                        }
+                        guard ProjectPath.isMarkdown(canonical) else {
+                            throw OpenIntakeError.invalidRequest("Only Markdown files open with --file")
+                        }
+                        return .success(.file(path: canonical, origin: launch.origin))
+                    case .empty:
+                        if let storePath = launch.store {
+                            _ = try DirectoryStore(root: URL(fileURLWithPath: storePath))
+                        }
+                        return .success(.empty(origin: launch.origin))
                     }
                 } catch let error as OpenIntakeError {
                     return .failure(error)
@@ -229,28 +225,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     return .failure(.invalidRequest(error.localizedDescription))
                 }
             }
-            var outcome: Result<(DocumentReference, Int?, String?, LaunchOrigin?), OpenIntakeError>?
+            var outcome: Result<Resolved, OpenIntakeError>?
             if let startupDeadline {
                 _ = await PaneHost.run(until: startupDeadline) { outcome = await load.value }
             } else { outcome = await load.value }
             guard let outcome else { await failLaunch("The document store did not respond before the startup deadline.") }
             switch outcome {
-            case .success(let (reference, revision, digest, origin)):
+            case .success(let resolved):
+                let storeRoot: String?
+                let reference: DocumentReference
+                let initialSubject: PaneHost.InitialSubject
+                let origin: LaunchOrigin?
+                switch resolved {
+                case .stored(let root, let storeId, let document, let revision, let digest, let launchOrigin):
+                    storeRoot = root
+                    reference = .stored(root: root, storeId: storeId, document: document)
+                    initialSubject = .stored(root: root, storeId: storeId, document: document, revision: revision, digest: digest)
+                    origin = launchOrigin
+                case .file(let path, let launchOrigin):
+                    storeRoot = launch.store.map { FileAccess.canonicalPath($0) } ?? windows.state.selectedStoreRoot
+                    reference = .file(path: path)
+                    initialSubject = .file(path)
+                    origin = launchOrigin
+                case .empty(let launchOrigin):
+                    storeRoot = launch.store.map { FileAccess.canonicalPath($0) } ?? windows.state.selectedStoreRoot
+                    reference = .file(path: "empty:" + canonicalRoot)
+                    initialSubject = .empty(focus: launch.explorer == .library ? .library : nil)
+                    origin = launchOrigin
+                }
                 let model = ReaderModel(reference: reference, platform: windows.platform, state: windows.state)
-                let workspace: EditorWorkspace?
-                if livePath != nil {
-                    let root: String? = if case .stored(let root, _, _) = reference { root } else { windows.state.selectedStoreRoot }
-                    let live = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: root)
-                    live.reading = model; live.launchOrigin = origin
-                    if let liveConfiguration { live.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
-                    workspace = live
-                } else { workspace = nil }
-                let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace)
+                let workspace = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: storeRoot)
+                workspace.rootPath = canonicalRoot
+                workspace.launchOrigin = origin
+                let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace,
+                                    root: canonicalRoot, storeRoot: storeRoot, initialExplorerSection: initialSection,
+                                    initialSubject: initialSubject)
                 host.onWorkspaceChange = { [weak self] window, workspace in self?.windows.adoptEditor(window, workspace: workspace) }
                 paneHost = host
-                let window = host.start(revision: revision, digest: digest, origin: origin, startupDeadline: startupDeadline)
-                if let workspace { windows.adoptEditor(window, workspace: workspace) }
-                else { windows.adopt(window, model: model) }
+                let window = host.start(origin: origin, startupDeadline: startupDeadline)
+                if let liveConfiguration { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
+                windows.adoptEditor(window, workspace: workspace)
             case .failure(let error):
                 await failLaunch("\(label) cannot be shown: \(error)")
             }
@@ -259,25 +273,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: - Menu actions
 
-    @objc func newScratchpad(_ sender: Any?) { paneHost?.newScratchpad() }
-    @objc func showDrafts(_ sender: Any?) { paneHost?.newScratchpad(showDrafts: true) }
+    private var activeContainer: PaneContainer? { windows.keyContainer ?? paneHost?.container }
+
+    @objc func newScratchpad(_ sender: Any?) { activeContainer?.newScratchpadTab() }
+    @objc func closeTab(_ sender: Any?) { activeContainer?.closeActiveTab() }
+    @objc func nextTab(_ sender: Any?) { activeContainer?.selectNextTab() }
+    @objc func previousTab(_ sender: Any?) { activeContainer?.selectPreviousTab() }
+    @objc func selectTab(_ sender: NSMenuItem) { activeContainer?.selectTab(at: sender.tag) }
+    @objc func showDrafts(_ sender: Any?) { activeContainer?.focusExplorerLibrary(scope: .drafts) }
+    @objc func focusLibrary(_ sender: Any?) { activeContainer?.focusExplorerLibrary() }
+    @objc func toggleExplorer(_ sender: Any?) { activeContainer?.toggleExplorer() }
+    @objc func keepDocument(_ sender: Any?) { activeContainer?.sendCommand("keep") }
+    @objc func openPalette(_ sender: Any?) { activeContainer?.sendCommand("open") }
     @objc func saveEditor(_ sender: Any?) { windows.keyEditor?.save() }
     @objc func saveEditorAs(_ sender: Any?) { windows.keyEditor?.saveAs() }
 
-    @objc func showLibrary(_ sender: Any?) { paneHost?.showLibrary() }
-
-    /// Open… adds a local Markdown file to the pane's editor.
-    @objc func openDocument(_ sender: Any?) { (paneHost?.workspace ?? windows.keyEditor)?.openFile() }
-
-    /// Open Folder…: the pane shows the chosen folder in place.
+    /// Open Folder…: re-roots the pane's Explorer to the chosen folder.
     @objc func openFolder(_ sender: Any?) {
         Task { @MainActor in
-            guard let root = await ProjectSurface.chooseFolder(window: nil),
-                  let surface = windows.keySurface ?? windows.keyContainer?.document else { return }
-            let container = ProjectContainer.wrap(surface) {
-                ProjectSurface(state: windows.state, platform: windows.platform, stateDirectory: Self.stateDirectory())
-            }
-            await container.showProject(ProjectSubject(root: root, compareDefault: true))
+            guard let container = activeContainer,
+                  let root = await ProjectSurface.chooseFolder(window: container.window) else { return }
+            guard await container.session.setRoot(root) != nil else { return }
+            container.document.workspace?.rootPath = container.session.root.path
+            container.broadcastPane()
+            container.broadcastExplorer()
         }
     }
 
@@ -288,25 +307,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func pageCommand(_ name: String, args: [String: Any] = [:]) {
-        guard windows.keySurface?.showingLibrary != true else { return }
         windows.keySurface?.sendCommand(name, args: args)
     }
+
     @objc func undoPage(_ sender: Any?) { editRoute().perform(.undo) }
     @objc func redoPage(_ sender: Any?) { editRoute().perform(.redo) }
     @objc func selectAllPage(_ sender: Any?) { editRoute().perform(.selectAll) }
+
     /// The page that Undo, Redo and Select All act on: that of the key window. Check mode, whose
     /// offscreen panel never becomes key, names its own.
     lazy var editRoute: () -> PageEditRoute = { [unowned self] in
         PageEditRoute(container: self.windows.keyContainer, surface: self.windows.keySurface)
     }
+
     @objc func replacePage(_ sender: Any?) { pageCommand("replace") }
     @objc func askAboutSelection(_ sender: Any?) {
-        // On the project page, Ask about Selection asks about the selected lines or the current line.
         if let container = windows.keyContainer, container.showingProject { container.project.sendCommand("askSelection"); return }
         pageCommand("askSelection")
     }
     @objc func askAboutDocument(_ sender: Any?) {
-        // On the project page, Ask about Document asks about the shown file or its changes.
         if let container = windows.keyContainer, container.showingProject { container.project.sendCommand("askDocument"); return }
         pageCommand("askDocument")
     }
@@ -316,19 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func showFind(_ sender: Any?) { pageCommand("find") }
     @objc func findNext(_ sender: Any?) { pageCommand("findNext") }
     @objc func findPrevious(_ sender: Any?) { pageCommand("findPrevious") }
-    @objc func toggleOutline(_ sender: Any?) { pageCommand("toggleOutline") }
-    @objc func goBack(_ sender: Any?) {
-        // A document that the Library opened goes back to the Library when it has no earlier page.
-        if let surface = windows.keySurface, surface.canReturnToLibrary, surface.commandEnabled("back") != true {
-            Task { _ = await surface.returnToLibrary() }
-            return
-        }
-        // A document that the project opened goes back to the project when it has no earlier page.
-        if let container = windows.keyContainer, container.canGoBack, windows.keySurface?.commandEnabled("back") != true {
-            container.back(); return
-        }
-        pageCommand("back")
-    }
+    @objc func goBack(_ sender: Any?) { pageCommand("back") }
     @objc func goForward(_ sender: Any?) { pageCommand("forward") }
     @objc func toggleSource(_ sender: Any?) { pageCommand("showSource") }
     @objc func toggleWrap(_ sender: Any?) { withModel { $0.toggleWrap() } }
@@ -358,24 +365,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let workspace = windows.keyEditor, let client = workspace.collaboration else { return false }
             return !client.isClosed && !workspace.closing && windows.keySurface?.commandEnabled(action == #selector(askAboutSelection(_:)) ? "askSelection" : "askDocument") == true
         }
-        if [#selector(newScratchpad(_:)), #selector(showDrafts(_:)), #selector(showLibrary(_:)), #selector(openFolder(_:))].contains(action) { return true }
-        if windows.keySurface?.showingLibrary == true {
-            // The Library takes the editing keys of its fields and no document command.
-            if let edit = PageEditRoute.Action(menuAction: action), let enabled = editRoute().enabled(edit) { return enabled }
-            return action == #selector(openDocument(_:)) && (paneHost?.workspace ?? windows.keyEditor) != nil
+        switch action {
+        case #selector(newScratchpad(_:)), #selector(openPalette(_:)), #selector(openFolder(_:)),
+             #selector(showDrafts(_:)), #selector(focusLibrary(_:)), #selector(closeTab(_:)), #selector(keepDocument(_:)):
+            return activeContainer != nil
+        case #selector(toggleExplorer(_:)):
+            item.state = (activeContainer?.session.explorer.open ?? windows.state.explorerOpen) ? .on : .off
+            return activeContainer != nil
+        case #selector(nextTab(_:)), #selector(previousTab(_:)):
+            return (activeContainer?.session.tabs.count ?? 0) > 1
+        case #selector(selectTab(_:)):
+            let count = activeContainer?.session.tabs.count ?? 0
+            return item.tag >= 1 && item.tag <= count
+        default:
+            break
         }
-        if action == #selector(openDocument(_:)) { return (paneHost?.workspace ?? windows.keyEditor) != nil }
         if [#selector(saveEditor(_:)), #selector(saveEditorAs(_:))].contains(action) { return windows.keyEditor?.active != nil }
         if let edit = PageEditRoute.Action(menuAction: action), let enabled = editRoute().enabled(edit) { return enabled }
-        if action == #selector(goBack(_:)) {
-            return windows.keySurface?.commandEnabled("back") == true || windows.keyContainer?.canGoBack == true || windows.keySurface?.canReturnToLibrary == true
-        }
+        if action == #selector(goBack(_:)) { return windows.keySurface?.commandEnabled("back") == true }
         if action == #selector(goForward(_:)) { return windows.keySurface?.commandEnabled("forward") == true }
         guard let model = windows.keyModel else { return false }
         switch action {
-        case #selector(toggleOutline(_:)):
-            item.state = windows.state.outlineOpen ? .on : .off
-            return !(model.rendered?.outline.isEmpty ?? true)
         case #selector(exportArchive(_:)), #selector(exportSharing(_:)):
             return model.snapshot?.record != nil
         case #selector(exportPDF(_:)):
@@ -414,10 +424,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: - Menu bar
 
-    private func item(_ title: String, _ action: Selector, _ key: String = "", _ modifiers: NSEvent.ModifierFlags = .command, target: AnyObject? = nil) -> NSMenuItem {
+    private func item(_ title: String, _ action: Selector, _ key: String = "", _ modifiers: NSEvent.ModifierFlags = .command, target: AnyObject? = nil, tag: Int = 0) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = modifiers
         item.target = target ?? self
+        item.tag = tag
         return item
     }
 
@@ -436,23 +447,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// The pane reader's menu. It has no visible menu bar; the menu supplies key equivalents for
-    /// the pane's documents, without opening another window.
-    private func buildMenu() -> NSMenu {
+    /// the pane's tabs, Explorer, and documents.
+    func buildMenu() -> NSMenu {
         let main = NSMenu()
         main.addItem(submenu("Markdown Reader", [standard("Close Reader", #selector(NSWindow.performClose(_:)), "q")]))
         main.addItem(submenu("File", [
             item("New Scratchpad", #selector(newScratchpad(_:)), "n"),
-            item("Open…", #selector(openDocument(_:)), "o"),
+            item("Open…", #selector(openPalette(_:)), "o"),
             item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .shift]),
             item("Save", #selector(saveEditor(_:)), "s"),
             item("Save As…", #selector(saveEditorAs(_:)), "s", [.command, .shift]),
             item("Recoverable Drafts", #selector(showDrafts(_:)), "d", [.command, .shift]),
-            item("Library", #selector(showLibrary(_:)), "l", [.command, .shift]),
-            standard("Close", #selector(NSWindow.performClose(_:)), "w"),
+            item("Library", #selector(focusLibrary(_:)), "l", [.command, .shift]),
+            item("Close Tab", #selector(closeTab(_:)), "w"),
         ]))
         main.addItem(editMenu())
         main.addItem(viewMenu())
         main.addItem(documentMenu())
+        main.addItem(windowMenu())
         return main
     }
 
@@ -483,7 +495,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func viewMenu() -> NSMenuItem {
         var items: [NSMenuItem] = [
-            item("Show Outline", #selector(toggleOutline(_:)), "s", [.command, .control]),
+            item("Show Explorer", #selector(toggleExplorer(_:)), "s", [.command, .control]),
             item("Show Source", #selector(toggleSource(_:)), "u", [.command, .option]),
             item("Wrap Code Lines", #selector(toggleWrap(_:)), "l", [.command, .option]),
             .separator(),
@@ -502,6 +514,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func documentMenu() -> NSMenuItem {
         submenu("Document", [
+            item("Keep", #selector(keepDocument(_:)), "k"),
+            .separator(),
             item("Go Back", #selector(goBack(_:)), "["),
             item("Go Forward", #selector(goForward(_:)), "]"),
             .separator(),
@@ -518,10 +532,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("Export Current Page PDF…", #selector(exportPDF(_:)), ""),
         ])
     }
+
+    private func windowMenu() -> NSMenuItem {
+        var items: [NSMenuItem] = [
+            item("Show Next Tab", #selector(nextTab(_:)), "]", [.command, .shift]),
+            item("Show Previous Tab", #selector(previousTab(_:)), "[", [.command, .shift]),
+            .separator(),
+        ]
+        for index in 1...8 {
+            items.append(item("Select Tab \(index)", #selector(selectTab(_:)), String(index), [.command], tag: index))
+        }
+        return submenu("Window", items)
+    }
 }
 
 /// Where Edit > Undo, Redo and Select All act: the focused field of the project page while a
-/// project is shown, otherwise the document page.
+/// project tab is shown, otherwise the document page.
 @MainActor
 struct PageEditRoute {
     enum Action {
@@ -555,21 +581,19 @@ struct PageEditRoute {
         }
     }
 
-    let container: ProjectContainer?
+    let container: PaneContainer?
     let surface: ReaderSurface?
 
     private var project: ProjectSurface? { container.flatMap { $0.showingProject ? $0.project : nil } }
-    private var library: LibrarySurface? { surface.flatMap { $0.showingLibrary ? $0.library : nil } }
 
     func perform(_ action: Action) {
-        if let project { project.edit(action.standard) } else if let library { library.edit(action.standard) } else { surface?.sendCommand(action.command) }
+        if let project { project.edit(action.standard) } else { surface?.sendCommand(action.command) }
     }
 
     /// Whether the menu item is enabled; nil leaves Select All without a document surface to the
     /// reader window rules.
     func enabled(_ action: Action) -> Bool? {
         if let project { return project.canEdit(action.standard) }
-        if let library { return library.canEdit(action.standard) }
         switch action {
         case .undo, .redo: return surface?.commandEnabled(action.command) == true
         case .selectAll: return surface.map { $0.model.snapshot != nil }

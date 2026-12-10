@@ -113,12 +113,15 @@ public final class ReaderWebPage: NSObject, WKNavigationDelegate, WKScriptMessag
         try ReaderBridgeCodec.validateNativeEnvelope(envelope)
         try Task.checkCancellation()
         let document = envelope["type"] as? String == "document"
+        let empty = envelope["type"] as? String == "empty"
         let token = envelope["presentation"] as? String
         let key = (envelope["meta"] as? [String: Any])?["documentKey"] as? String
         if document {
             guard let token, UUID(uuidString: token) != nil, let key, UUID(uuidString: key) != nil else {
                 throw ReaderBridgeError.invalid("Missing document identity")
             }
+            supersedeDocumentDelivery()
+        } else if empty {
             supersedeDocumentDelivery()
         }
         let delivery = documentDelivery
@@ -128,6 +131,10 @@ public final class ReaderWebPage: NSObject, WKNavigationDelegate, WKScriptMessag
             try Task.checkCancellation()
             guard delivery == documentDelivery else { throw DisplayWait.Superseded() }
             guard mayInstall() else { throw CancellationError() }
+            clearDocumentReceipt()
+        } else if empty {
+            try Task.checkCancellation()
+            guard delivery == documentDelivery else { throw DisplayWait.Superseded() }
             clearDocumentReceipt()
         }
         let result = try await callJavaScript("return reader.receive(m)", arguments: ["m": envelope])
@@ -277,6 +284,16 @@ private final class WeakReaderScriptHandler: NSObject, WKScriptMessageHandlerWit
 @MainActor
 private final class FirstMouseWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Control-Tab and Shift-Control-Tab cycle pane tabs instead of moving WebKit focus.
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let isTab = event.keyCode == 48 || event.charactersIgnoringModifiers == "\t" || event.charactersIgnoringModifiers == "\u{19}"
+        if isTab, flags == .control || flags == [.control, .shift], window?.performKeyEquivalent(with: event) == true {
+            return
+        }
+        super.keyDown(with: event)
+    }
 
     /// The page draws the reader's own context menu and cancels WebKit's. Any menu that WebKit
     /// still builds, for example before the page has loaded, is emptied and its tracking cancelled.

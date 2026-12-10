@@ -5,19 +5,22 @@ import EditorFeature
 
 @Suite struct EditorLaunchInput {
     @Test func editorArgumentsAreExplicitAndBounded() throws {
-        let scratch = try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--intent", "scratchpad"])
+        let scratch = try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--root", "/project", "--intent", "scratchpad"])
         #expect(scratch.intent == .scratchpad)
+        #expect(scratch.root == "/project")
         #expect(scratch.input == nil)
-        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "relative", "--intent", "scratchpad"]) }
-        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--intent", "scratchpad", "/unexpected"]) }
-        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--surface", "pane", "--store", "/store", "--intent", "scratchpad"]) }
-        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "window", "--store", "/store", "--intent", "scratchpad"]) }
-        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--store", "/store", "--intent", "scratchpad"]) }
-        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--intent", "edit"]) }
+        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--intent", "scratchpad"]) }
+        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--root", "relative", "--intent", "scratchpad"]) }
+        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "relative", "--root", "/project", "--intent", "scratchpad"]) }
+        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--root", "/project", "--intent", "scratchpad", "/unexpected"]) }
+        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--surface", "pane", "--store", "/store", "--root", "/project", "--intent", "scratchpad"]) }
+        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "window", "--store", "/store", "--root", "/project", "--intent", "scratchpad"]) }
+        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--store", "/store", "--root", "/project", "--intent", "scratchpad"]) }
+        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--root", "/project", "--intent", "edit"]) }
         let origin = String(decoding: try JSONEncoder().encode(LaunchOrigin(terminal: "Rex", bundleId: "com.superlogical.rex")), as: UTF8.self)
-        let withOrigin = try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--intent", "file", "--origin", origin, "/source.md"])
+        let withOrigin = try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--root", "/project", "--intent", "file", "--origin", origin, "/source.md"])
         #expect(withOrigin.origin?.isUsable == true)
-        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--intent", "edit", "--origin", origin, "/request.json"]) }
+        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--root", "/project", "--intent", "edit", "--origin", origin, "/request.json"]) }
     }
 }
 
@@ -25,7 +28,7 @@ import EditorFeature
     @Test func scratchpadPaneRetainsAnEmptyDraftBeforeExit() async throws {
         let run = try PaneRun()
         defer { run.remove() }
-        let process = try run.start(arguments: ["--editor", "--surface", "pane", "--store", run.store, "--intent", "scratchpad"])
+        let process = try run.start(arguments: ["--editor", "--surface", "pane", "--store", run.store, "--root", run.root.path, "--intent", "scratchpad"])
         defer { close(process.primary) }
         #expect(process.read(until: "Untitled Scratchpad", seconds: 4))
         _ = "q".withCString { Darwin.write(process.primary, $0, 1) }
@@ -42,7 +45,7 @@ import EditorFeature
         let state = run.home.appendingPathComponent("Library/Application Support/Markdown Reader")
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         try Data("blocked".utf8).write(to: state.appendingPathComponent("Drafts"))
-        let process = try run.start(arguments: ["--editor", "--surface", "pane", "--store", run.store, "--intent", "scratchpad"])
+        let process = try run.start(arguments: ["--editor", "--surface", "pane", "--store", run.store, "--root", run.root.path, "--intent", "scratchpad"])
         defer { close(process.primary) }
         #expect(process.read(until: "Untitled Scratchpad", seconds: 4))
         _ = "q".withCString { Darwin.write(process.primary, $0, 1) }

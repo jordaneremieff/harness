@@ -161,6 +161,12 @@ public enum ProjectPath {
     }
     private static let english = Locale(identifier: "en")
 
+    /// The extensions that open as a Markdown document, in any letter case.
+    public static func isMarkdown(_ path: String) -> Bool {
+        let lower = path.lowercased()
+        return [".md", ".markdown", ".mdown", ".mkd"].contains { lower.hasSuffix($0) }
+    }
+
     /// The language key of a file: its lowercased extension, or a known file name.
     public static func language(_ path: String) -> String {
         let name = path.split(separator: "/").last.map(String.init) ?? path
@@ -306,6 +312,9 @@ public struct ProjectRepository: Sendable {
     public struct GitState: Sendable {
         /// The repository's top directory, canonical.
         public var top: String
+        /// The main worktree root for repository documents, canonical. For a submodule or when the
+        /// common directory is not a `.git` folder, this equals `top`.
+        public var mainRoot: String
         /// The project root relative to `top`, empty when they are the same.
         public var prefix: String
         public var head: GitListing.Commit?
@@ -315,6 +324,8 @@ public struct ProjectRepository: Sendable {
     public let git: GitState?
     /// Why Changes is not available, when `git` is nil.
     public let gitReason: String?
+    /// Main worktree root for `.pi/markdown/`, or `root` when the folder is not in a repository.
+    public var repositoryRoot: String { git?.mainRoot ?? root }
     let runner: GitRunner
 
     public static func canonical(_ path: String) -> String? {
@@ -323,6 +334,16 @@ public struct ProjectRepository: Sendable {
         var info = stat()
         let value = String(cString: resolved)
         guard stat(value, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { return nil }
+        return value
+    }
+
+    /// Canonical path of an existing regular file.
+    public static func canonicalFile(_ path: String) -> String? {
+        guard path.hasPrefix("/"), !path.utf8.contains(0), let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        var info = stat()
+        let value = String(cString: resolved)
+        guard stat(value, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
         return value
     }
 
@@ -347,12 +368,22 @@ public struct ProjectRepository: Sendable {
         guard canonical == top || canonical.hasPrefix(top + "/") else {
             return ProjectRepository(root: canonical, git: nil, gitReason: ProjectError.notRepository.description, runner: runner)
         }
+        let mainRoot = Self.resolveMainRoot(canonical: canonical, top: top, runner: runner)
         let prefix = canonical == top ? "" : String(canonical.dropFirst(top.count + 1))
-        var repository = ProjectRepository(root: canonical, git: GitState(top: top, prefix: prefix, head: nil), gitReason: nil, runner: runner)
+        var repository = ProjectRepository(root: canonical, git: GitState(top: top, mainRoot: mainRoot, prefix: prefix, head: nil), gitReason: nil, runner: runner)
         if let id = try? repository.headId(), let commit = try? repository.commit(id) {
-            repository = ProjectRepository(root: canonical, git: GitState(top: top, prefix: prefix, head: commit), gitReason: nil, runner: runner)
+            repository = ProjectRepository(root: canonical, git: GitState(top: top, mainRoot: mainRoot, prefix: prefix, head: commit), gitReason: nil, runner: runner)
         }
         return repository
+    }
+
+    private static func resolveMainRoot(canonical: String, top: String, runner: GitRunner) -> String {
+        guard let output = try? runner.run(root: canonical, .gitCommonDir) else { return top }
+        let raw = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .newlines)
+        guard let commonDir = Self.canonical(raw) else { return top }
+        guard (commonDir as NSString).lastPathComponent == ".git" else { return top }
+        let parent = (commonDir as NSString).deletingLastPathComponent
+        return Self.canonical(parent) ?? top
     }
 
     init(root: String, git: GitState?, gitReason: String?, runner: GitRunner) {

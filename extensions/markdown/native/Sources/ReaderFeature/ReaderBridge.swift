@@ -20,9 +20,9 @@ public enum ReaderBridgeError: Error, Equatable, Sendable, LocalizedError {
 }
 
 public enum ReaderBridgeMessageType: String, Sendable {
-    case ready, state, edits, agentRefused, render, lock, prompt, command, query
-    /// Requests of the project page. Only a project surface answers them.
-    case projectTree, projectFile, projectCompare, projectDiff, projectToken, projectLog, projectOpenFile
+    case ready, state, edits, agentRefused, render, lock, prompt, command, query, explorer
+    /// Project and Explorer data requests answered by the pane's project service.
+    case projectTree, projectFile, projectCompare, projectDiff, projectToken, projectLog
     case projectReviewed, projectSetReviewed
 
     public var isProject: Bool { rawValue.hasPrefix("project") }
@@ -97,7 +97,7 @@ public struct ReaderBridgePageState: Equatable, Sendable {
         }
         var overlay: String?
         if let value = fields["overlay"], !(value is NSNull) {
-            try BridgeField.choice(fields, "overlay", values: ["review", "image", "details", "source", "library"])
+            try BridgeField.choice(fields, "overlay", values: ["review", "image", "details", "source"])
             overlay = value as? String
         }
         self.init(lock: lock, canUndo: try BridgeField.bool(fields, "canUndo"),
@@ -187,13 +187,14 @@ public struct ReaderBridgeMessage {
     public let fields: [String: Any]
     public let change: ReaderBridgeChange?
     public let pageState: ReaderBridgePageState?
+    public let explorerState: ExplorerState?
 }
 
 /// Validates bridge envelopes and applies the transport's independent UTF-8 byte budgets.
 public enum ReaderBridgeCodec {
     /// The version of every envelope between the page and the native shell. Each half refuses
     /// every other version.
-    public static let envelopeVersion = 6
+    public static let envelopeVersion = 7
     public static let messageLimit = 256 * 1024
     public static let sourceLimit = 2 * 1024 * 1024
     public static let renderedLimit = 16 * 1024 * 1024
@@ -227,6 +228,7 @@ public enum ReaderBridgeCodec {
         fields.removeValue(forKey: "v"); fields.removeValue(forKey: "type"); fields.removeValue(forKey: "id")
         var change: ReaderBridgeChange?
         var pageState: ReaderBridgePageState?
+        var explorerState: ExplorerState?
         switch type {
         case .ready:
             try BridgeField.keys(fields, allowed: [])
@@ -286,11 +288,14 @@ public enum ReaderBridgeCodec {
             try validateCommand(fields)
         case .query:
             try validateQuery(fields)
-        case .projectTree, .projectFile, .projectCompare, .projectDiff, .projectToken, .projectLog, .projectOpenFile,
+        case .explorer:
+            try BridgeField.keys(fields, allowed: ["state"])
+            explorerState = try ExplorerState(json: BridgeField.object(fields, "state"))
+        case .projectTree, .projectFile, .projectCompare, .projectDiff, .projectToken, .projectLog,
              .projectReviewed, .projectSetReviewed:
             try validateProject(type, fields)
         }
-        return ReaderBridgeMessage(type: type, id: id, fields: fields, change: change, pageState: pageState)
+        return ReaderBridgeMessage(type: type, id: id, fields: fields, change: change, pageState: pageState, explorerState: explorerState)
     }
 
     /// The review key of a project page: this prefix and the canonical root.
@@ -371,10 +376,6 @@ public enum ReaderBridgeCodec {
             if let context = fields["context"], context as? String != "full" {
                 guard try BridgeField.integer(fields, "context", max: 1_000_000) >= 0 else { throw ReaderBridgeError.invalid("context") }
             }
-        case .projectOpenFile:
-            try BridgeField.keys(fields, allowed: ["path", "line"])
-            try path("path")
-            if fields["line"] != nil, try BridgeField.integer(fields, "line") < 1 { throw ReaderBridgeError.invalid("line") }
         case .projectSetReviewed:
             try BridgeField.keys(fields, allowed: ["compare", "path", "oldDigest", "newDigest", "reviewed"])
             try compare()
@@ -438,7 +439,13 @@ public enum ReaderBridgeCodec {
             try validateArrayGroup(fields, key: "edits", limit: editListLimit)
         case "reviewChanged":
             try BridgeField.keys(fields, allowed: ["v", "type"])
-        case "project", "projectNavigate", "library", "standing":
+        case "empty":
+            try BridgeField.keys(fields, allowed: ["v", "type"])
+        case "explorer":
+            try BridgeField.keys(fields, allowed: ["v", "type", "state"])
+            _ = try ExplorerState(json: BridgeField.object(fields, "state"))
+            try validateJSONSize(fields, limit: messageLimit)
+        case "pane", "project", "projectNavigate", "standing":
             try validateJSONSize(fields, limit: messageLimit)
         case "documentMetadata", "ack", "refused", "claim", "release", "promptState", "connectionState", "saveState", "command", "notice":
             try validateJSONSize(fields, limit: messageLimit)
@@ -492,8 +499,8 @@ public enum ReaderBridgeCodec {
                 try BridgeField.keys(fields, allowed: ["v", "type", "ok", "id", "pending"])
                 guard try BridgeField.bool(fields, "pending") else { throw ReaderBridgeError.invalid("pending") }
             } else { try validateArrayGroup(fields, key: "comments", limit: renderedLimit) }
-        } else if request.type == .query, let group = ["library": "rows", "librarySearch": "rows", "libraryPreview": "blocks"][request.fields["kind"] as? String ?? ""] {
-            // A listing of a whole store and a rendered preview have the rendered budget.
+        } else if request.type == .query, let group = ["library": "rows", "librarySearch": "rows"][request.fields["kind"] as? String ?? ""] {
+            // A listing of a whole store has the rendered budget.
             try validateArrayGroup(fields, key: group, limit: renderedLimit)
         } else if request.type == .query, ["review", "markdown"].contains(request.fields["kind"] as? String) {
             guard let html = fields["html"] as? String else { throw ReaderBridgeError.invalid("html") }
@@ -650,9 +657,6 @@ public enum ReaderBridgeCodec {
             try BridgeField.choice(fields, "scope", values: libraryScopes)
             let text = try BridgeField.string(fields, "text", limit: 4 * 200)
             guard (1...200).contains(text.count) else { throw ReaderBridgeError.invalid("text") }
-        case "libraryPreview":
-            try BridgeField.keys(fields, allowed: ["kind", "document"])
-            try validateDocumentId(fields, "document")
         case "markdown":
             try BridgeField.keys(fields, allowed: ["kind", "text"])
             _ = try BridgeField.string(fields, "text", limit: messageLimit, empty: true)
@@ -660,11 +664,7 @@ public enum ReaderBridgeCodec {
         }
     }
 
-    static let libraryScopes: Set<String> = ["inbox", "kept", "drafts", "trash"]
-
-    private static func validateDocumentId(_ fields: [String: Any], _ key: String) throws {
-        guard Identifiers.isDocumentId(try BridgeField.string(fields, key, limit: 64)) else { throw ReaderBridgeError.invalid(key) }
-    }
+    static let libraryScopes: Set<String> = ["inbox", "kept", "drafts", "repository", "trash"]
 
     private static func validateCommand(_ fields: [String: Any]) throws {
         let name = try BridgeField.string(fields, "name", limit: 32)
@@ -688,17 +688,22 @@ public enum ReaderBridgeCodec {
             guard let documents = args["documents"] as? [Any], (1...500).contains(documents.count),
                   documents.allSatisfy({ ($0 as? String).map(Identifiers.isDocumentId) == true }),
                   Set(documents.compactMap { $0 as? String }).count == documents.count else { throw ReaderBridgeError.invalid("documents") }
-        case "openDocument":
-            try BridgeField.keys(args, allowed: ["document", "from"])
-            try validateDocumentId(args, "document")
-            if args["from"] != nil {
-                let from = try BridgeField.object(args, "from")
-                try BridgeField.keys(from, allowed: ["scope", "sort", "selected"])
-                try BridgeField.choice(from, "scope", values: libraryScopes)
-                try BridgeField.choice(from, "sort", values: ["updated", "read"])
-                if !(from["selected"] is NSNull) { _ = try BridgeField.string(from, "selected", limit: 8192) }
-            }
-        case "returnFocus", "newDraft", "chooseStore", "readClipboard", "showLatest", "save", "openFolder", "back", "showLibrary":
+        case "tabActivate", "tabClose", "tabKeep":
+            try BridgeField.keys(args, allowed: ["id"])
+            try validateIdentity(args, "id")
+        case "explorerOpenPath":
+            try BridgeField.keys(args, allowed: ["path", "preview"])
+            guard ProjectPath.isValid(try BridgeField.string(args, "path", limit: 4096)) else { throw ReaderBridgeError.invalid("path") }
+            _ = try BridgeField.bool(args, "preview")
+        case "explorerOpenChange":
+            try BridgeField.keys(args, allowed: ["compare", "path"])
+            guard ProjectCompare(json: args["compare"]) != nil else { throw ReaderBridgeError.invalid("compare") }
+            guard ProjectPath.isValid(try BridgeField.string(args, "path", limit: 4096)) else { throw ReaderBridgeError.invalid("path") }
+        case "explorerOpenLibrary":
+            try BridgeField.keys(args, allowed: ["ref", "preview"])
+            _ = try BridgeField.string(args, "ref", limit: 8192)
+            _ = try BridgeField.bool(args, "preview")
+        case "returnFocus", "newDraft", "tabNew", "toggleExplorer", "chooseStore", "readClipboard", "showLatest", "save", "openFolder":
             try BridgeField.keys(args, allowed: [])
         case "openProject":
             try BridgeField.keys(args, allowed: ["root"])
@@ -731,13 +736,13 @@ public enum ReaderBridgeCodec {
         case "saveSettings":
             try BridgeField.keys(args, allowed: ["patch"])
             let patch = try BridgeField.object(args, "patch")
-            try BridgeField.keys(patch, allowed: ["codeWrap", "appearance", "darkTheme", "outlineWidth", "outlineOpen"])
-            for key in ["codeWrap", "outlineOpen"] where patch[key] != nil { _ = try BridgeField.bool(patch, key) }
+            try BridgeField.keys(patch, allowed: ["codeWrap", "appearance", "darkTheme", "explorerWidth", "explorerOpen"])
+            for key in ["codeWrap", "explorerOpen"] where patch[key] != nil { _ = try BridgeField.bool(patch, key) }
             if patch["appearance"] != nil { try BridgeField.choice(patch, "appearance", values: ["system", "light", "dark"]) }
             if patch["darkTheme"] != nil { try BridgeField.choice(patch, "darkTheme", values: Set(ReadingStateStore.darkThemes)) }
-            if patch["outlineWidth"] != nil {
-                let width = try BridgeField.number(patch, "outlineWidth", magnitude: 4096)
-                guard width >= 0 else { throw ReaderBridgeError.invalid("outlineWidth") }
+            if patch["explorerWidth"] != nil {
+                let width = try BridgeField.number(patch, "explorerWidth", magnitude: 4096)
+                guard width >= 0 else { throw ReaderBridgeError.invalid("explorerWidth") }
             }
         default: throw ReaderBridgeError.invalid("command")
         }
