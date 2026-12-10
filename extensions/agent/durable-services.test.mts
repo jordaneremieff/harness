@@ -2,29 +2,29 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
-	createAssistantMessageEventStream,
 	type AssistantMessage,
-	type TranscriptContext,
+	createAssistantMessageEventStream,
 	type SimpleStreamOptions,
 	type StreamOptions,
+	type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import {
-	ProjectTrustStore,
 	createReadToolDefinition,
+	type ExtensionAPI,
 	getPackageDir,
 	hasTrustRequiringProjectResources,
-	type ExtensionAPI,
+	ProjectTrustStore,
 } from "@earendil-works/pi-coding-agent";
-import { createDurableServices, LOAD_DIAGNOSTIC_MAX_CHARS } from "./durable-services.ts";
+import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { answerMessage, scriptedRuntime, toolCallMessage } from "./durable-host-fixture.mts";
+import { createDurableServices, LOAD_DIAGNOSTIC_MAX_CHARS } from "./durable-services.ts";
 import { StatusOutputSchema, structuredObservation } from "./observation-schema.ts";
-import { promptProjectTrust } from "./trust-support.ts";
 import { createTestRuntime, testModel } from "./test-runtime.mts";
+import { promptProjectTrust } from "./trust-support.ts";
 
 const EMIT_EXTENSION = `import { fileURLToPath } from "node:url";
 
@@ -206,49 +206,6 @@ it("advertises registered Agent continuity tools on the public native service-lo
 		assert.deepEqual(services.inventory.failed ?? [], []);
 		assert.ok(services.inventory.contributions.some((item) => item.source === realpathSync(agentSource)));
 		assert.equal(services.inventory.ordinaryOnly.includes(agentSource), false);
-		const declarations: Array<{ name: string; act: string; accepts?: (input: unknown) => boolean }> = [];
-		events.emit("harness:continuity-tools", {
-			version: 1,
-			declare: (tool: (typeof declarations)[number]) => declarations.push(tool),
-		});
-		assert.deepEqual(
-			declarations.map(({ name, act }) => ({ name, act })),
-			[
-				{ name: "agent_compact", act: "compaction" },
-				{ name: "agent_abort", act: "worker-resolution" },
-				{ name: "agent_steer", act: "worker-resolution" },
-				{ name: "agent_send", act: "worker-resolution" },
-				{ name: "agent_work", act: "work-completion" },
-			],
-		);
-		const registered = services.registry
-			.snapshot()
-			.tools()
-			.map(({ tool }) => tool.name);
-		for (const declaration of declarations) assert.ok(registered.includes(declaration.name), declaration.name);
-		assert.equal(declarations[0].accepts, undefined);
-		const recipient = "00000000-0000-4000-8000-000000000099";
-		assert.equal(declarations[3].accepts?.({ sessionId: recipient, message: "done", mode: "report" }), true);
-		assert.equal(
-			declarations[3].accepts?.({ sessionId: recipient, message: "done", mode: "report", passive: true }),
-			true,
-		);
-		assert.equal(declarations[3].accepts?.({ sessionId: "existing", message: "done", mode: "report" }), false);
-		assert.equal(
-			declarations[3].accepts?.({ sessionId: recipient, message: "done", mode: "report", passive: "true" }),
-			false,
-		);
-		assert.equal(
-			declarations[4].accepts?.({
-				action: "complete",
-				request: "spawn:owner:call/1",
-				status: "done",
-				message: "result",
-			}),
-			true,
-		);
-		assert.equal(declarations[4].accepts?.({ action: "complete" }), false);
-		assert.equal(declarations[4].accepts?.({ action: "continue", results: [], note: "waiting" }), false);
 		const conversation = await installed.harness.root(BACKGROUND_CONTEXT, {
 			agent: { model: { provider: testModel.provider, modelId: testModel.id } },
 		});

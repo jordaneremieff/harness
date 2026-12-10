@@ -323,7 +323,7 @@ outcomes in native entries for existing agent inspection, including skip and
 publication failure. Its normal external store remains the artifact discovery
 surface. A model answer or an idle root does not prove publication succeeded.
 A contribution that shows the outcome to its caller carries it through its own
-store, as Stash does for `/stash new`; the host supplies no result route.
+store; the host supplies no result route.
 
 ## Rules
 
