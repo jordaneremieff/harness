@@ -316,6 +316,7 @@ async function readSelection(
 ): Promise<string> {
 	if (!value) return operations.latest(signal);
 	if (value === "new") return operations.newScratchpad(signal);
+	if (value === "library") return openLibraryCommand(ctx, signal, connection, level);
 	if (value === "edit" || value === "copy" || value.startsWith("edit ") || value.startsWith("copy "))
 		return editSelection(value, ctx, signal, connection, level, used);
 	if (/^(files|changes)(\s|$)/u.test(value)) return openProjectCommand(value, ctx, signal, connection, level);
@@ -341,6 +342,18 @@ async function readSelection(
 		level,
 		used,
 	});
+}
+async function openLibraryCommand(
+	ctx: ExtensionContext,
+	signal: AbortSignal,
+	connection?: Connection,
+	level?: (level: RevealLevel) => void,
+): Promise<string> {
+	if (ctx.mode !== "tui") throw new Error("The Library opens from the interactive terminal. No reader was opened.");
+	const reveal = await import("./reveal.ts");
+	const live = await connection?.();
+	signal.throwIfAborted();
+	return reveal.openLibrary(signal, { live, level });
 }
 async function openProjectCommand(
 	value: string,
@@ -509,7 +522,7 @@ export default function markdown(pi: ExtensionAPI): void {
 		}
 	};
 	pi.registerCommand("markdown", {
-		description: "Browse responses, publications and live panes; use new, edit, copy, file, update or help",
+		description: "Browse responses, publications and live panes; use new, edit, copy, file, library, update or help",
 		getArgumentCompletions: markdownCompletions,
 		handler: action,
 	});

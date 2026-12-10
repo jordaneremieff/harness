@@ -25,6 +25,8 @@ export interface DocumentRow {
 	kind: "published" | "response" | "file";
 	digest: string;
 	updatedAt: string;
+	/** The person's mark on the document. */
+	standing: "inbox" | "kept" | "trash";
 }
 export interface ResponsePage {
 	op: "response";
@@ -125,7 +127,8 @@ function readListingAnswer(value: Record<string, unknown>): MarkdownAnswer | und
 				integer(row.bytes) &&
 				["published", "response", "file"].includes(String(row.kind)) &&
 				digest(row.digest) &&
-				text(row.updatedAt, 100),
+				text(row.updatedAt, 100) &&
+				["inbox", "kept", "trash"].includes(String(row.standing)),
 		) &&
 		text(value.root, 4096) &&
 		isAbsolute(value.root) &&

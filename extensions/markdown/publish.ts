@@ -39,6 +39,7 @@ import {
 	type InspectionFailure,
 	LIMITS,
 	type MarkdownStore,
+	type Standing,
 	type PublicationPlan,
 	type ReferenceInventory,
 	type StoredDocument,
@@ -119,6 +120,7 @@ export type PublishOutcome =
 			kind: "published" | "response";
 			created: boolean;
 			replayed: boolean;
+			standing: Standing;
 			selfContained?: boolean;
 			references: ReferenceSummary;
 			provenance: ContentOrigin;
@@ -178,6 +180,7 @@ export const PublishOutcomeSchema = union([
 		kind: union([lit("published"), lit("response")]),
 		created: bool(),
 		replayed: bool(),
+		standing: union([lit("inbox"), lit("kept"), lit("trash")]),
 		selfContained: opt(bool()),
 		references: ReferenceSummarySchema,
 		provenance: OriginSchema,
@@ -243,7 +246,7 @@ export const publishGuideline = (pane: AgentPane): string =>
 	`If you work for another agent or run without an interactive conversation, publish silently and do not open or navigate a reader pane unless the operator explicitly asks you to show the material. ${REPORT} In the interactive session with the operator, show material that is hard to read in a terminal without waiting to be asked: ${READER_MATERIAL}. Choose which findings from other agents to show. Publish your synthesis or use markdown_read with the reported document ID. Reuse your reader pane across reports. For a new pane, use ${PLACEMENT[pane]} unless the operator names another placement, and take focus only when the operator asked to see it now. Say that the pane holds the material only after a navigated result or a confirming list. ${CHAT_BESIDE_PANE} A plain answer of a few sentences stays in chat without a document.`;
 /** How to call the tool. The result carries the steps for a conflict, a refusal and a show. */
 export const PUBLISH_DESCRIPTION =
-	'Save an exact Markdown document silently: new text, a local file, or the earlier answer with response "previous". For a diagram, publish a Markdown file that references the SVG or PNG beside it. To revise a stored document, pass its ID and expectedRevision; read it with markdown_read if needed. For edits, give unique, disjoint finds; omit the title and other sources. To change the buffer of a connected pane, use markdown_live. The result states what was saved and what each pane confirmed; after a conflict or a refusal, follow its steps.';
+	'Save an exact Markdown document silently: new text, a local file, or the earlier answer with response "previous". For a diagram, publish a Markdown file that references the SVG or PNG beside it. To revise a stored document, pass its ID and expectedRevision; read it with markdown_read if needed. For edits, give unique, disjoint finds; omit the title and other sources. To change the buffer of a connected pane, use markdown_live. The result states what was saved and what each pane confirmed; after a conflict or a refusal, follow its steps. A publication starts in the person\'s Inbox and may be discarded; treat it as a working report unless its standing is kept.';
 export type {
 	InspectionOptions,
 	InspectionResult,
@@ -548,6 +551,7 @@ export function publicationOutcome(result: WriteResult, kept?: ReferenceSummary[
 		kind: result.document.kind === "response" ? "response" : "published",
 		created: result.created,
 		replayed: result.replayed,
+		standing: result.standing,
 		...(revision.selfContained === undefined ? {} : { selfContained: revision.selfContained }),
 		references: { ...referenceSummary(revision.references), ...(kept && !result.replayed ? { kept } : {}) },
 		provenance: revision.contentOrigin,
@@ -824,6 +828,9 @@ export function publicationText(outcome: PublishOutcome): string {
 	].join("\n");
 }
 function savedText(outcome: Extract<PublishOutcome, { ok: true }>): string {
+	return `${savedIdentity(outcome)} Standing: ${outcome.standing}.`;
+}
+function savedIdentity(outcome: Extract<PublishOutcome, { ok: true }>): string {
 	const identity = `${outcome.documentId} revision ${outcome.revision} (${outcome.digest})`;
 	if (outcome.kind === "response")
 		return outcome.replayed ? `This response is already saved as ${identity}.` : `Saved the response as ${identity}.`;

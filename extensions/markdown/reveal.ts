@@ -9,7 +9,13 @@ import { type LiveConfig, PANE_PROTOCOL } from "./live-protocol.ts";
 import { liveArguments } from "./live-launch.ts";
 import { MarkdownStore, type StoredDocument } from "./store.ts";
 import { responseSnapshotWrite, type ResponseSnapshot } from "./responses.ts";
-import { editorCommand, paneRequestCommand, projectCommand, type EditorOpenIntent } from "./pane-command.ts";
+import {
+	editorCommand,
+	libraryCommand,
+	paneRequestCommand,
+	projectCommand,
+	type EditorOpenIntent,
+} from "./pane-command.ts";
 import { type ProjectSubject, projectArguments } from "./project.ts";
 const PACKAGE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BUILD_REMEDY = "Run node extensions/markdown/native/build.mts with this client's Markdown app setting.";
@@ -488,6 +494,24 @@ export async function openProject(
 		return notice;
 	}
 	return `Rex created a reader pane for the project ${what}. Readiness is not yet confirmed.`;
+}
+/** Shows the store's Library in a pane beside the session. */
+export async function openLibrary(signal: AbortSignal, options: EditorRevealOptions = {}): Promise<string> {
+	const processRuntime = options.runtime ?? runtime;
+	signal.throwIfAborted();
+	const settings = readSettings({ agentDir: getAgentDir() }).values;
+	if (options.live && (await appStatus(settings.app, true)))
+		throw new Error(`The installed app cannot connect to the invoking conversation. ${BUILD_REMEDY}`);
+	const origin = await captureOrigin(signal, processRuntime);
+	if (!origin) return outsideRexNotice(options.level);
+	const command = libraryCommand(settings.app, settings.dir, origin);
+	if ("showUnavailable" in command) throw new Error(command.showUnavailable);
+	const notice = await launchEditorPane(command.show, origin, signal, processRuntime, options.live);
+	if (notice) {
+		options.level?.("warning");
+		return notice;
+	}
+	return "Rex created a Library pane. Readiness is not yet confirmed.";
 }
 /** Explicit client-local editor actions; none starts model work or sends conversation text. */
 export async function openScratchpad(signal: AbortSignal, options: EditorRevealOptions = {}): Promise<string> {

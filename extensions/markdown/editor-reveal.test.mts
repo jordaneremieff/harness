@@ -3,8 +3,8 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { editorCommand } from "./pane-command.ts";
-import { openEditorFile, openEditorStored, openScratchpad, type RevealRuntime } from "./reveal.ts";
+import { editorCommand, libraryCommand } from "./pane-command.ts";
+import { openEditorFile, openEditorStored, openLibrary, openScratchpad, type RevealRuntime } from "./reveal.ts";
 import { MarkdownStore } from "./store.ts";
 
 const origin = {
@@ -257,4 +257,38 @@ test("old installed readers do not accept editor requests and cancelled actions 
 	await assert.rejects(openScratchpad(controller.signal, { runtime }));
 	assert.equal(calls, 1);
 	assert.equal(await new MarkdownStore(f.dir).identity(), undefined);
+});
+
+test("the Library opens in a pane beside the conversation, only with an app that declares it", async (t) => {
+	const f = await fixture(t, { contract: 1, pane: 1, library: 1 });
+	const argv: string[][] = [];
+	const runtime = (captured: unknown): RevealRuntime => ({
+		run: async (_exe, args, options) => {
+			if (args[1] === "capture") return { stdout: JSON.stringify(captured) };
+			argv.push(JSON.parse(options.input ?? "null").argv);
+			return { stdout: JSON.stringify({ version: 1, outcome: "created", detail: "Created.", receipt: {} }) };
+		},
+	});
+	assert.equal(
+		await openLibrary(new AbortController().signal, { runtime: runtime(origin) }),
+		"Rex created a Library pane. Readiness is not yet confirmed.",
+	);
+	assert.deepEqual(argv, [
+		[
+			join(f.app, "Contents", "MacOS", "MarkdownReader"),
+			"--library",
+			"--store",
+			f.dir,
+			"--origin",
+			JSON.stringify(origin),
+		],
+	]);
+	assert.equal(
+		await openLibrary(new AbortController().signal, { runtime: runtime(null) }),
+		"The Markdown reader opens only in a Rex pane, and this session has no Rex pane to open it beside.",
+	);
+	assert.equal(argv.length, 1);
+	await writeFile(join(f.app, "Contents", "Resources", "build.json"), JSON.stringify({ contract: 1, pane: 1 }));
+	const refused = libraryCommand(f.app, f.dir);
+	assert.ok("showUnavailable" in refused && /cannot show the Library/u.test(refused.showUnavailable));
 });

@@ -98,7 +98,7 @@ test("attached Read here checks the local root, store identity and digest of the
 				text: "published",
 				data: {
 					op: "published",
-					rows: [first.document],
+					rows: [{ ...first.document, standing: "inbox" }],
 					root: store.root,
 					storeId: identity.storeId,
 					limited: false,

@@ -227,7 +227,7 @@ test("headless commands notify without session messages or stdout and resolve bo
 		for (const word of ["Recent", "md-xyz"]) {
 			await handler(word, context("json"));
 			assert.deepEqual(notify.mock.calls.at(-1)?.arguments, [
-				"Usage: /markdown new | recent | published | edit <id> | edit file <path> | copy <id> | <id> | file <path> | files [folder] | changes [folder] [comparison] | update | help [command]",
+				"Usage: /markdown new | recent | published | edit <id> | edit file <path> | copy <id> | <id> | file <path> | files [folder] | changes [folder] [comparison] | library | update | help [command]",
 				"error",
 			]);
 		}

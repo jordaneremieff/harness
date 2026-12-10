@@ -16,6 +16,8 @@ import {
 	type CapturedAsset,
 	type ErrorCode,
 	type ReferenceInventory,
+	type Standing,
+	type StandingAction,
 	type StoredDocument,
 	type WriteInput,
 	type WriteResult,
@@ -39,9 +41,25 @@ export type EditorSave = {
 	assetRoot?: string;
 	stagedAssets?: StagedImage[];
 };
-export type EditorRequest = EditorSave | { version: 1; operation: "identity"; storeRoot: string };
+/** The person's standing change of 1 to 500 stored documents; only the reader sends it. */
+export type EditorStanding = {
+	version: 1;
+	operation: "standing";
+	storeRoot: string;
+	storeId: string;
+	documents: string[];
+	action: StandingAction;
+};
+export type EditorRequest = EditorSave | EditorStanding | { version: 1; operation: "identity"; storeRoot: string };
 export type EditorOutcome =
 	| { version: 1; ok: true; status: "identity"; storeId: string }
+	| {
+			version: 1;
+			ok: true;
+			status: "standing";
+			storeId: string;
+			results: { document: string; standing: Standing; changed: boolean }[];
+	  }
 	| {
 			version: 1;
 			ok: true;
@@ -142,6 +160,26 @@ function assetInputs(request: Record<string, unknown>): Pick<EditorSave, "assetR
 	if (result.stagedAssets.length && !result.assetRoot) invalid("Staged images require the draft asset path.");
 	return result;
 }
+function standingRequest(value: unknown, storeRoot: string, storeId: string): EditorStanding {
+	const request = object(value, ["version", "operation", "storeRoot", "storeId", "documents", "action"]);
+	const documents = request.documents;
+	if (
+		!Array.isArray(documents) ||
+		documents.length < 1 ||
+		documents.length > 500 ||
+		!documents.every((id) => typeof id === "string" && /^md-[0-9a-f]{20}$/.test(id))
+	)
+		invalid("Name 1 to 500 full document identities.");
+	if (!["keep", "unkeep", "trash", "restore"].includes(request.action as string)) invalid("Unknown standing action.");
+	return {
+		version: 1,
+		operation: "standing",
+		storeRoot,
+		storeId,
+		documents: documents as string[],
+		action: request.action as StandingAction,
+	};
+}
 /** An editor request contains data only. Executables, source roots and parser paths come from the installed helper. */
 export function parseEditorRequest(value: unknown): EditorRequest {
 	const request = object(value, [
@@ -157,6 +195,8 @@ export function parseEditorRequest(value: unknown): EditorRequest {
 		"derivation",
 		"assetRoot",
 		"stagedAssets",
+		"documents",
+		"action",
 	]);
 	if (request.version !== EDITOR_WRITE_VERSION) invalid("Unsupported editor writer version.");
 	const storeRoot = absolutePath(request.storeRoot, "store path");
@@ -164,14 +204,16 @@ export function parseEditorRequest(value: unknown): EditorRequest {
 		object(value, ["version", "operation", "storeRoot"]);
 		return { version: 1, operation: "identity", storeRoot };
 	}
-	if (request.operation !== "save" && request.operation !== "reconcile") invalid("Unsupported editor operation.");
+	if (!["save", "reconcile", "standing"].includes(request.operation as string))
+		invalid("Unsupported editor operation.");
 	if (typeof request.storeId !== "string" || !/^[0-9a-f]{32}$/.test(request.storeId))
 		invalid("Use the exact selected store identity.");
+	if (request.operation === "standing") return standingRequest(value, storeRoot, request.storeId as string);
 	if (typeof request.invocationId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(request.invocationId))
 		invalid("Invalid save invocation identity.");
 	const result: EditorSave = {
 		version: 1,
-		operation: request.operation,
+		operation: request.operation as EditorSave["operation"],
 		storeRoot,
 		storeId: request.storeId,
 		invocationId: request.invocationId,
@@ -305,12 +347,50 @@ function failed(error: unknown, request?: EditorSave, commitStarted = false): Ed
 				},
 	};
 }
+/** A refused batch and a changed store identity write nothing; any other failure leaves the outcome unknown. */
+async function setStanding(request: EditorStanding, given?: MarkdownStore): Promise<EditorOutcome> {
+	const store = given ?? new MarkdownStore(request.storeRoot);
+	let checked = false;
+	try {
+		if (store.root !== request.storeRoot) invalid("The writer store differs from the selected store.");
+		if ((await store.identity())?.storeId !== request.storeId)
+			throw new StoreError(
+				"store-failure",
+				"The selected store identity changed or is unavailable. Select the store again.",
+			);
+		checked = true;
+		const results = await store.setStanding(request.documents, request.action);
+		return {
+			version: 1,
+			ok: true,
+			status: "standing",
+			storeId: request.storeId,
+			results: results.map(({ id, standing, changed }) => ({ document: id, standing, changed })),
+		};
+	} catch (error) {
+		const known = error instanceof StoreError;
+		const refused = !checked || (known && (error.code === "invalid" || error.code === "not-found"));
+		return {
+			version: 1,
+			ok: false,
+			storeId: request.storeId,
+			outcome: refused ? "not-committed" : "unknown",
+			error: known
+				? { code: error.code, message: error.message.slice(0, 300) }
+				: {
+						code: "store-failure",
+						message: "The standing change failed. Reopen the Library to see the current standing.",
+					},
+		};
+	}
+}
 /** One explicit commit or read-only reconciliation. It never reads private draft source files or starts a model host. */
 export async function editorWrite(value: unknown, options: EditorWriteOptions = {}): Promise<EditorOutcome> {
 	let saveRequest: EditorSave | undefined;
 	let commitStarted = false;
 	try {
 		const request = parseEditorRequest(value);
+		if (request.operation === "standing") return await setStanding(request, options.store);
 		if (request.operation !== "identity") saveRequest = request;
 		const store = options.store ?? new MarkdownStore(request.storeRoot);
 		if (store.root !== request.storeRoot) invalid("The writer store differs from the selected store.");

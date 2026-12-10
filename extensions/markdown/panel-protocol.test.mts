@@ -112,6 +112,7 @@ test("published rows require a store identity, but an absent store has none", ()
 				kind: "published",
 				digest: `sha256:${"b".repeat(64)}`,
 				updatedAt: "2026-01-01T00:00:00Z",
+				standing: "inbox",
 			},
 		],
 	};

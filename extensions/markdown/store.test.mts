@@ -171,6 +171,7 @@ test("intent crash, bounds, modes, prefix, open request and portable assets", ()
 				document: saved.document,
 				revision: saved.revision,
 				source: saved.source,
+				standing: "inbox",
 			});
 			assert.deepEqual(
 				await readFile(
@@ -336,7 +337,7 @@ test("listing isolates malformed pointer fields before filtering and sorting", (
 		}
 		for (const match of [undefined, (record: { title: string }) => record.title.toLowerCase().includes("unicode")]) {
 			const listed = await store.list({ match });
-			assert.deepEqual(listed.documents, [healthy.document]);
+			assert.deepEqual(listed.documents, [{ ...healthy.document, standing: "inbox" }]);
 			assert.equal(listed.unreadable, malformed.length);
 			assert.equal(listed.scanned, malformed.length + 1);
 			assert.equal(listed.matched, 1);
@@ -529,3 +530,61 @@ test("independent Node processes create distinct documents and exactly one updat
 		assert.equal((await store.get(id, 1)).source, input().source);
 	}),
 );
+test("standing is the person's own record: it moves by transition, refuses a whole bad batch and survives revisions", () =>
+	fixture(async (store, root) => {
+		const a = await store.create(input("# A\n"));
+		const b = await store.create(input("# B\n"));
+		const snapshot = await store.snapshot("file\0/srv/notes.md", "file", input("# Snapshot\n"));
+		const ids = [a.document.id, b.document.id];
+		const file = (id: string, collection = "documents") => join(root, collection, id, "standing.json");
+		const pointer = () => readFile(join(root, "documents", a.document.id, "document.json"), "utf8");
+		const before = await pointer();
+		assert.equal(a.standing, "inbox");
+		assert.deepEqual(await store.setStanding([a.document.id], "keep"), [
+			{ id: a.document.id, standing: "kept", changed: true },
+		]);
+		const kept = JSON.parse(await readFile(file(a.document.id), "utf8"));
+		assert.deepEqual(Object.keys(kept).sort(), ["at", "standing", "version"]);
+		assert.equal(kept.standing, "kept");
+		assert.equal(await pointer(), before, "a standing change never touches the pointer");
+		assert.deepEqual(await store.setStanding(ids, "trash"), [
+			{ id: a.document.id, standing: "trash", changed: true },
+			{ id: b.document.id, standing: "trash", changed: true },
+		]);
+		assert.equal(JSON.parse(await readFile(file(a.document.id), "utf8")).from, "kept");
+		assert.equal(JSON.parse(await readFile(file(b.document.id), "utf8")).from, "inbox");
+		assert.deepEqual((await store.list()).documents, []);
+		assert.deepEqual(
+			(await store.list({ standing: ["trash"] })).documents.map((doc) => [doc.id, doc.standing]).sort(),
+			ids.map((id) => [id, "trash"]).sort(),
+		);
+		const revised = await store.update(a.document.id, 1, input("# A, revised\n"));
+		assert.equal(revised.standing, "trash", "a revision never restores a trashed document");
+		assert.equal((await store.get(a.document.id)).standing, "trash");
+		const refusedBytes = await readFile(file(b.document.id), "utf8");
+		await assert.rejects(store.setStanding([b.document.id, a.document.id], "keep"), code("invalid"));
+		await assert.rejects(store.setStanding([b.document.id, `md-${"0".repeat(20)}`], "restore"), code("not-found"));
+		await assert.rejects(store.setStanding([b.document.id, b.document.id], "restore"), code("invalid"));
+		await assert.rejects(store.setStanding([], "restore"), code("invalid"));
+		assert.equal(await readFile(file(b.document.id), "utf8"), refusedBytes, "a refused batch writes nothing");
+		assert.deepEqual(await store.setStanding(ids, "restore"), [
+			{ id: a.document.id, standing: "kept", changed: true },
+			{ id: b.document.id, standing: "inbox", changed: true },
+		]);
+		await assert.rejects(stat(file(b.document.id)), { code: "ENOENT" }, "inbox is the absence of the record");
+		assert.deepEqual(await store.setStanding([a.document.id], "keep"), [
+			{ id: a.document.id, standing: "kept", changed: false },
+		]);
+		assert.deepEqual(await store.setStanding([a.document.id], "unkeep"), [
+			{ id: a.document.id, standing: "inbox", changed: true },
+		]);
+		await store.setStanding([snapshot.document.id], "trash");
+		assert.equal((await store.get(snapshot.document.id)).standing, "trash");
+		assert.deepEqual((await store.list({ kind: "file" })).documents, []);
+		for (const bad of ["not json", JSON.stringify({ version: 1, standing: "kept" }), "x".repeat(5000)]) {
+			await writeFile(file(snapshot.document.id, "snapshots"), bad);
+			assert.equal((await store.get(snapshot.document.id)).standing, "inbox", "an invalid record reads as inbox");
+		}
+		await store.setStanding([snapshot.document.id], "keep");
+		assert.equal(JSON.parse(await readFile(file(snapshot.document.id, "snapshots"), "utf8")).standing, "kept");
+	}));

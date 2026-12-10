@@ -292,7 +292,10 @@ test("the real contribution publishes and serves text/data reads without a submi
 		if (result?.role !== "toolResult") throw new Error("Missing tool result");
 		assert.equal(result.isError, false);
 		const receipt = result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
-		assert.match(receipt, /^Saved new document md-[a-f0-9]{20} revision 1 \(sha256:[a-f0-9]{64}\)\.\n/u);
+		assert.match(
+			receipt,
+			/^Saved new document md-[a-f0-9]{20} revision 1 \(sha256:[a-f0-9]{64}\)\. Standing: inbox\.\n/u,
+		);
 		assert.equal((await new MarkdownStore(process.env.PI_MARKDOWN_DIR).list()).documents.length, 1);
 		const count = faux.state.callCount;
 		const text = await command.run(call);

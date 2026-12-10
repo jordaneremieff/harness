@@ -26,6 +26,15 @@ All requests carry `version: 1` and an absolute `storeRoot`. `operation:
 operation when an explicit library save needs a store, not while browsing or
 on each keystroke.
 
+`operation: "standing"` records the person's standing of stored documents from
+the reader. It carries `storeId`, `documents` (1 to 500 full IDs) and `action`
+(`keep`, `unkeep`, `trash` or `restore`), and nothing else. The receipt is
+`{version: 1, ok: true, status: "standing", storeId, results: [{document,
+standing, changed}]}`. A changed store identity, an unknown document or a
+refused change returns `outcome: "not-committed"` and writes nothing; any other
+failure returns `outcome: "unknown"`. See the [store format](README.md#store-format)
+for the record and its transitions.
+
 `save` and `reconcile` carry the same immutable save input:
 
 | Field | Meaning |

@@ -24,9 +24,10 @@ import {
 	type Completeness,
 	type ContentOrigin,
 	type DocumentKind,
-	type DocumentRecord,
+	type ListedDocument,
 	type MarkdownStore,
 	type SavedProof,
+	type Standing,
 	StoreError,
 } from "./store.ts";
 
@@ -85,6 +86,11 @@ export const ReadParameters = obj(
 			enum: ["published", "response", "file"],
 			description: "Defaults to published.",
 		} as Schema<"published" | "response" | "file">),
+		standing: opt({
+			type: "string",
+			enum: ["inbox", "kept", "trash"],
+			description: "List only this standing; without it, Trash is left out.",
+		} as Schema<Standing>),
 		proof: opt(ProofParameters),
 		compare: opt(CompareParameters),
 	},
@@ -101,6 +107,7 @@ export type FoundDocument = {
 	digest: string;
 	createdAt: string;
 	updatedAt: string;
+	standing: Standing;
 	excerpt?: { line: number; text: string };
 };
 /** Coverage of a source search: the documents and bytes read, and whether every candidate was read. */
@@ -125,6 +132,7 @@ export type ReadOutcome =
 			ok: true;
 			op: "find";
 			kind: DocumentKind;
+			standing?: Standing;
 			query?: string;
 			search?: SourceSearch;
 			rows: FoundDocument[];
@@ -147,6 +155,7 @@ export type ReadOutcome =
 			createdAt: string;
 			digest: string;
 			bytes: number;
+			standing: Standing;
 			completeness: Completeness;
 			selfContained?: boolean;
 			references: ReferenceSummary;
@@ -170,6 +179,7 @@ export type ReadOutcome =
 	  };
 
 const KindSchema = union([lit("published"), lit("response"), lit("file")]);
+const StandingSchema = union([lit("inbox"), lit("kept"), lit("trash")]);
 const ReadFields = {
 	ok: lit(true),
 	op: lit("read"),
@@ -182,6 +192,7 @@ const ReadFields = {
 	createdAt: str(),
 	digest: str(),
 	bytes: int(),
+	standing: StandingSchema,
 	completeness: obj({ state: str() }, { open: true }),
 	selfContained: opt(bool()),
 	references: ReferenceSummarySchema,
@@ -197,6 +208,7 @@ export const ReadOutcomeSchema = union([
 		ok: lit(true),
 		op: lit("find"),
 		kind: KindSchema,
+		standing: opt(StandingSchema),
 		query: opt(str()),
 		search: opt(
 			obj({ contains: str(), candidates: int(), searched: int(), bytes: int(), complete: bool(), unreadable: int() }),
@@ -211,6 +223,7 @@ export const ReadOutcomeSchema = union([
 				digest: str(),
 				createdAt: str(),
 				updatedAt: str(),
+				standing: StandingSchema,
 				excerpt: opt(obj({ line: int(), text: str() })),
 			}),
 		),
@@ -297,14 +310,18 @@ function validate(params: ReadInput): void {
 		(params.query !== undefined ||
 			params.kind !== undefined ||
 			params.contains !== undefined ||
+			params.standing !== undefined ||
 			params.cursor !== undefined)
 	)
-		throw new StoreError("invalid", "A query, contains, kind or cursor finds documents; omit document to use it.");
+		throw new StoreError(
+			"invalid",
+			"A query, contains, kind, standing or cursor finds documents; omit document to use it.",
+		);
 	for (const value of [params.query, params.contains])
 		if (value !== undefined && (typeof value !== "string" || !value.trim() || /[\p{Cc}\ud800-\udfff]/u.test(value)))
 			throw new StoreError("invalid", "Search text must be nonempty text on one line.");
 }
-function row(record: DocumentRecord): FoundDocument {
+function row(record: ListedDocument): FoundDocument {
 	return {
 		id: record.id,
 		title: record.title,
@@ -314,6 +331,7 @@ function row(record: DocumentRecord): FoundDocument {
 		digest: record.digest,
 		createdAt: record.createdAt,
 		updatedAt: record.updatedAt,
+		standing: record.standing,
 	};
 }
 const fingerprint = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
@@ -339,7 +357,7 @@ function decodeCursor(value: string, scope: string): Cursor {
 }
 
 /** A revision can move a document anywhere in update order. Its bit instead uses the stable ID order. */
-function searchVisits(documents: DocumentRecord[], saved?: Cursor) {
+function searchVisits(documents: ListedDocument[], saved?: Cursor) {
 	const ordered = [...documents].sort((a, b) => a.id.localeCompare(b.id));
 	const slots: Record<string, number> = Object.fromEntries(ordered.map((document, index) => [document.id, index]));
 	const bytes = Math.ceil(ordered.length / 8);
@@ -353,24 +371,37 @@ function searchVisits(documents: DocumentRecord[], saved?: Cursor) {
 		bits,
 		revisions,
 		earlierRevisionsChanged: saved !== undefined && saved.revisions !== revisions(),
-		seen: (doc: DocumentRecord) => seen(slots[doc.id]),
-		mark(doc: DocumentRecord) {
+		seen: (doc: ListedDocument) => seen(slots[doc.id]),
+		mark(doc: ListedDocument) {
 			const index = slots[doc.id];
 			bits[index >> 3] |= 1 << (index % 8);
 		},
 	};
 }
-function matchingTitles(documents: DocumentRecord[], query?: string): DocumentRecord[] {
+function matchingTitles(documents: ListedDocument[], query?: string): ListedDocument[] {
 	if (query === undefined) return documents;
 	const needle = query.toLowerCase();
 	return documents.filter((doc) => doc.title.toLowerCase().includes(needle) || doc.id.includes(needle));
 }
+/** A cursor serves only the same store, kind and filters. */
+const cursorScope = (root: string, kind: DocumentKind, params: ReadInput) =>
+	fingerprint(root, kind, params.query ?? null, params.contains ?? null, params.standing ?? null);
+/** One requested standing, or the default listing without Trash. */
+const listedStandings = (standing?: Standing): Standing[] | undefined => (standing ? [standing] : undefined);
+const onlyStanding = (standing?: Standing) => (standing === undefined ? {} : { standing });
+/** A standing change adds or removes a listed document, so it changes the inventory of later pages. */
+function listingFingerprint(storeId: string | undefined, listing: { inventory: string; documents: ListedDocument[] }) {
+	return fingerprint(storeId, listing.inventory, listing.documents.map((doc) => `${doc.id}:${doc.standing}`).sort());
+}
 async function find(store: MarkdownStore, params: ReadInput): Promise<ReadOutcome> {
 	const kind = params.kind ?? "published";
-	const scope = fingerprint(store.root, kind, params.query ?? null, params.contains ?? null);
+	const scope = cursorScope(store.root, kind, params);
 	const saved = params.cursor === undefined ? undefined : decodeCursor(params.cursor, scope);
-	const [listing, identity] = await Promise.all([store.list({ kind }), store.identity()]);
-	const inventory = fingerprint(identity?.storeId, listing.inventory);
+	const [listing, identity] = await Promise.all([
+		store.list({ kind, standing: listedStandings(params.standing) }),
+		store.identity(),
+	]);
+	const inventory = listingFingerprint(identity?.storeId, listing);
 	if (saved && saved.inventory !== inventory)
 		return {
 			ok: false,
@@ -390,6 +421,7 @@ async function find(store: MarkdownStore, params: ReadInput): Promise<ReadOutcom
 		ok: true,
 		op: "find",
 		kind,
+		...onlyStanding(params.standing),
 		...(params.query === undefined ? {} : { query: params.query }),
 		...(found ? { search: found.search } : {}),
 		rows,
@@ -411,7 +443,7 @@ async function find(store: MarkdownStore, params: ReadInput): Promise<ReadOutcom
  */
 async function searchSources(
 	store: MarkdownStore,
-	candidates: DocumentRecord[],
+	candidates: ListedDocument[],
 	contains: string,
 ): Promise<{ rows: FoundDocument[]; search: SourceSearch }> {
 	const needle = contains.toLowerCase();
@@ -511,6 +543,7 @@ async function readDocument(store: MarkdownStore, params: ReadInput & { document
 		createdAt: revision.createdAt,
 		digest: revision.digest,
 		bytes: revision.bytes,
+		standing: stored.standing,
 		completeness: revision.completeness,
 		...(revision.selfContained === undefined ? {} : { selfContained: revision.selfContained }),
 		references: referenceSummary(revision.references),
@@ -598,12 +631,13 @@ function findText(outcome: Found): string {
 		: [];
 	const more = {
 		kind: outcome.kind === "published" ? undefined : outcome.kind,
+		standing: outcome.standing,
 		query: outcome.query,
 		contains: outcome.search?.contains,
 		cursor: outcome.nextCursor,
 	};
 	const rows = outcome.rows.flatMap((document) => [
-		`${document.id} · revision ${document.revision} · ${document.updatedAt} · ${line(document.title)}`,
+		`${document.id} · revision ${document.revision} · ${document.standing} · ${document.updatedAt} · ${line(document.title)}`,
 		...(document.excerpt ? [`  line ${document.excerpt.line}: ${line(document.excerpt.text)}`] : []),
 	]);
 	return [
@@ -684,7 +718,7 @@ function readHeader(outcome: ReadPage): string {
 					: ` To correct it, publish with document ${outcome.documentId} and expectedRevision ${outcome.revision}.`
 				: ` Before a correction, read the current revision with markdown_read ${JSON.stringify({ document: outcome.documentId, revision: outcome.currentRevision })}. This historical text is not the update base.`;
 	return [
-		`${outcome.documentId} revision ${outcome.revision} of ${outcome.currentRevision} · ${outcome.kind} · ${JSON.stringify(line(outcome.revisionTitle))} · ${outcome.digest}.${newer}${partial}${update}`,
+		`${outcome.documentId} revision ${outcome.revision} of ${outcome.currentRevision} · ${outcome.kind} · ${outcome.standing} · ${JSON.stringify(line(outcome.revisionTitle))} · ${outcome.digest}.${newer}${partial}${update}`,
 		...(coverage ? [coverage] : []),
 		...(outcome.show ? [`To show it, call markdown_live ${JSON.stringify(outcome.show)}.`] : []),
 		position,

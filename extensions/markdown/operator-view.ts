@@ -6,6 +6,12 @@ import { Reader } from "./reader.ts";
 import { type ResponseRow, SOURCE_BYTES } from "./responses.ts";
 import type { TerminalSource } from "./terminal-source.ts";
 
+/** A listed document's identity, revision, age and, when kept, its standing. */
+function documentMeta(document: DocumentRow): string {
+	const updated = Date.parse(document.updatedAt);
+	const changed = Number.isFinite(updated) ? ` · ${age(updated)}` : "";
+	return `${document.id} · r${document.revision}${changed}${document.standing === "kept" ? " · kept" : ""}`;
+}
 export type MarkdownScope = "recent" | "published";
 type Scope = MarkdownScope | "live";
 export type MarkdownRow =
@@ -336,11 +342,7 @@ export function markdownView(host: ViewHost, operations: MarkdownOperations, sta
 		key: identity,
 		line: (row, _width, theme) => {
 			if (row.kind === "pane") return `${plainLine(paneTitle(row.pane))}  ${theme.fg("dim", paneState(row.pane))}`;
-			if (row.kind === "document") {
-				const updated = Date.parse(row.document.updatedAt);
-				const changed = Number.isFinite(updated) ? ` · ${age(updated)}` : "";
-				return `${theme.fg("dim", `${row.document.id} · r${row.document.revision}${changed}`)}  ${plainLine(label(row))}`;
-			}
+			if (row.kind === "document") return `${theme.fg("dim", documentMeta(row.document))}  ${plainLine(label(row))}`;
 			const bytes = row.response.bytes;
 			const size = bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
 			const partial = row.response.completeness.state === "partial" ? " partial" : "";
@@ -355,7 +357,7 @@ export function markdownView(host: ViewHost, operations: MarkdownOperations, sta
 			if (row.kind === "pane")
 				return `${describePane(row.pane)}\n\nInspect pane checks this exact view again without opening a copy.`;
 			if (row.kind === "document")
-				return `${plainLine(row.document.title)}\n${row.document.id} · revision ${row.document.revision} · ${row.document.bytes} bytes\n\nRead opens the native reader. Read here shows this revision in the terminal. Edit creates a private editing session; Save appends a revision. Edit a Copy leaves this document unchanged.`;
+				return `${plainLine(row.document.title)}\n${row.document.id} · revision ${row.document.revision} · ${row.document.bytes} bytes${row.document.standing === "kept" ? " · kept" : ""}\n\nRead opens the native reader. Read here shows this revision in the terminal. Edit creates a private editing session; Save appends a revision. Edit a Copy leaves this document unchanged.`;
 			const response = row.response;
 			return `Response ${response.entryId} · ${response.bytes} bytes\n${response.completeness.state}${response.completeness.reason ? ` (${response.completeness.reason})` : ""} · response state, not task acceptance\n\nPreview only:\n${plainLine(response.preview)}\n\nRead opens the native reader. Read here shows all retained text from this entry in the terminal. Edit a Copy preserves this captured response.`;
 		},

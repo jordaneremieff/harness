@@ -94,7 +94,17 @@ export type RevisionRecord = {
 	references: ReferenceInventory;
 	selfContained?: boolean;
 };
-export type StoredDocument = { document: DocumentRecord; revision: RevisionRecord; source: string };
+/** The person's mark on a stored document. No `standing.json` means inbox. */
+export type Standing = "inbox" | "kept" | "trash";
+export type StandingAction = "keep" | "unkeep" | "trash" | "restore";
+export type StandingChange = { id: string; standing: Standing; changed: boolean };
+export type ListedDocument = DocumentRecord & { standing: Standing };
+export type StoredDocument = {
+	document: DocumentRecord;
+	revision: RevisionRecord;
+	source: string;
+	standing: Standing;
+};
 export type StoredRevisionRef = { storeId: string; document: string; revision: number; digest: string };
 export type SavedProofInput = { base: StoredRevisionRef; appliedDigest: string; wait?: boolean };
 export type SavedProof =
@@ -343,6 +353,41 @@ function validPointer(value: unknown, id: string): value is DocumentRecord {
 function pointerMatches(document: DocumentRecord, record: RevisionRecord): boolean {
 	return document.digest === record.digest && document.bytes === record.bytes && document.title === record.title;
 }
+const STANDING_FILE = "standing.json";
+const STANDING_BYTES = 4096;
+type StandingRecord = { version: 1; standing: "kept" | "trash"; from?: "inbox" | "kept"; at: string };
+/** The recorded mark. An absent, oversized, unreadable or invalid record reads as inbox; the next change replaces it. */
+async function readStanding(path: string): Promise<{ standing: Standing; from?: "inbox" | "kept" }> {
+	let record: StandingRecord;
+	try {
+		record = await readJson<StandingRecord>(join(path, STANDING_FILE), STANDING_BYTES);
+	} catch {
+		return { standing: "inbox" };
+	}
+	if (
+		!record ||
+		typeof record !== "object" ||
+		Array.isArray(record) ||
+		record.version !== 1 ||
+		!validTimestamp(record.at)
+	)
+		return { standing: "inbox" };
+	const keys = Object.keys(record).sort().join(",");
+	if (record.standing === "kept" && keys === "at,standing,version") return { standing: "kept" };
+	if (
+		record.standing === "trash" &&
+		keys === "at,from,standing,version" &&
+		(record.from === "inbox" || record.from === "kept")
+	)
+		return { standing: "trash", from: record.from };
+	return { standing: "inbox" };
+}
+const STANDING_MOVES: Record<StandingAction, Partial<Record<Standing, Standing | "from">>> = {
+	keep: { inbox: "kept", kept: "kept" },
+	unkeep: { kept: "inbox", inbox: "inbox" },
+	trash: { inbox: "trash", kept: "trash", trash: "trash" },
+	restore: { trash: "from", inbox: "inbox", kept: "kept" },
+};
 async function readRevision(path: string, document: DocumentRecord, number: number): Promise<StoredDocument> {
 	const base = join(path, "revisions", String(number));
 	const record = await readJson<RevisionRecord>(join(base, "revision.json"));
@@ -357,7 +402,7 @@ async function readRevision(path: string, document: DocumentRecord, number: numb
 		throw new Error("Invalid revision");
 	if (number === document.revision && !pointerMatches(document, record)) throw new Error("Pointer and revision differ");
 	const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-	return { document, revision: record, source };
+	return { document, revision: record, source, standing: (await readStanding(path)).standing };
 }
 async function scanSaved(
 	path: string,
@@ -435,6 +480,36 @@ async function waitForSaved(
 		watcher.close();
 		signal?.removeEventListener("abort", abort);
 	}
+}
+function listingMatch(
+	kind: DocumentKind,
+	standings: readonly Standing[] = ["inbox", "kept"],
+	match?: (record: DocumentRecord) => boolean,
+): (record: ListedDocument) => boolean {
+	return (record) => record.kind === kind && standings.includes(record.standing) && (match?.(record) ?? true);
+}
+type PlannedStanding = { path: string; id: string; from: Standing; next: Standing };
+function checkStandingRequest(ids: readonly string[], action: StandingAction): void {
+	if (!Array.isArray(ids) || ids.length < 1 || ids.length > 500 || new Set(ids).size !== ids.length)
+		throw new StoreError("invalid", "Name 1 to 500 different documents.");
+	if (!Object.hasOwn(STANDING_MOVES, action)) throw new StoreError("invalid", "Unknown standing action.");
+	if (!ids.every((id) => typeof id === "string" && validId(id)))
+		throw new StoreError("invalid", "Use full document identities.");
+}
+async function planStanding(path: string, id: string, action: StandingAction): Promise<PlannedStanding> {
+	const current = await readStanding(path);
+	const move = STANDING_MOVES[action][current.standing];
+	if (!move) throw new StoreError("invalid", `${id} is in Trash. Restore it first.`);
+	return { path, id, from: current.standing, next: move === "from" ? (current.from ?? "inbox") : move };
+}
+async function writeStanding({ path, from, next }: PlannedStanding, at: string): Promise<void> {
+	if (next === from) return;
+	if (next === "inbox") await rm(join(path, STANDING_FILE), { force: true });
+	else
+		await json(
+			join(path, STANDING_FILE),
+			next === "kept" ? { version: 1, standing: "kept", at } : { version: 1, standing: "trash", from, at },
+		);
 }
 function listLimit(limit?: number): number {
 	if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
@@ -740,9 +815,15 @@ export class MarkdownStore {
 	 * A bounded inventory also watches the directory modification time for changes beyond the scan.
 	 */
 	async list(
-		options: { kind?: DocumentKind; limit?: number; match?: (record: DocumentRecord) => boolean } = {},
+		options: {
+			kind?: DocumentKind;
+			limit?: number;
+			match?: (record: DocumentRecord) => boolean;
+			/** The standings to list; the default leaves out Trash. */
+			standing?: readonly Standing[];
+		} = {},
 	): Promise<{
-		documents: DocumentRecord[];
+		documents: ListedDocument[];
 		bounded: boolean;
 		scanned: number;
 		matched: number;
@@ -751,8 +832,8 @@ export class MarkdownStore {
 	}> {
 		const limit = listLimit(options.limit);
 		const kind = options.kind ?? "published";
-		const matches = (record: DocumentRecord) => record.kind === kind && (options.match?.(record) ?? true);
-		const documents: DocumentRecord[] = [];
+		const matches = listingMatch(kind, options.standing, options.match);
+		const documents: ListedDocument[] = [];
 		const members: string[] = [];
 		const path = join(this.root, collection(kind));
 		let scanned = 0;
@@ -782,13 +863,29 @@ export class MarkdownStore {
 		return { documents: documents.slice(0, limit), bounded, scanned, matched: documents.length, unreadable, inventory };
 	}
 	/** The pointer of a listed directory, or nothing when it is missing, unreadable or invalid. */
-	private async listingPointer(name: string, kind: DocumentKind): Promise<DocumentRecord | undefined> {
+	private async listingPointer(name: string, kind: DocumentKind): Promise<ListedDocument | undefined> {
+		const path = this.path(name, kind);
 		try {
-			const record = await readJson<DocumentRecord>(join(this.path(name, kind), "document.json"));
-			return validPointer(record, name) && collection(record.kind) === collection(kind) ? record : undefined;
+			const record = await readJson<DocumentRecord>(join(path, "document.json"));
+			if (!validPointer(record, name) || collection(record.kind) !== collection(kind)) return undefined;
+			return { ...record, standing: (await readStanding(path)).standing };
 		} catch {
 			return undefined;
 		}
+	}
+	/**
+	 * Sets the person's standing of 1 to 500 documents under one lock. Every document and transition
+	 * is checked before the first write, so a refusal writes nothing. It never touches a pointer or a revision.
+	 */
+	async setStanding(ids: readonly string[], action: StandingAction): Promise<StandingChange[]> {
+		checkStandingRequest(ids, action);
+		return this.locked(async () => {
+			const planned: PlannedStanding[] = [];
+			for (const id of ids) planned.push(await planStanding((await this.locate(id)).path, id, action));
+			const at = new Date().toISOString();
+			for (const item of planned) await writeStanding(item, at);
+			return planned.map(({ id, from, next }) => ({ id, standing: next, changed: next !== from }));
+		});
 	}
 	async resolve(prefix: string): Promise<string> {
 		if (!/^md-[0-9a-f]{3,20}$/.test(prefix))

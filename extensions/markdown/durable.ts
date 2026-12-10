@@ -67,7 +67,12 @@ export async function runMarkdownCommand(
 				.slice(0, 10)
 				.map((row) => `${row.entryId} · ${row.bytes} bytes · ${row.completeness.state} · ${line(row.preview)}`),
 			`${documents.rows.length} published documents${documents.limited ? " (scan limit reached)" : ""}${documents.unreadable ? ` (${documents.unreadable} unreadable, not listed)` : ""}:`,
-			...documents.rows.slice(0, 10).map((row) => `${row.id} · revision ${row.revision} · ${line(row.title)}`),
+			...documents.rows
+				.slice(0, 10)
+				.map(
+					(row) =>
+						`${row.id} · revision ${row.revision}${row.standing === "kept" ? " · kept" : ""} · ${line(row.title)}`,
+				),
 			"Use the Markdown owner view to read a complete response or document. No model turn or window was started.",
 		].join("\n");
 	}

@@ -129,3 +129,30 @@ export function projectCommand(app: string, root: string, subject: string[], ori
 	}
 	return { show: [...show, ...subject] };
 }
+
+/** Version of the native Library launch: `--library` with a store. */
+export const LIBRARY_OPEN = 1;
+
+/** The installed app must declare Library launches in its build.json; any other app refuses them with the build remedy. */
+export function libraryCommand(app: string, root: string, origin?: unknown): PaneCommand {
+	let build: unknown;
+	try {
+		const path = join(app, "Contents", "Resources", "build.json");
+		const info = lstatSync(path);
+		if (!info.isFile() || info.size > 16384) throw new Error("Invalid app manifest");
+		build = JSON.parse(readFileSync(path, "utf8"));
+	} catch {
+		return { showUnavailable: `The reader app is missing or incomplete. ${BUILD_REMEDY}` };
+	}
+	const manifest = typeof build === "object" && build !== null ? (build as Record<string, unknown>) : {};
+	if (manifest.contract !== 1 || manifest.library !== LIBRARY_OPEN || manifest.pane !== PANE_MODE)
+		return { showUnavailable: `The installed reader app cannot show the Library. ${BUILD_REMEDY}` };
+	const show = [join(app, "Contents", "MacOS", "MarkdownReader"), "--library", "--store", root];
+	if (origin !== undefined && origin !== null) {
+		const value = JSON.stringify(origin);
+		if (Buffer.byteLength(value) > 8192)
+			return { showUnavailable: "The terminal return context exceeds the input limit." };
+		show.push("--origin", value);
+	}
+	return { show };
+}

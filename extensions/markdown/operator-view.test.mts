@@ -200,6 +200,7 @@ test("a published row shows the full stable ID, the revision and the age of its 
 			kind: "published",
 			digest: "sha256:0",
 			updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+			standing: "kept",
 		},
 	};
 	const f = fixture({
@@ -209,7 +210,7 @@ test("a published row shows the full stable ID, the revision and the age of its 
 	});
 	await tick();
 	const screen = f.view.render(150, 24).join("\n");
-	assert.match(screen, /md-0123456789abcdef0123 · r3 · 2h {2}Release notes/u);
+	assert.match(screen, /md-0123456789abcdef0123 · r3 · 2h · kept {2}Release notes/u);
 	f.controller.abort();
 });
 test("Read latest pressed before the first list arrives completes", async () => {

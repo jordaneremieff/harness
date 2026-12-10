@@ -456,7 +456,7 @@ test("reading returns exact pages of a named revision and the steps to correct i
 		assert.equal(current.digest, update.digest);
 		assert.match(
 			readText(current).header,
-			/^md-[a-f0-9]{20} revision 2 of 2 · published · "Long document" · sha256:[a-f0-9]{64}\. To correct it, publish with document md-[a-f0-9]{20} and expectedRevision 2\.\nReferences not inspected: the reader app is not installed; build it with node extensions\/markdown\/native\/build\.mts\.\nTo show it, call markdown_live .*\nComplete stored source follows\.$/u,
+			/^md-[a-f0-9]{20} revision 2 of 2 · published · inbox · "Long document" · sha256:[a-f0-9]{64}\. To correct it, publish with document md-[a-f0-9]{20} and expectedRevision 2\.\nReferences not inspected: the reader app is not installed; build it with node extensions\/markdown\/native\/build\.mts\.\nTo show it, call markdown_live .*\nComplete stored source follows\.$/u,
 		);
 		const old = read(await readStored(store, { document: first.documentId, revision: 1, offset: 0 }));
 		assert.equal(old.currentRevision, 2);
@@ -874,4 +874,37 @@ test("comparison limits line count, alignment and excerpts without confusing the
 			assert.ok(!source?.includes("\u001b"));
 			if (limit !== "output") assert.equal(source, undefined);
 		}
+	}));
+test("listings leave out Trash unless asked, an exact read still names it, and a standing change ends a cursor", () =>
+	fixture(async (root, store) => {
+		const options = { cwd: root, store };
+		const ids: string[] = [];
+		for (let index = 0; index < 25; index++)
+			ids.push(saved(await publish({ title: `Note ${index}`, text: `# Note ${index}` }, options)).documentId);
+		const [kept, trashed] = [ids[24], ids[23]];
+		await store.setStanding([kept], "keep");
+		await store.setStanding([trashed], "trash");
+		const all = found(await readStored(store, { query: "Note" }));
+		assert.equal(all.matched, 24);
+		assert.equal(all.rows.find((row) => row.id === kept)?.standing, "kept");
+		assert.ok(all.rows.every((row) => row.id !== trashed));
+		assert.match(readText(all).header, new RegExp(`${kept} · revision 1 · kept · `, "u"));
+		const trash = found(await readStored(store, { standing: "trash" }));
+		assert.deepEqual(
+			trash.rows.map((row) => [row.id, row.standing]),
+			[[trashed, "trash"]],
+		);
+		assert.equal(trash.standing, "trash");
+		const page = read(await readStored(store, { document: trashed }));
+		assert.equal(page.standing, "trash");
+		assert.match(readText(page).header, / · published · trash · /u);
+		failed(await readStored(store, { document: trashed, standing: "trash" }), "invalid");
+		const revised = saved(
+			await publish({ document: trashed, expectedRevision: 1, title: "Note 23", text: "# Note 23, revised" }, options),
+		);
+		assert.equal(revised.standing, "trash", "a revision does not restore a trashed document");
+		assert.equal(compile(ReadOutcomeSchema).check(page), true);
+		assert.ok(all.nextCursor);
+		await store.setStanding([ids[0]], "trash");
+		failed(await readStored(store, { query: "Note", cursor: all.nextCursor }), "inventory-changed");
 	}));

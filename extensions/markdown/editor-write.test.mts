@@ -358,3 +358,30 @@ test("malformed requests, oversized source and content-supplied executables are 
 	assert.ok(!parserFailure.ok);
 	assert.equal((await f.store.list()).documents.length, 0);
 });
+
+test("the standing operation changes the person's mark through the store and refuses another store", async (t) => {
+	const f = await fixture(t);
+	const stored = await f.store.create(toolInput("# Report\n"));
+	const id = stored.document.id;
+	const request = { version: 1, operation: "standing", storeRoot: f.store.root, storeId: f.request.storeId };
+	assert.deepEqual(await editorWrite({ ...request, documents: [id], action: "keep" }), {
+		version: 1,
+		ok: true,
+		status: "standing",
+		storeId: f.request.storeId,
+		results: [{ document: id, standing: "kept", changed: true }],
+	});
+	assert.equal((await f.store.get(id)).standing, "kept");
+	const other = await editorWrite({ ...request, storeId: "0".repeat(32), documents: [id], action: "trash" });
+	assert.ok(!other.ok && other.outcome === "not-committed");
+	const unknown = await editorWrite({ ...request, documents: [`md-${"0".repeat(20)}`], action: "trash" });
+	assert.ok(!unknown.ok && unknown.outcome === "not-committed" && unknown.error.code === "not-found");
+	for (const bad of [
+		{ ...request, documents: [], action: "keep" },
+		{ ...request, documents: ["md-short"], action: "keep" },
+		{ ...request, documents: [id], action: "delete" },
+		{ ...request, documents: [id], action: "keep", title: "extra" },
+	])
+		assert.throws(() => parseEditorRequest(bad), /./u);
+	assert.equal((await f.store.get(id)).standing, "kept");
+});

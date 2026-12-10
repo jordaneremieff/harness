@@ -731,7 +731,7 @@ test("ordinary tool supplies the same structured outcome and never opens a windo
 		assert.deepEqual(result.structuredContent, result.details);
 		assert.match(
 			result.content[0]?.type === "text" ? result.content[0].text : "",
-			/^Saved new document md-[a-f0-9]{20} revision 1 \(sha256:[a-f0-9]{64}\)\.\n/u,
+			/^Saved new document md-[a-f0-9]{20} revision 1 \(sha256:[a-f0-9]{64}\)\. Standing: inbox\.\n/u,
 		);
 		assert.ok(tool.outputSchema);
 		const first = success(result.details);
@@ -1002,6 +1002,11 @@ test("native model and codemode calls share outcomes, prefixes and explicit reus
 		const native = createNativePublishTool({ durable: Durable, cwd: root, storageId: "synthetic" }, { store });
 		assert.equal(native.replay, "safe");
 		assert.ok(native.structuredOutputSchema);
+		const standing =
+			"A publication starts in the person's Inbox and may be discarded; treat it as a working report unless its standing is kept.";
+		assert.equal(Buffer.byteLength(standing), 122);
+		assert.ok(native.description.endsWith(` ${standing}`));
+		assert.equal(native.description, createPublishTool({ store, cwd: root }).description);
 		const registry = Durable.createRegistry();
 		const results: { outcome: PublishOutcome; text: string }[] = [];
 		registry.install(
@@ -1039,7 +1044,7 @@ test("native model and codemode calls share outcomes, prefixes and explicit reus
 			assert.ok(firstOutcome?.ok);
 			assert.match(
 				results[0]?.text ?? "",
-				/^Saved new document md-[a-f0-9]{20} revision 1 \(sha256:[a-f0-9]{64}\)\.\nReferences not inspected: the reader app is not installed; build it with node extensions\/markdown\/native\/build\.mts\.\nReader pane state is unknown for this conversation\.\nNot shown\. To show this saved revision, call markdown_live with/u,
+				/^Saved new document md-[a-f0-9]{20} revision 1 \(sha256:[a-f0-9]{64}\)\. Standing: inbox\.\nReferences not inspected: the reader app is not installed; build it with node extensions\/markdown\/native\/build\.mts\.\nReader pane state is unknown for this conversation\.\nNot shown\. To show this saved revision, call markdown_live with/u,
 			);
 			faux.setResponses([
 				fauxAssistantMessage(
