@@ -12,7 +12,9 @@
 			busy = false;
 		const keepButton = button("Keep", "keep", () => views.keep(), { iconOnly: true, key: "cmd+K" });
 		keepButton.id = "b-keep";
-		keepButton.classList.add("keep");
+		// The Keep toggle gives way with the other optional bar controls in a narrow pane; the title
+		// menu and Command-K keep it.
+		keepButton.classList.add("keep", "hide-narrow");
 		const restore = button("Restore", "", () => views.trash(), { className: "restore" });
 		restore.id = "b-restore";
 		const words = el("span", { class: "place-standing", id: "place-standing", "data-role": "standing" });

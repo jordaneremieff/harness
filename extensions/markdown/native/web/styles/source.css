@@ -136,7 +136,7 @@
   /* With Read and Source, the view switch and the commands after it keep one place at the right
      edge: the spacer sits before them, they never shrink, and the title takes the rest. */
   #app[data-surface] .bar > .spacer { order: 1; }
-  #app[data-surface] .bar > :is(#surface-switch, #b-save, #b-find, #b-view, #b-ask) { order: 2; flex-shrink: 0; }
+  #app[data-surface] .bar > :is(#surface-switch, #b-save, #b-keep, #b-find, #b-view, #b-ask) { order: 2; flex-shrink: 0; }
   #app[data-surface] .bar > :is(#b-outline, .history-controls) { flex-shrink: 0; }
   .bar .title { --name-min: min(8ch, 16cqw); }
   /* While Find is open its field takes the bar; the view switch steps aside. */

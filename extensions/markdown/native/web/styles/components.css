@@ -535,7 +535,6 @@
   /* The way back to the view that opened the document keeps its size beside the title. */
   .bar > #b-back { flex-shrink: 0; }
   /* Keep is filled when the document is kept. */
-  .bar > #b-keep { flex-shrink: 0; }
   .btn-i.keep[aria-pressed="true"] { color: var(--accent-text); }
   .btn-i.keep[aria-pressed="true"] .i { fill: currentColor; }
   #b-title { anchor-name: --title; }

@@ -381,12 +381,21 @@
 			);
 		}
 		// A stored document moves to Trash from its menu, and back from Trash the same way.
-		function trashItems() {
+		// Keep and Move to Trash for a stored document. The menu holds Keep for a narrow bar, which
+		// has no room for its toggle.
+		function standingItems() {
 			const standing = ctx.standing?.current() ?? null;
 			if (standing === null) return [];
-			const restore = standing === "trash";
+			const restore = standing === "trash",
+				keep = item("Keep", "keep", () => ctx.standing?.keep(), "cmd+K", {
+					role: "menuitemcheckbox",
+					"aria-checked": String(standing === "kept"),
+					...unavailable(!restore),
+				});
+			keep.id = "m-keep";
 			return [
 				el("div", { class: "sep" }),
+				keep,
 				item(
 					restore ? "Restore" : "Move to Trash",
 					restore ? "restore" : "trash",
@@ -439,7 +448,7 @@
 					el("div", { class: "sep" }),
 					item("Details", "info", () => views.show("details"), "cmd+I"),
 					item("Text and appearance…", "text", () => panel.showPopover()),
-					...trashItems(),
+					...standingItems(),
 					el("div", { class: "sep" }),
 					item("Open…", "open", () => views.open(), "cmd+O"),
 					item("Library", "library", () => void ctx.hostCommand("showLibrary"), "cmd+shift+L"),
