@@ -1,665 +1,717 @@
-/**
- * Query orchestration: one pure step from a host snapshot to a bounded result.
- *
- * Outcomes stay distinct. `missing` is only reachable when every surface the
- * query needs answered and every scan the query needed completed; an
- * unavailable surface produces `unavailable` and a byte-bounded scan produces
- * `partial`, so an incomplete look never reads as an established absence.
- */
+import { stripVTControlCharacters } from "node:util";
+import type { SourceInfo } from "@earendil-works/pi-coding-agent";
+import {
+	collectSettings,
+	type SettingField,
+	type SettingsBus,
+	type SettingsPublication,
+} from "./configuration-protocol.ts";
+import {
+	LIMIT_DEFAULT,
+	LIMIT_MAX,
+	LIMIT_MIN,
+	type MatchMode,
+	NAME_MAX,
+	QUERY_KINDS,
+	type QueryKind,
+} from "./contract.ts";
+import { catalogHealth, HEALTH_BOUNDARIES, healthCoverage } from "./health.ts";
+import { type ContextSnapshot, contextLines, hostFacts, type SessionFacts } from "./host.ts";
+import type { ModelRecord, ModelSnapshot } from "./models.ts";
 
-import { discoveryPage } from "./discovery.ts";
-import { settingsPage, type SettingsSnapshot } from "./configuration.ts";
-import type { ModelSnapshot } from "./models.ts";
-import {
-	type Assembled,
-	BOUNDARY_LINES,
-	type DurableCoverage,
-	durableCoverageLines,
-	INVENTORY_BOUNDARY,
-	PROMPT_BOUNDARY,
-	type ResourceBoundaryContext,
-	fullRecordQuery,
-	resourceBoundaries,
-	type Block,
-	boundResult,
-	type BoundedResult,
-	escapeJsonControls,
-	hostFactLines,
-	isoTime,
-	matchBlock,
-	observationLines,
-	type Outcome,
-	outcomeLine,
-	queryLine,
-	recordBlock,
-} from "./format.ts";
-import {
-	type ContextSnapshot,
-	contextLines,
-	type HostAccessors,
-	hostFacts,
-	installedAccessors,
-	type SessionFacts,
-} from "./host.ts";
-import {
-	type CursorState,
-	type FileStamp,
-	decodeCursor,
-	encodeCursor,
-	fingerprintRecords,
-	hasAnySelector,
-	paginate,
-	parseQuery,
-	type Query,
-	QueryError,
-	type RawParams,
-	selectRecords,
-	stampsEqual,
-} from "./query.ts";
-import { buildRecords, type HostSnapshot, type ResourceRecord } from "./records.ts";
-import { resolveScanTarget, type ScanResult, scanFile } from "./scan.ts";
+const MAX_TEXT_BYTES = 48 * 1024;
+const MAX_TEXT_LINES = 1800;
 
-/** Native-source wording and coverage a non-Pi entrypoint supplies; absent for the ordinary tool. */
-export interface DurableLookupContext {
-	readonly coverage: DurableCoverage;
-	/** Names the command-bearing surface in the host summary. */
-	readonly commandSurface?: string;
-	readonly boundaries?: ResourceBoundaryContext;
+export type Outcome =
+	| "host_summary"
+	| "ok"
+	| "missing"
+	| "ambiguous"
+	| "partial"
+	| "unavailable"
+	| "invalid_arguments"
+	| "cancelled";
+
+export interface RawParams {
+	kind?: unknown;
+	name?: unknown;
+	match?: unknown;
+	search?: unknown;
+	detail?: unknown;
+	provider?: unknown;
+	available?: unknown;
+	health?: unknown;
+	limit?: unknown;
+	[key: string]: unknown;
 }
 
-export interface LookupRequest {
+export interface ParsedQuery {
+	kind?: QueryKind;
+	name?: string;
+	match: MatchMode;
+	search?: string[];
+	detail: boolean;
+	provider?: string;
+	available?: boolean;
+	health: boolean;
+	limit: number;
+}
+
+export interface ToolSnapshotEntry {
+	name: string;
+	description?: string;
+	sourceInfo: SourceInfo;
+	parameters: unknown;
+	outputSchema?: unknown;
+	exposure?: string;
+	namespace?: { name: string; aliases?: string[]; description?: string };
+	promptGuidelines?: string[];
+}
+
+export interface CommandSnapshotEntry {
+	name: string;
+	description?: string;
+	source: "extension" | "prompt" | "skill";
+	sourceInfo: SourceInfo;
+	invocation?: string | null;
+}
+
+export interface HostSnapshot {
+	tools: ToolSnapshotEntry[];
+	activeTools: string[];
+	callableTools?: string[];
+	commands: CommandSnapshotEntry[];
+	contextFiles: string[] | null;
+	availability: {
+		tools: boolean;
+		activeTools: boolean;
+		callableTools?: boolean;
+		commands: boolean;
+	};
+	at: number;
+}
+
+export interface SettingsSnapshot {
+	publications: SettingsPublication[];
+	available: boolean;
+	collection: {
+		status: "available" | "unavailable" | "disposed";
+		slices: string[];
+		malformed: number;
+		omitted: number;
+	};
+}
+
+export interface DurableCoverage {
+	contributions: string[];
+	ordinaryOnly: string[];
+}
+
+export interface LookupInput {
 	params: RawParams;
 	snapshot: HostSnapshot;
+	session: SessionFacts;
+	readContext: () => ContextSnapshot;
 	models?: ModelSnapshot;
 	settings?: SettingsSnapshot;
-	readContext?: () => ContextSnapshot;
-	session: SessionFacts;
-	epoch: string;
+	durable?: DurableCoverage;
 	signal?: AbortSignal;
-	accessors?: HostAccessors;
-	scan?: (path: string, needle: string, signal?: AbortSignal) => Promise<ScanResult>;
-	durable?: DurableLookupContext;
 }
 
-export interface LookupResult extends BoundedResult {
+export interface LookupResult {
 	outcome: Outcome;
+	text: string;
+	details: Record<string, unknown>;
+	structuredContent: Record<string, unknown>;
 }
 
 export function lookupIsError(outcome: Outcome): boolean {
-	switch (outcome) {
-		case "invalid_arguments":
-		case "stale_cursor":
-		case "io_error":
-		case "cancelled":
-			return true;
-		case "ok":
-		case "host_summary":
-		case "missing":
-		case "ambiguous":
-		case "unavailable":
-		case "partial":
-			return false;
-	}
-	const exhaustive: never = outcome;
-	return exhaustive;
+	return outcome === "invalid_arguments" || outcome === "cancelled";
 }
 
-function surfacesFor(query: Query): { tools: boolean; commands: boolean } {
-	if (query.kind === "tool") return { tools: true, commands: false };
-	if (query.contains !== undefined) return { tools: false, commands: true };
-	if (query.kind !== undefined) return { tools: false, commands: true };
-	return { tools: true, commands: true };
-}
-
-function finish(outcome: Outcome, assembled: Assembled): LookupResult {
-	const bounded = boundResult({
-		...assembled,
-		details: { ...assembled.details, outcome },
-	});
-	return { ...bounded, outcome };
-}
-
-function baseHeader(outcome: Outcome, at: number, extra: string[]): string[] {
-	return [...outcomeLine(outcome), `observed at: ${isoTime(at)}`, ...extra];
-}
-
-function boundariesFor(request: LookupRequest, records: ResourceRecord[]): string[] {
-	return resourceBoundaries(records, request.durable?.boundaries);
-}
-
-function hostSummary(request: LookupRequest, records: ResourceRecord[]): LookupResult {
-	const { snapshot } = request;
-	const counts = { tool: 0, command: 0, skill: 0, prompt: 0 };
-	for (const record of records) counts[record.kind] += 1;
-	const activeCount = snapshot.availability.activeTools ? snapshot.activeTools.length : null;
-	const context = request.readContext?.();
-	const assembled: Assembled = {
-		header: [
-			...baseHeader("host_summary", snapshot.at, []),
-			...hostFactLines(hostFacts(request.session, request.accessors ?? installedAccessors)),
-			"",
-			...(context ? [...contextLines(context).map(escapeJsonControls), ""] : []),
-			"SURFACES",
-			`- tool registry: ${snapshot.availability.tools ? `available (${counts.tool} configured)` : "unavailable"}`,
-			`- active tools: ${activeCount === null ? "unavailable" : `available (${activeCount} active)`}`,
-			`- ${request.durable?.commandSurface ?? "slash-command registry"}: ${
-				snapshot.availability.commands
-					? `available (${counts.command} commands, ${counts.skill} skills, ${counts.prompt} prompts)`
-					: "unavailable"
-			}`,
-			"",
-			...observationLines(snapshot.observation),
-			...(request.durable ? ["", ...durableCoverageLines(request.durable.coverage)] : []),
-			PROMPT_BOUNDARY,
-			...BOUNDARY_LINES,
-			request.durable?.boundaries?.inventory ?? INVENTORY_BOUNDARY,
-			"No preference data.",
-		],
-		blocks: [],
-		footer: [],
-		details: {
-			host: true,
-			...(context ? { context } : {}),
-			counts,
-			activeToolCount: activeCount,
-			availability: { ...snapshot.availability },
-			observed: snapshot.observation !== null,
+export function settingsReader(bus: SettingsBus) {
+	let collector: ReturnType<typeof collectSettings> | undefined;
+	const snapshot = (): SettingsSnapshot => {
+		const collection = collector?.coverage() ?? {
+			status: "unavailable" as const,
+			slices: [],
+			malformed: 0,
+			omitted: 0,
+		};
+		return { publications: collector?.snapshots() ?? [], available: collection.status === "available", collection };
+	};
+	return {
+		peek: snapshot,
+		read(): SettingsSnapshot {
+			try {
+				if (collector) collector.refresh();
+				else collector = collectSettings(bus);
+				return snapshot();
+			} catch {
+				return {
+					publications: [],
+					available: false,
+					collection: { status: "unavailable", slices: [], malformed: 0, omitted: 0 },
+				};
+			}
+		},
+		dispose() {
+			collector?.dispose();
+			collector = undefined;
 		},
 	};
-	return finish("host_summary", assembled);
 }
 
-function unavailableResult(
-	request: LookupRequest,
-	query: Query,
-	needed: { tools: boolean; commands: boolean },
-): LookupResult {
-	const missingSurfaces = [
-		...(needed.tools && !request.snapshot.availability.tools ? ["tool registry"] : []),
-		...(needed.commands && !request.snapshot.availability.commands ? ["slash-command registry"] : []),
+function cleanLine(value: string, maxChars = 1024): string {
+	const cleaned = stripVTControlCharacters(value).replace(/\s+/gu, " ").trim();
+	return cleaned.length > maxChars ? `${cleaned.slice(0, maxChars - 1)}…` : cleaned;
+}
+
+function boundText(lines: string[]): { text: string; truncated: boolean } {
+	const kept: string[] = [];
+	let bytes = 0;
+	let truncated = false;
+	for (const line of lines) {
+		if (kept.length >= MAX_TEXT_LINES) {
+			truncated = true;
+			break;
+		}
+		const size = Buffer.byteLength(line, "utf8") + 1;
+		if (bytes + size > MAX_TEXT_BYTES) {
+			truncated = true;
+			break;
+		}
+		kept.push(line);
+		bytes += size;
+	}
+	if (truncated) kept.push("... [output bounded; narrow filters or lower limit]");
+	return { text: kept.join("\n"), truncated };
+}
+
+function fail(outcome: "invalid_arguments" | "cancelled", message: string): LookupResult {
+	const payload = { outcome, message };
+	return { outcome, text: `${outcome}: ${message}`, details: payload, structuredContent: payload };
+}
+
+const ALLOWED_KEYS = new Set(["kind", "name", "match", "search", "detail", "provider", "available", "health", "limit"]);
+
+function isErrorResult(value: unknown): value is LookupResult {
+	return typeof value === "object" && value !== null && "outcome" in value;
+}
+
+function parseStringField(raw: unknown, label: string, maxLen: number): string | undefined | LookupResult {
+	if (raw === undefined) return undefined;
+	if (typeof raw !== "string" || raw.length === 0 || raw.length > maxLen) {
+		return fail("invalid_arguments", `${label} must be a non-empty string up to ${maxLen} characters.`);
+	}
+	return raw;
+}
+
+function parseBoolField(
+	raw: unknown,
+	label: string,
+	requiredKind?: QueryKind,
+	kind?: QueryKind,
+): boolean | undefined | LookupResult {
+	if (raw === undefined) return undefined;
+	if (typeof raw !== "boolean") return fail("invalid_arguments", `${label} must be a boolean.`);
+	if (requiredKind && kind !== requiredKind)
+		return fail("invalid_arguments", `${label} requires kind: "${requiredKind}".`);
+	return raw;
+}
+
+function parseLimit(raw: unknown): number | LookupResult {
+	if (raw === undefined) return LIMIT_DEFAULT;
+	if (typeof raw !== "number" || !Number.isInteger(raw) || raw < LIMIT_MIN || raw > LIMIT_MAX) {
+		return fail("invalid_arguments", `limit must be an integer from ${LIMIT_MIN} to ${LIMIT_MAX}.`);
+	}
+	return raw;
+}
+
+function parseSearch(raw: unknown): string[] | undefined | LookupResult {
+	if (raw === undefined) return undefined;
+	if (typeof raw !== "string" || raw.length > NAME_MAX) {
+		return fail("invalid_arguments", `search must be a string up to ${NAME_MAX} characters.`);
+	}
+	return raw
+		.trim()
+		.toLowerCase()
+		.split(/\s+/u)
+		.filter((term) => term.length > 0);
+}
+
+function parseKind(raw: unknown): QueryKind | undefined | LookupResult {
+	if (raw === undefined) return undefined;
+	if (typeof raw !== "string" || !(QUERY_KINDS as readonly string[]).includes(raw)) {
+		return fail("invalid_arguments", `kind must be one of ${QUERY_KINDS.join(", ")}.`);
+	}
+	return raw as QueryKind;
+}
+
+function parseMatch(raw: unknown): MatchMode | LookupResult {
+	if (raw === undefined) return "exact";
+	if (raw === "exact" || raw === "substring") return raw;
+	return fail("invalid_arguments", 'match must be "exact" or "substring".');
+}
+
+export function parseParams(
+	raw: RawParams,
+): { mode: "summary" } | { mode: "query"; query: ParsedQuery } | LookupResult {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return fail("invalid_arguments", "Arguments must be a plain object.");
+	}
+	const unknownKey = Object.keys(raw).find((key) => !ALLOWED_KEYS.has(key));
+	if (unknownKey) return fail("invalid_arguments", `Unknown parameter "${unknownKey}".`);
+	if (Object.keys(raw).every((key) => raw[key] === undefined)) return { mode: "summary" };
+
+	const kind = parseKind(raw.kind);
+	const kindValue = isErrorResult(kind) ? undefined : kind;
+	const name = parseStringField(raw.name, "name", NAME_MAX);
+	const match = parseMatch(raw.match);
+	const search = parseSearch(raw.search);
+	const detail = parseBoolField(raw.detail, "detail");
+	const provider = parseStringField(raw.provider, "provider", NAME_MAX);
+	const available = parseBoolField(raw.available, "available", "model", kindValue);
+	const health = parseBoolField(raw.health, "health", "model", kindValue);
+	const limit = parseLimit(raw.limit);
+
+	for (const parsed of [kind, name, match, search, detail, provider, available, health, limit]) {
+		if (isErrorResult(parsed)) return parsed;
+	}
+	if (provider !== undefined && kindValue !== "model")
+		return fail("invalid_arguments", 'provider requires kind: "model".');
+	if (detail === true && (kindValue !== "tool" || name === undefined || match !== "exact" || search !== undefined)) {
+		return fail("invalid_arguments", 'detail: true requires kind: "tool", an exact name, and no search.');
+	}
+	return {
+		mode: "query",
+		query: {
+			kind: kindValue,
+			name: name as string | undefined,
+			match: match as MatchMode,
+			search: search as string[] | undefined,
+			detail: (detail as boolean | undefined) ?? false,
+			provider: provider as string | undefined,
+			available: available as boolean | undefined,
+			health: (health as boolean | undefined) ?? false,
+			limit: limit as number,
+		},
+	};
+}
+
+function matchesTerms(terms: string[] | undefined, fields: (string | undefined)[]): boolean {
+	if (terms === undefined) return true;
+	if (terms.length === 0) return false;
+	const haystack = fields
+		.filter((value): value is string => typeof value === "string" && value.length > 0)
+		.map((v) => v.toLowerCase());
+	return terms.every((term) => haystack.some((field) => field.includes(term)));
+}
+
+function matchesName(
+	candidate: string,
+	queryName: string | undefined,
+	match: MatchMode,
+	aliases: string[] = [],
+): boolean {
+	if (queryName === undefined) return true;
+	const targets = [candidate, ...aliases];
+	return match === "exact" ? targets.some((t) => t === queryName) : targets.some((t) => t.includes(queryName));
+}
+
+function summaryResult(input: LookupInput): LookupResult {
+	const context = input.readContext();
+	const facts = hostFacts(input.session);
+	const lines: string[] = [
+		"outcome: host_summary",
+		...contextLines(context),
+		"",
+		"HOST",
+		...facts.map((entry) => {
+			const val = entry.value === null ? "unavailable" : entry.value;
+			const extra = [entry.exists === undefined ? undefined : `exists=${entry.exists}`, entry.note]
+				.filter(Boolean)
+				.join("; ");
+			return `- ${entry.key}: ${val}${extra ? ` (${extra})` : ""}`;
+		}),
 	];
-	const matched = selectRecords(buildRecords(request.snapshot), query);
-	const assembled: Assembled = {
-		header: baseHeader("unavailable", request.snapshot.at, [
-			`query: ${queryLine(query)}`,
-			`unavailable surfaces: ${missingSurfaces.join(", ")}`,
-			"Known records: registration evidence at the observation time above.",
-			"This is not an absence result.",
-			"Incomplete inventories have no continuation; query an available resource kind for paged results.",
-		]),
-		blocks: matched.slice(0, query.limit).map((record) => recordBlock(record, fullRecordQuery(query))),
-		page: {
-			total: matched.length,
-			offset: 0,
-			unavailableReason: "The requested resource inventory is incomplete; no safe continuation is available.",
-		},
-		pageSummary: (kept) => (kept < matched.length ? `records: ${matched.length} known matches | offset 0` : undefined),
-		footer: (kept) => [
-			...(fullRecordQuery(query) ? observationLines(request.snapshot.observation) : []),
-			...boundariesFor(request, matched.slice(0, kept)),
-		],
-		details: {
-			unavailableSurfaces: missingSurfaces,
-			query,
-			total: matched.length,
-			incompleteInventory: true,
-			scanned: false,
-		},
-	};
-	return finish("unavailable", assembled);
-}
-
-function unavailableTargetResult(request: LookupRequest, query: Query): LookupResult {
-	return finish("unavailable", {
-		header: baseHeader("unavailable", request.snapshot.at, [
-			"The matched skill or prompt has no usable absolute file source. No file was opened.",
-			...BOUNDARY_LINES,
-		]),
-		blocks: [],
-		footer: [],
-		details: { query, scanned: false, reason: "The matched resource has no usable absolute file source." },
-	});
-}
-
-function missingTargetResult(request: LookupRequest, query: Query): LookupResult {
-	return finish("missing", {
-		header: baseHeader("missing", request.snapshot.at, [
-			`query: ${queryLine(query)}`,
-			"No file-backed skill or prompt matched this name and kind, so no file was opened.",
-			"",
-			...observationLines(request.snapshot.observation),
-			"",
-			...boundariesFor(request, []),
-		]),
-		blocks: [],
-		footer: [],
-		details: { query, scanned: false },
-	});
-}
-
-function ambiguousTargetResult(
-	request: LookupRequest,
-	query: Query,
-	candidates: ResourceRecord[],
-	offset: number,
-	fingerprint: string,
-): LookupResult {
-	const page = paginate(candidates, offset, query.limit);
-	return finish("ambiguous", {
-		header: baseHeader("ambiguous", request.snapshot.at, [
-			`query: ${queryLine(query)}`,
-			`${candidates.length} file-backed resources match; a content query needs exactly one.`,
-			"Candidate records: registration evidence at the observation time above.",
-			"Narrow the query with an exact name or a kind. No file was opened.",
-			"",
-		]),
-		blocks: page.items.map((record) => recordBlock(record, fullRecordQuery(query))),
-		page: { total: candidates.length, offset: page.offset },
-		footer: (kept) => [...boundariesFor(request, page.items.slice(0, kept))],
-		details: { query, scanned: false, candidates: candidates.length, offset: page.offset },
-		continuation: (kept) =>
-			offset + kept < candidates.length
-				? encodeCursor({ query, offset: offset + kept, fingerprint, epoch: request.epoch })
-				: undefined,
-	});
-}
-
-function cancelledScanResult(request: LookupRequest, query: Query): LookupResult {
-	return finish("cancelled", {
-		header: baseHeader("cancelled", request.snapshot.at, [
-			`query: ${queryLine(query)}`,
-			"The scan was cancelled and the file handle was closed. No absence is established.",
-			"",
-			...BOUNDARY_LINES,
-		]),
-		blocks: [],
-		footer: [],
-		details: { query, scanned: false, cancelled: true },
-	});
-}
-
-function ioErrorScanResult(
-	request: LookupRequest,
-	query: Query,
-	record: ResourceRecord,
-	scan: ScanResult,
-): LookupResult {
-	return finish("io_error", {
-		header: baseHeader("io_error", request.snapshot.at, [
-			`query: ${queryLine(query)}`,
-			`source: ${record.sourceInfo.path}`,
-			`read failed: ${scan.error ?? "unknown error"}`,
-			"This is a read failure, not an absence result.",
-			"",
-			...BOUNDARY_LINES,
-		]),
-		blocks: [],
-		footer: [],
-		details: { query, scanned: false, ioError: scan.error ?? "unknown error" },
-	});
-}
-
-function unavailableScanResult(
-	request: LookupRequest,
-	query: Query,
-	record: ResourceRecord,
-	scan: ScanResult,
-): LookupResult {
-	return finish("unavailable", {
-		header: baseHeader("unavailable", request.snapshot.at, [
-			`source: ${record.sourceInfo.path}`,
-			"The current file has invalid or non-object frontmatter.",
-			"Skill metadata is unavailable. This is not an absence result.",
-			...BOUNDARY_LINES,
-		]),
-		blocks: [],
-		footer: [],
-		details: { query, scanned: true, frontmatter: scan.frontmatter },
-	});
-}
-
-/** Early scan outcomes that end the request before any match is paged. */
-function scanFailureResult(
-	request: LookupRequest,
-	query: Query,
-	record: ResourceRecord,
-	scan: ScanResult,
-	expectedStamp: FileStamp | undefined,
-): LookupResult | null {
-	if (scan.outcome === "cancelled") return cancelledScanResult(request, query);
-	if (scan.outcome === "io_error") {
-		if (expectedStamp !== undefined) return staleCursor(request, "the scanned source is no longer readable");
-		return ioErrorScanResult(request, query, record, scan);
-	}
-	if (expectedStamp !== undefined && !stampsEqual(expectedStamp, scan.stamp)) {
-		return staleCursor(request, "the scanned file changed since the cursor was issued");
-	}
-	if (scan.outcome === "unavailable") return unavailableScanResult(request, query, record, scan);
-	return null;
-}
-
-function scanContinuationReason(scan: ScanResult): string | undefined {
-	if (scan.stamp === undefined) return "The scan has no stable file stamp; a safe continuation is unavailable.";
-	if (scan.truncated) return "The scan was incomplete; matches after the scanned part are unknown.";
-	return undefined;
-}
-
-/**
- * Scan facts the text states. The frontmatter qualification accompanies only the states it
- * explains. Bytes matter only when the result bound stopped the read, and the description states
- * the bound. A whole-file line matters only when it turns an empty page into an established absence.
- */
-function scanCoverageLines(scan: ScanResult): string[] {
-	const state = scan.frontmatter?.state ?? "unknown";
-	const qualification = state === "valid" ? "" : " (absent or incomplete blocks leave model-invocability unknown)";
-	const lines = [`frontmatter: ${state}${qualification}`];
-	if (scan.truncated) {
+	if (input.durable) {
 		lines.push(
-			`read: ${scan.bytesRead} of ${scan.fileSize} bytes`,
-			"scan is PARTIAL: the read stopped at the byte bound, so absence is not established.",
+			"",
+			"DURABLE",
+			`- contributions: ${input.durable.contributions.join(", ") || "none"}`,
+			...(input.durable.ordinaryOnly.length > 0 ? [`- ordinaryOnly: ${input.durable.ordinaryOnly.join(", ")}`] : []),
 		);
-	} else if (scan.matches.length === 0) lines.push("scan covered the whole file.");
+	}
+	const { text, truncated } = boundText(lines);
+	const data = {
+		outcome: "host_summary" as const,
+		context,
+		facts,
+		...(input.durable ? { durable: input.durable } : {}),
+		truncated,
+	};
+	return { outcome: "host_summary", text, details: data, structuredContent: data };
+}
+
+function declarationMeta(field: SettingField) {
+	const {
+		type: _t,
+		env: _e,
+		description: _d,
+		secret: _s,
+		apply,
+		default: fallback,
+		defaultText,
+		schema,
+		...constraints
+	} = field;
+	return {
+		apply,
+		...(fallback === undefined ? {} : { default: fallback }),
+		...(defaultText === undefined ? {} : { defaultText }),
+		...(schema === undefined ? {} : { schema }),
+		constraints,
+	};
+}
+
+function projectSettings(publications: SettingsPublication[]) {
+	return publications
+		.flatMap((pub) =>
+			pub.records.map((record) => ({
+				kind: "setting" as const,
+				...record,
+				...declarationMeta(pub.declaration.fields[record.key]),
+				slice: pub.slice,
+				documentPath: pub.source.path,
+				documentStatus: pub.source.status,
+				observedAt: pub.source.observedAt,
+				diagnostics: pub.diagnostics.filter((diag) => diag.field === record.name),
+			})),
+		)
+		.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+function formatSettingLines(rec: ReturnType<typeof projectSettings>[number]): string[] {
+	const val = rec.secret ? rec.secretState : rec.value === undefined ? "unset" : JSON.stringify(rec.value);
+	const applies = rec.apply === "use" ? "next use" : rec.apply;
+	return [
+		`- ${rec.name} = ${cleanLine(String(val), 256)} (origin: ${rec.origin}, status: ${rec.status}, env: ${rec.env}, applies: ${applies})`,
+		`  ${cleanLine(rec.description, 256)}`,
+		...rec.diagnostics.map((diag) => `  diagnostic: ${diag.code}: ${cleanLine(diag.message, 256)}`),
+	];
+}
+
+function settingsOutcome(snap: SettingsSnapshot, partial: boolean, matchCount: number): Outcome {
+	if (!snap.available || snap.publications.length === 0) return "unavailable";
+	if (partial) return "partial";
+	return matchCount > 0 ? "ok" : "missing";
+}
+
+function settingsResult(query: ParsedQuery, snapshot: SettingsSnapshot | undefined): LookupResult {
+	const snap: SettingsSnapshot = snapshot ?? {
+		publications: [],
+		available: false,
+		collection: { status: "unavailable", slices: [], malformed: 0, omitted: 0 },
+	};
+	const matched = projectSettings(snap.publications).filter(
+		(record) =>
+			matchesName(record.name, query.name, query.match) &&
+			matchesTerms(query.search, [record.name, record.description, record.env]),
+	);
+	const records = matched.slice(0, query.limit);
+	const partial =
+		snap.collection.malformed > 0 ||
+		snap.collection.omitted > 0 ||
+		snap.publications.some((pub) => pub.diagnostics.some((diag) => diag.code === "coverage"));
+	const outcome = settingsOutcome(snap, partial, matched.length);
+	const lines = [
+		`outcome: ${outcome} (${records.length}/${matched.length} settings)`,
+		...(outcome === "unavailable" ? ["No loaded settings publisher responded."] : []),
+		...(partial ? ["Publication coverage is partial; absence is not established."] : []),
+		...records.flatMap(formatSettingLines),
+	];
+	const settingsCoverage = {
+		available: snap.available,
+		respondingSlices: snap.publications.map((pub) => pub.slice).sort(),
+		collection: snap.collection,
+		publications: snap.publications.map((pub) => ({
+			slice: pub.slice,
+			documentPath: pub.source.path,
+			documentStatus: pub.source.status,
+			observedAt: pub.source.observedAt,
+			diagnostics: pub.diagnostics,
+		})),
+	};
+	const { text, truncated } = boundText(lines);
+	const data = {
+		outcome,
+		total: matched.length,
+		truncated: truncated || records.length < matched.length,
+		records,
+		settingsCoverage,
+	};
+	return { outcome, text, details: data, structuredContent: data };
+}
+
+function modelMatches(record: ModelRecord, query: ParsedQuery): boolean {
+	if (query.provider !== undefined && record.provider !== query.provider) return false;
+	if (query.available !== undefined && record.available !== query.available) return false;
+	if (!matchesName(record.name, query.name, query.match)) return false;
+	return matchesTerms(query.search, [record.name, record.provider, record.id, record.displayName ?? undefined]);
+}
+
+function formatModelLine(rec: ModelRecord): string {
+	const availability = rec.available === true ? "available" : rec.available === false ? "unavailable" : "avail=unknown";
+	const auth =
+		rec.configuredAuth === true
+			? `auth=${rec.authSource ?? "yes"}`
+			: rec.configuredAuth === false
+				? "no-auth"
+				: undefined;
+	const flags = [
+		rec.selected ? "selected" : undefined,
+		availability,
+		auth,
+		rec.reasoning ? "reasoning" : undefined,
+		rec.contextWindow ? `ctx=${rec.contextWindow}` : undefined,
+	]
+		.filter(Boolean)
+		.join(", ");
+	return `- ${rec.name} (${cleanLine(rec.displayName ?? rec.id, 120)}): ${flags}`;
+}
+
+function modelHealthResult(query: ParsedQuery, snapshot: ModelSnapshot): LookupResult {
+	const allFindings = catalogHealth(snapshot).filter((rec) => modelMatches(rec, query));
+	const records = allFindings.slice(0, query.limit);
+	const partial = !snapshot.catalogAvailable || snapshot.catalogError;
+	const outcome: Outcome =
+		!snapshot.catalogAvailable && snapshot.records.length === 0 ? "unavailable" : partial ? "partial" : "ok";
+	const lines = [
+		`outcome: ${outcome} (${records.length}/${allFindings.length} model health findings)`,
+		...records.map((rec) => `- ${rec.name}: ${rec.findings.map((f) => `${f.code} (${f.reason})`).join("; ")}`),
+		...HEALTH_BOUNDARIES.map((b) => `note: ${b}`),
+	];
+	const { text, truncated } = boundText(lines);
+	const data = {
+		outcome,
+		total: allFindings.length,
+		truncated: truncated || records.length < allFindings.length,
+		records,
+		coverage: healthCoverage(snapshot),
+	};
+	return { outcome, text, details: data, structuredContent: data };
+}
+
+function modelsResult(query: ParsedQuery, snapshot: ModelSnapshot | undefined): LookupResult {
+	if (!snapshot) {
+		const data = { outcome: "unavailable" as const, total: 0, truncated: false, records: [] };
+		return {
+			outcome: "unavailable",
+			text: "outcome: unavailable (model catalogue unavailable)",
+			details: data,
+			structuredContent: data,
+		};
+	}
+	if (query.health) return modelHealthResult(query, snapshot);
+	const matched = snapshot.records.filter((rec) => modelMatches(rec, query));
+	const records = matched.slice(0, query.limit);
+	const outcome: Outcome =
+		!snapshot.catalogAvailable && snapshot.records.length === 0
+			? "unavailable"
+			: snapshot.catalogError
+				? "partial"
+				: matched.length > 0
+					? "ok"
+					: "missing";
+	const lines = [
+		`outcome: ${outcome} (${records.length}/${matched.length} chat models)`,
+		...records.map(formatModelLine),
+	];
+	const { text, truncated } = boundText(lines);
+	const data = {
+		outcome,
+		total: matched.length,
+		truncated: truncated || records.length < matched.length,
+		catalogAvailable: snapshot.catalogAvailable,
+		catalogError: snapshot.catalogError,
+		records,
+	};
+	return { outcome, text, details: data, structuredContent: data };
+}
+
+interface ResourceRecord {
+	kind: "tool" | "command" | "skill" | "prompt";
+	name: string;
+	description?: string;
+	sourceInfo: SourceInfo;
+	active?: boolean;
+	callable?: boolean;
+	exposure?: string;
+	namespace?: { name: string; aliases?: string[]; description?: string };
+	invocation?: string;
+	parameters?: unknown;
+	outputSchema?: unknown;
+	promptGuidelines?: string[];
+}
+
+function contextFilesResult(query: ParsedQuery, files: string[] | null): LookupResult {
+	if (files === null) {
+		const data = { outcome: "unavailable" as const, total: 0, truncated: false, records: [] };
+		return {
+			outcome: "unavailable",
+			text: "outcome: unavailable (context files not yet observed)",
+			details: data,
+			structuredContent: data,
+		};
+	}
+	const matched = files
+		.filter((path) => matchesName(path, query.name, query.match) && matchesTerms(query.search, [path]))
+		.map((path) => ({ kind: "context_file" as const, path }));
+	const records = matched.slice(0, query.limit);
+	const outcome: Outcome = matched.length > 0 ? "ok" : "missing";
+	const lines = [
+		`outcome: ${outcome} (${records.length}/${matched.length} context files)`,
+		...records.map((r) => `- ${r.path}`),
+	];
+	const { text, truncated } = boundText(lines);
+	const data = { outcome, total: matched.length, truncated: truncated || records.length < matched.length, records };
+	return { outcome, text, details: data, structuredContent: data };
+}
+
+function projectToolRecord(
+	tool: ToolSnapshotEntry,
+	active: Set<string>,
+	callable: Set<string> | undefined,
+	detail: boolean,
+): ResourceRecord {
+	const rec: ResourceRecord = {
+		kind: "tool",
+		name: tool.name,
+		sourceInfo: tool.sourceInfo,
+		active: active.has(tool.name),
+	};
+	if (tool.description) rec.description = tool.description;
+	if (callable) rec.callable = callable.has(tool.name);
+	if (tool.exposure) rec.exposure = tool.exposure;
+	if (tool.namespace) rec.namespace = tool.namespace;
+	if (detail) {
+		rec.parameters = tool.parameters;
+		if (tool.outputSchema !== undefined) rec.outputSchema = tool.outputSchema;
+		if (tool.promptGuidelines) rec.promptGuidelines = tool.promptGuidelines;
+	}
+	return rec;
+}
+
+function projectCommandRecord(cmd: CommandSnapshotEntry): ResourceRecord {
+	return {
+		kind: cmd.source === "extension" ? "command" : cmd.source,
+		name: cmd.name,
+		...(cmd.description ? { description: cmd.description } : {}),
+		sourceInfo: cmd.sourceInfo,
+		...(cmd.invocation ? { invocation: cmd.invocation } : {}),
+	};
+}
+
+function collectResources(query: ParsedQuery, snapshot: HostSnapshot): ResourceRecord[] {
+	const active = new Set(snapshot.activeTools);
+	const callable = snapshot.callableTools ? new Set(snapshot.callableTools) : undefined;
+	const tools =
+		query.kind === undefined || query.kind === "tool"
+			? snapshot.tools.map((tool) => projectToolRecord(tool, active, callable, query.detail))
+			: [];
+	const commands =
+		query.kind === "tool"
+			? []
+			: snapshot.commands
+					.map(projectCommandRecord)
+					.filter((rec) => query.kind === undefined || query.kind === rec.kind);
+	return [...tools, ...commands];
+}
+
+function formatResourceLines(rec: ResourceRecord, detail: boolean): string[] {
+	const activeLabel = rec.active === undefined ? undefined : rec.active ? "active" : "inactive";
+	const meta = [
+		rec.kind,
+		activeLabel,
+		rec.exposure ? `exposure=${rec.exposure}` : undefined,
+		rec.namespace ? `ns=${rec.namespace.name}` : undefined,
+		rec.sourceInfo.path,
+	]
+		.filter(Boolean)
+		.join(" | ");
+	const lines = [`- ${rec.name} (${meta})${rec.description ? `: ${cleanLine(rec.description, 240)}` : ""}`];
+	if (detail && rec.parameters !== undefined) {
+		lines.push(`  parameters: ${JSON.stringify(rec.parameters)}`);
+		if (rec.outputSchema !== undefined) lines.push(`  outputSchema: ${JSON.stringify(rec.outputSchema)}`);
+		if (rec.promptGuidelines?.length) lines.push(`  guidelines: ${rec.promptGuidelines.join(" | ")}`);
+	}
 	return lines;
 }
 
-function completedScanResult(
-	request: LookupRequest,
-	query: Query,
-	record: ResourceRecord,
-	scan: ScanResult,
-	offset: number,
-	fingerprint: string,
-): LookupResult {
-	const page = paginate(scan.matches, offset, query.limit);
-	const truncated = scan.truncated;
-	const outcome: Outcome = truncated ? "partial" : scan.matches.length === 0 ? "missing" : "ok";
-	const fileEvidence =
-		scan.disableModelInvocation === undefined
-			? []
-			: [`  model-invocable (from this read): ${!scan.disableModelInvocation}`];
-	const header = [
-		...baseHeader(outcome, request.snapshot.at, [
-			`query: ${queryLine(query)}`,
-			`resolved: ${record.kind} ${record.name}`,
-			`source: ${record.sourceInfo.path}`,
-			`evidence: file_content read at ${isoTime(scan.at ?? request.snapshot.at)}`,
-			...scanCoverageLines(scan),
-			"This is current disk content, not proof of the loaded prompt-template body.",
-			...fileEvidence,
-		]),
-	];
-	if (scan.matches.length === 0 && !truncated) header.push("", "No line in this file contains the query text.");
-	const details: Record<string, unknown> = {
-		query,
-		scanned: true,
-		resolved: { kind: record.kind, name: record.name, sourceInfo: { ...record.sourceInfo } },
-		bytesRead: scan.bytesRead,
-		fileSize: scan.fileSize,
-		at: scan.at ?? request.snapshot.at,
-		evidence: "file_content",
-		partialScan: truncated,
-		frontmatter: scan.frontmatter ?? { state: "unknown" },
-		total: scan.matches.length,
-		offset: page.offset,
-	};
-	if (scan.disableModelInvocation !== undefined) {
-		details.modelInvocable = {
-			value: !scan.disableModelInvocation,
-			evidence: "file_content",
-			at: scan.at ?? request.snapshot.at,
+function resourceOutcome(query: ParsedQuery, availability: HostSnapshot["availability"], matchCount: number): Outcome {
+	const wantsTools = query.kind === undefined || query.kind === "tool";
+	const wantsCommands = query.kind !== "tool";
+	if (wantsTools && !wantsCommands && !availability.tools) return "unavailable";
+	if (wantsCommands && !wantsTools && !availability.commands) return "unavailable";
+	if (wantsTools && wantsCommands && !availability.tools && !availability.commands) return "unavailable";
+	if (wantsTools && wantsCommands && (!availability.tools || !availability.commands)) return "partial";
+	return matchCount > 0 ? "ok" : "missing";
+}
+
+function resourcesResult(query: ParsedQuery, snapshot: HostSnapshot): LookupResult {
+	if (query.kind === "context_file") return contextFilesResult(query, snapshot.contextFiles);
+	const matched = collectResources(query, snapshot).filter((rec) => {
+		const aliases = rec.kind === "skill" ? [`skill:${rec.name}`, `/skill:${rec.name}`] : [];
+		return (
+			matchesName(rec.name, query.name, query.match, aliases) &&
+			matchesTerms(query.search, [
+				rec.name,
+				rec.description,
+				rec.namespace?.name,
+				...(rec.namespace?.aliases ?? []),
+				rec.namespace?.description,
+				...(rec.promptGuidelines ?? []),
+			])
+		);
+	});
+	if (query.detail && matched.length > 1) {
+		const data = {
+			outcome: "ambiguous" as const,
+			total: matched.length,
+			truncated: false,
+			records: matched.slice(0, query.limit),
+		};
+		return {
+			outcome: "ambiguous",
+			text: `outcome: ambiguous (${matched.length} tool registrations matched "${query.name}")`,
+			details: data,
+			structuredContent: data,
 		};
 	}
-	return finish(outcome, {
-		header,
-		blocks: page.items.map(matchBlock),
-		page: { total: scan.matches.length, offset: page.offset, unavailableReason: scanContinuationReason(scan) },
-		footer: ["", ...boundariesFor(request, [record])],
-		details,
-		pageSummary: (kept) =>
-			kept < scan.matches.length ? `matches: ${scan.matches.length} found | offset ${page.offset}` : undefined,
-		continuation: (kept) =>
-			offset + kept < scan.matches.length && scan.stamp !== undefined
-				? encodeCursor({ query, offset: offset + kept, fingerprint, epoch: request.epoch, file: scan.stamp })
-				: undefined,
-	});
-}
-
-async function containsResult(
-	request: LookupRequest,
-	query: Query,
-	candidates: ResourceRecord[],
-	offset: number,
-	fingerprint: string,
-	expectedStamp: FileStamp | undefined,
-): Promise<LookupResult> {
-	const resolution = resolveScanTarget(candidates);
-	if (resolution.kind === "unavailable") return unavailableTargetResult(request, query);
-	if (resolution.kind === "missing") return missingTargetResult(request, query);
-	if (resolution.kind === "ambiguous")
-		return ambiguousTargetResult(request, query, resolution.candidates, offset, fingerprint);
-
-	const record = resolution.record;
-	const scan = await (request.scan ?? scanFile)(record.sourceInfo.path, query.contains as string, request.signal);
-
-	const failure = scanFailureResult(request, query, record, scan, expectedStamp);
-	if (failure) return failure;
-	return completedScanResult(request, query, record, scan, offset, fingerprint);
-}
-
-function staleCursor(request: LookupRequest, why: string): LookupResult {
-	return finish("stale_cursor", {
-		header: baseHeader("stale_cursor", request.snapshot.at, [
-			`stale_cursor: ${why}.`,
-			"Reissue the original query; continuation from this cursor would page a different corpus.",
-			"",
-			...BOUNDARY_LINES,
-		]),
-		blocks: [],
-		footer: [],
-		details: { staleCursor: true, reason: why },
-	});
-}
-
-function cancelledLookupResult(at: number): LookupResult {
-	return finish("cancelled", {
-		header: baseHeader("cancelled", at, [
-			"The call was cancelled before any registry read or file open.",
-			"",
-			...BOUNDARY_LINES,
-		]),
-		blocks: [],
-		footer: [],
-		details: { cancelled: true },
-	});
-}
-
-interface ResolvedQuery {
-	query: Query;
-	offset: number;
-	expectedStamp: FileStamp | undefined;
-}
-
-function isLookupResult(value: ResolvedQuery | LookupResult): value is LookupResult {
-	return "outcome" in value;
-}
-
-type LookupPlan = { mode: "summary" } | { mode: "query"; query: Query; cursor?: CursorState };
-
-/** Validate selectors and cursor bytes before a host acquires query evidence. */
-export function prepareLookup(params: RawParams, at: number, signal?: AbortSignal): LookupPlan | LookupResult {
-	try {
-		const query = parseQuery(params);
-		if (signal?.aborted) return cancelledLookupResult(at);
-		if (params.cursor === undefined) return hasAnySelector(params) ? { mode: "query", query } : { mode: "summary" };
-		if (hasAnySelector(params))
-			throw new QueryError(
-				"invalid_arguments",
-				"cursor resumes its own encoded query: pass cursor as the only argument",
-			);
-		const cursor = decodeCursor(params.cursor);
-		return { mode: "query", query: cursor.query, cursor };
-	} catch (error) {
-		if (!(error instanceof QueryError)) throw error;
-		return finish(error.reason, {
-			header: baseHeader(error.reason, at, [error.message, ...BOUNDARY_LINES]),
-			blocks: [],
-			footer: [],
-			details: { reason: error.reason, message: error.message },
-		});
-	}
-}
-
-/** Resolve a fresh query or a cursor, returning the stale result when a cursor cannot resume. */
-function resolveCursor(
-	request: LookupRequest,
-	plan: Extract<LookupPlan, { mode: "query" }>,
-	fingerprint: string,
-): ResolvedQuery | LookupResult {
-	const state = plan.cursor;
-	if (!state) return { query: plan.query, offset: 0, expectedStamp: undefined };
-	if (state.epoch !== request.epoch) return staleCursor(request, "the session changed since the cursor was issued");
-	if (state.query.kind === "setting") {
-		return settingsPage({
-			query: state.query,
-			snapshot: request.settings,
-			epoch: request.epoch,
-			at: request.snapshot.at,
-			offset: state.offset,
-			expectedFingerprint: state.fingerprint,
-		});
-	}
-	if (state.query.kind === "model" || state.query.kind === "context_file") {
-		return discoveryPage({
-			query: state.query,
-			models: request.models,
-			observation: request.snapshot.observation,
-			epoch: request.epoch,
-			at: request.snapshot.at,
-			offset: state.offset,
-			expectedFingerprint: state.fingerprint,
-		});
-	}
-	if (state.fingerprint !== fingerprint) {
-		return staleCursor(request, "the registered resources changed since the cursor was issued");
-	}
-	return { query: state.query, offset: state.offset, expectedStamp: state.file };
-}
-
-function appendToolDetail(block: Block, record: ResourceRecord): void {
-	block.detail.parameters = record.parameters ?? null;
-	block.detail.promptGuidelines = record.promptGuidelines ?? [];
-	block.lines.push(`  parameters: ${escapeJsonControls(JSON.stringify(record.parameters ?? null))}`);
-	if (record.outputSchema !== undefined) {
-		const serialized = escapeJsonControls(JSON.stringify(record.outputSchema));
-		const bytes = Buffer.byteLength(serialized, "utf8");
-		const prettyLines = JSON.stringify(record.outputSchema, null, 2).split("\n").length;
-		if (bytes <= 8192 && prettyLines <= 300) {
-			block.detail.outputSchema = record.outputSchema;
-			block.lines.push(
-				bytes <= 4096 ? `  outputSchema: ${serialized}` : `  outputSchema: (${bytes} bytes; see structured output)`,
-			);
-		} else {
-			block.lines.push(`  outputSchema: (${bytes} bytes, omitted from detail; inspect via codemode api())`);
-		}
-	}
-	block.lines.push(`  promptGuidelines: ${escapeJsonControls(JSON.stringify(record.promptGuidelines ?? []))}`);
-}
-
-function listingResult(
-	request: LookupRequest,
-	query: Query,
-	selected: ResourceRecord[],
-	offset: number,
-	fingerprint: string,
-): LookupResult {
-	const { snapshot } = request;
-	const page = paginate(selected, offset, query.limit);
-	const outcome: Outcome = selected.length === 0 ? "missing" : "ok";
-	const header = baseHeader(outcome, snapshot.at, [
-		`query: ${queryLine(query)}`,
-		...(outcome === "missing"
-			? [
-					query.search === undefined
-						? "No registered resource matched within the requested tool/slash-command domain. Every required accessor answered."
-						: "No record holds every search term in the searched metadata. Every required accessor answered.",
-				]
-			: []),
-	]);
-	const footer = (kept: number) => [
-		...(fullRecordQuery(query) ? observationLines(snapshot.observation) : []),
-		...boundariesFor(request, page.items.slice(0, kept)),
+	const records = matched.slice(0, query.limit);
+	const outcome = resourceOutcome(query, snapshot.availability, matched.length);
+	const lines = [
+		`outcome: ${outcome} (${records.length}/${matched.length} records)`,
+		...records.flatMap((rec) => formatResourceLines(rec, query.detail)),
 	];
-	const details: Record<string, unknown> = {
-		query,
-		total: page.total,
-		offset: page.offset,
-		availability: { ...snapshot.availability },
-		observed: snapshot.observation !== null,
+	const { text, truncated } = boundText(lines);
+	const data = {
+		outcome,
+		total: matched.length,
+		truncated: truncated || records.length < matched.length,
+		records,
 	};
-	if (query.detail && selected.length > 1) {
-		return finish("ambiguous", {
-			header: baseHeader("ambiguous", snapshot.at, ["More than one tool has this exact name. No schema was returned."]),
-			blocks: page.items.map((record) => recordBlock(record)),
-			page: { total: selected.length, offset: page.offset },
-			footer,
-			details: { query, total: selected.length },
-		});
-	}
-	const blocks: Block[] = page.items.map((record) => {
-		const block = recordBlock(record, fullRecordQuery(query));
-		if (query.detail) appendToolDetail(block, record);
-		return block;
-	});
-	return finish(outcome, {
-		header,
-		blocks,
-		page: { total: selected.length, offset: page.offset },
-		footer,
-		details,
-		pageSummary: (kept) => (kept < page.total ? `records: ${page.total} matched | offset ${page.offset}` : undefined),
-		continuation: (kept) =>
-			offset + kept < selected.length
-				? encodeCursor({ query, offset: offset + kept, fingerprint, epoch: request.epoch })
-				: undefined,
-	});
+	return { outcome, text, details: data, structuredContent: data };
 }
 
-async function runLookup(request: LookupRequest, plan: LookupPlan): Promise<LookupResult> {
-	const { snapshot } = request;
-	if (request.signal?.aborted) return cancelledLookupResult(snapshot.at);
-	const records = buildRecords(snapshot);
-	if (plan.mode === "summary") return hostSummary(request, records);
-
-	const fingerprint = fingerprintRecords(records);
-	const resolved = resolveCursor(request, plan, fingerprint);
-	if (isLookupResult(resolved)) return resolved;
-	const { query, offset, expectedStamp } = resolved;
-
-	if (query.kind === "setting") {
-		return settingsPage({ query, snapshot: request.settings, epoch: request.epoch, at: snapshot.at, offset });
-	}
-	if (query.kind === "model" || query.kind === "context_file") {
-		return discoveryPage({
-			query,
-			models: request.models,
-			observation: snapshot.observation,
-			epoch: request.epoch,
-			at: snapshot.at,
-			offset,
-		});
-	}
-	const needed = surfacesFor(query);
-	if ((needed.tools && !snapshot.availability.tools) || (needed.commands && !snapshot.availability.commands)) {
-		return unavailableResult(request, query, needed);
-	}
-	const selected = selectRecords(records, query);
-	if (query.contains !== undefined) {
-		return containsResult(request, query, selected, offset, fingerprint, expectedStamp);
-	}
-	return listingResult(request, query, selected, offset, fingerprint);
-}
-
-export async function lookup(request: LookupRequest, plan?: LookupPlan): Promise<LookupResult> {
-	const prepared = plan ?? prepareLookup(request.params, request.snapshot.at, request.signal);
-	return "outcome" in prepared ? prepared : runLookup(request, prepared);
+export function lookup(input: LookupInput): LookupResult {
+	if (input.signal?.aborted) return fail("cancelled", "Lookup cancelled.");
+	const parsed = parseParams(input.params);
+	if ("outcome" in parsed) return parsed;
+	if (parsed.mode === "summary") return summaryResult(input);
+	const { query } = parsed;
+	if (query.kind === "setting") return settingsResult(query, input.settings);
+	if (query.kind === "model") return modelsResult(query, input.models);
+	return resourcesResult(query, input.snapshot);
 }

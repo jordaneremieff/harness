@@ -15,7 +15,7 @@ label form and the lifetime.
 |---|---|---|---|
 | Tool card | `ToolExecutionComponent` draws a tool call and its result | The registered tool name | Retained in the session |
 | Message card | `CustomMessageComponent` draws a custom message sent with `display: true` | `[<extension>]` and what happened | Retained in the session |
-| Result note | Text that an extension appends to another tool's result for the model, such as `[registry] …` | `[<extension>]` inside the result text | Part of that result |
+| Result note | Text that an extension appends to another tool's result for the model, such as `[policy] …` | `[<extension>]` inside the result text | Part of that result |
 | Notification | `ctx.ui.notify(text, level)` | None; Pi adds `Warning:` or `Error:` | Info rows are replaced by the next info row; others stay |
 | Status | `ctx.ui.setStatus(key, text)` | The status key | Until cleared |
 | Panel | An operator view | Its heading | While open |

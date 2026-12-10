@@ -82,7 +82,7 @@ fields and rules:
 | [Agent](../extensions/agent/README.md) | Catalog and cold snapshots are not live host state. Fleet samples do not report provider health. For `agent_list`, repeat query and cwd with `nextCursor` as `cursor`; status overview and fleet have no continuation input. |
 | [Stash](../extensions/stash/README.md) | Keep skipped records and consistency limits. Repeat query and filters with `nextCursor` as `cursor`. Read the handover before resuming it; search does not activate it. |
 | [Memory](../extensions/memory/README.md) | `memory_search` covers one source window. Repeat query and `includeRetired` with `nextCursor` as `cursor`; read a selected file with its digest. `memory_recall` takes the current situation and returns related accounts with their sources, conditions, and gaps. A connection is a lead, not authority. |
-| [Registry](../extensions/registry/README.md) | Configured, active, declared, and cached availability are distinct. Inspect `missing`, `ambiguous` and `partial` outcomes. Pass only `cursor`; a blocked or stale page does not establish completeness. |
+| [Registry](../extensions/registry/README.md) | Configured, active, and cached availability are distinct. Inspect `missing`, `ambiguous`, `partial`, and `truncated` fields; narrow filters or raise `limit` rather than assuming completeness. |
 
 Historical evidence and discovery results do not grant permission.
 
@@ -96,7 +96,7 @@ namespace lookup can return `undefined`. Bound the returned instructions and
 tool list. Connected MCP servers appear as namespace lines in the `codemode`
 section, and servers not yet connected appear in `mcp_servers`; use `api(name)`
 or `describeNamespace(name)` for full server instructions.
-[Registry's tool records](../extensions/registry/README.md#evidence-and-observation)
+[Registry's tool records](../extensions/registry/README.md#query)
 report exposure, namespace and presence. The [checked Pi contract](pi-durable-harness.md#mcp-and-deferred-tool-discovery)
 owns which MCP tools wait, activate or appear, and how aliases resolve.
 

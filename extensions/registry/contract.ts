@@ -1,33 +1,35 @@
-import { bool, int, obj, opt, str, type Schema } from "@earendil-works/pi-schema";
-import {
-	CONTAINS_MAX,
-	CONTAINS_MIN,
-	CURSOR_MAX_BYTES,
-	LIMIT_DEFAULT,
-	LIMIT_MAX,
-	LIMIT_MIN,
-	NAME_MAX,
-	NAME_MIN,
-	QUERY_KINDS,
-} from "./query.ts";
+import { arr, bool, int, obj, opt, str, unknown, type Schema } from "@earendil-works/pi-schema";
 
-/** Plain `{ type: "string", enum: [...] }` so providers without anyOf/const support accept the declaration. */
+export const QUERY_KINDS = ["tool", "command", "skill", "prompt", "model", "context_file", "setting"] as const;
+export type QueryKind = (typeof QUERY_KINDS)[number];
+export type MatchMode = "exact" | "substring";
+
+export const LIMIT_MIN = 1;
+export const LIMIT_MAX = 100;
+export const LIMIT_DEFAULT = 20;
+export const NAME_MAX = 256;
+
 const stringEnum = <const T extends readonly string[]>(
 	values: T,
-	options?: { description?: string; default?: T[number] },
+	options?: { description?: string },
 ): Schema<T[number]> => ({
 	type: "string",
 	enum: values,
 	...(options?.description ? { description: options.description } : {}),
-	...(options?.default ? { default: options.default } : {}),
 });
 
 const registryParams = obj({
+	kind: opt(
+		stringEnum(QUERY_KINDS, {
+			description:
+				"model: chat catalogue only. context_file: observed paths. setting: fresh values from responding loaded publishers.",
+		}),
+	),
 	name: opt(
 		str({
-			minLength: NAME_MIN,
+			minLength: 1,
 			maxLength: NAME_MAX,
-			description: "Skills also accept skill:<name>.",
+			description: "Exact or substring name. Skills also match skill:<name>; models use provider/id.",
 		}),
 	),
 	match: opt(
@@ -35,62 +37,53 @@ const registryParams = obj({
 			description: "Case-sensitive name match (default exact).",
 		}),
 	),
-	kind: opt(
-		stringEnum(QUERY_KINDS, {
-			description:
-				"model: chat only. context_file: observed paths only. setting: fresh values from responding loaded publishers.",
-		}),
-	),
 	search: opt(
 		str({
 			minLength: 1,
 			maxLength: NAME_MAX,
 			description:
-				"Every whitespace-separated term must match a case-insensitive substring of a name or description, tool guidance or namespace (name or alias), model display name, or setting environment name. No file contents.",
+				"Whitespace-separated terms that must all match case-insensitively in names, descriptions, guidance, namespaces, or env names.",
 		}),
 	),
 	detail: opt(
 		bool({
-			description: "Return parameters and promptGuidelines. Requires kind tool and exact name; no search or contains.",
+			description: "Return parameter and output schemas plus promptGuidelines. Requires kind tool and exact name.",
 		}),
 	),
-	provider: opt(str({ minLength: 1, maxLength: NAME_MAX, description: "Exact provider ID; kind model only." })),
-	available: opt(bool({ description: "Filter cached availability; kind model only." })),
+	provider: opt(str({ minLength: 1, maxLength: NAME_MAX, description: "Exact provider ID (kind model only)." })),
+	available: opt(bool({ description: "Filter cached availability (kind model only)." })),
 	health: opt(
 		bool({
-			description: "Kind model only. True shows offline flags, reasons and check scope; false is a regular lookup.",
-		}),
-	),
-	contains: opt(
-		str({
-			minLength: CONTAINS_MIN,
-			maxLength: CONTAINS_MAX,
-			description: "Case-insensitive literal in one uniquely resolved file-backed skill or prompt.",
+			description: "Kind model only. True runs an offline catalogue review for expiry cues, auth gaps, and conflicts.",
 		}),
 	),
 	limit: opt(
 		int({
 			minimum: LIMIT_MIN,
 			maximum: LIMIT_MAX,
-			description: `Records per page (default ${LIMIT_DEFAULT}).`,
-		}),
-	),
-	cursor: opt(
-		str({
-			minLength: 1,
-			maxLength: CURSOR_MAX_BYTES,
-			description: "Cursor from the previous page. Pass it alone.",
+			description: `Maximum records returned (default ${LIMIT_DEFAULT}, max ${LIMIT_MAX}).`,
 		}),
 	),
 });
+
 export const RegistryParams = registryParams as typeof registryParams & {
 	readonly properties: Readonly<Record<string, Schema>>;
 };
 
+export const RegistryOutputSchema = obj(
+	{
+		outcome: str(),
+		total: opt(int({ minimum: 0 })),
+		truncated: opt(bool()),
+		records: opt(arr(unknown())),
+	},
+	{ open: true },
+);
+
 export const REGISTRY_DESCRIPTION = [
-	"Read-only metadata lookup for session tools, commands, skills, prompts, chat models, observed context-file paths, and harness settings. It reports provenance and exact model, host and context details; it does not activate or call tools.",
-	"Use visible tools directly. For deferred activation, use the built-in tool_search when present. Inside codemode scripts, use api(...) (or searchTools, describeTool and describeNamespace) when present.",
-	"Use search with a short task phrase when the name is unknown. If no record matches, change a term or list a kind. Use exact name and kind for full model metadata or resource provenance, and detail for tool parameters without activation. Use contains to quote matching lines from a resolved skill or prompt.",
-	"Use kind model and name provider/id for model selection facts. Cached availability does not establish credential validity or remote health. Use kind setting for configured values, origins, validity and diagnostics; these do not prove that edits took effect. Secrets show set/unset only.",
-	"With no arguments, read the current model, thinking level, context usage, and host facts. The context estimate is not a remaining budget. Partial, unavailable, or not_yet_observed results do not establish absence.",
+	"Read-only metadata lookup for host facts, harness settings, chat models, and session resources (tools, commands, skills, prompts, context_file).",
+	"Use visible tools directly; use tool_search for deferred activation and codemode api(...) for script discovery.",
+	"Call with {} for current model, thinking level, context usage, and Pi host paths.",
+	"Use kind setting for live effective harness values, origins, diagnostics, and redacted secret state.",
+	"Use kind model for catalogue metadata, cached availability, configured auth, or health:true offline review.",
 ].join(" ");

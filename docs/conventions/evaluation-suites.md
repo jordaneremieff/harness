@@ -16,8 +16,8 @@ Files directly under `extensions/<name>/` may use these exact package interfaces
 Use explicit relative imports. The slice checker matches the consumer and the
 resolved producer path. The allowance does not cover runtime modules, fixture
 factories, other evaluation internals, or sibling extensions. Do not use it
-for paid inference in tests. See the [registry suite](../../extensions/registry/registry.eval.mts)
-and its [deterministic tests](../../extensions/registry/registry-evals.test.mts).
+for paid inference in tests. See the [Pillars command suite](../../extensions/pillars/commands.eval.mts)
+and its [deterministic tests](../../extensions/pillars/commands.test.mts).
 
 Prompt and skill suites use the same interfaces and explicit relative imports
 outside the extension slice boundary. Put skill suites (`*.eval.mts`) in the

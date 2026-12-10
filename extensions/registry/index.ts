@@ -1,32 +1,16 @@
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import type { Static } from "@earendil-works/pi-schema";
-import { publishSettings, readSettings } from "./settings.ts";
-import { RegistryNotes } from "./notes.ts";
-import { noteKnowledge, ordinaryNoteResources } from "./notes-host.ts";
-import { toolDisplay } from "./display.ts";
-import { settingsReader } from "./configuration.ts";
-import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { REGISTRY_DESCRIPTION, RegistryParams } from "./contract.ts";
+import type { Static } from "@earendil-works/pi-schema";
+import { REGISTRY_DESCRIPTION, RegistryOutputSchema, RegistryParams } from "./contract.ts";
+import { toolDisplay } from "./display.ts";
 import { createRegistryDurableContribution } from "./durable.ts";
-import { lookup, lookupIsError, prepareLookup } from "./lookup.ts";
-import { RegistryOutputSchema } from "./output.ts";
 import { readContext } from "./host.ts";
+import { lookup, lookupIsError, settingsReader, type HostSnapshot, type RawParams } from "./lookup.ts";
 import { readModels } from "./models.ts";
-import { ObservationStore } from "./observer.ts";
-import type { RawParams } from "./query.ts";
-import { projectNamespace, type HostSnapshot, type ObservationSnapshot, type SurfaceAvailability } from "./records.ts";
 
 export { RegistryParams };
 
-/**
- * Read the Pi surfaces this tool projects.
- *
- * Each surface is probed independently so one absent accessor is reported as
- * unavailable instead of collapsing the whole snapshot into an empty result.
- */
-function projectToolEntry(tool: ReturnType<ExtensionAPI["getAllTools"]>[number]): HostSnapshot["tools"][number] {
+function projectTool(tool: ReturnType<ExtensionAPI["getAllTools"]>[number]): HostSnapshot["tools"][number] {
 	const entry: HostSnapshot["tools"][number] = {
 		name: tool.name,
 		sourceInfo: tool.sourceInfo,
@@ -35,43 +19,47 @@ function projectToolEntry(tool: ReturnType<ExtensionAPI["getAllTools"]>[number])
 	if (tool.description !== undefined) entry.description = tool.description;
 	if (tool.outputSchema !== undefined) entry.outputSchema = tool.outputSchema;
 	if (tool.exposure !== undefined) entry.exposure = tool.exposure;
-	if (tool.namespace !== undefined) entry.namespace = projectNamespace(tool.namespace);
-	if (tool.annotations !== undefined) entry.annotations = { ...tool.annotations };
-	if (tool.promptGuidelines !== undefined) entry.promptGuidelines = [...tool.promptGuidelines];
+	if (tool.namespace !== undefined) {
+		entry.namespace = {
+			name: tool.namespace.name,
+			...(tool.namespace.aliases ? { aliases: [...tool.namespace.aliases] } : {}),
+			...(tool.namespace.description ? { description: tool.namespace.description } : {}),
+		};
+	}
+	if (tool.promptGuidelines) entry.promptGuidelines = [...tool.promptGuidelines];
 	return entry;
 }
 
-export function readSnapshot(
+function readSnapshot(
 	pi: ExtensionAPI,
-	observation: ObservationSnapshot | null,
+	contextFiles: string[] | null,
 	at: number,
 	ctx?: Pick<ExtensionToolContext, "tools">,
 ): HostSnapshot {
-	const availability: SurfaceAvailability = { tools: false, activeTools: false, commands: false };
+	const availability: HostSnapshot["availability"] = { tools: false, activeTools: false, commands: false };
 	let tools: HostSnapshot["tools"] = [];
 	let activeTools: string[] = [];
 	let callableTools: string[] | undefined;
+	let commands: HostSnapshot["commands"] = [];
 	if (ctx) {
 		availability.callableTools = false;
 		try {
-			const callable = ctx.tools;
-			if (Array.isArray(callable)) {
-				callableTools = callable.map((tool) => tool.name);
+			if (Array.isArray(ctx.tools)) {
+				callableTools = ctx.tools.map((tool) => tool.name);
 				availability.callableTools = true;
 			}
 		} catch {
-			/* A missing callable snapshot is not an empty callable set. */
+			/* Unavailable callable snapshot stays absent. */
 		}
 	}
-	let commands: HostSnapshot["commands"] = [];
 	try {
 		const all = pi.getAllTools();
 		if (Array.isArray(all)) {
-			tools = all.map(projectToolEntry);
+			tools = all.map(projectTool);
 			availability.tools = true;
 		}
 	} catch {
-		availability.tools = false;
+		/* Unavailable tools surface stays false. */
 	}
 	try {
 		const active = pi.getActiveTools();
@@ -80,23 +68,23 @@ export function readSnapshot(
 			availability.activeTools = true;
 		}
 	} catch {
-		availability.activeTools = false;
+		/* Unavailable active tools surface stays false. */
 	}
 	try {
 		const all = pi.getCommands();
 		if (Array.isArray(all)) {
-			commands = all.map((command) => ({
-				name: command.name,
-				...(command.description === undefined ? {} : { description: command.description }),
-				source: command.source,
-				sourceInfo: command.sourceInfo,
+			commands = all.map((cmd) => ({
+				name: cmd.name,
+				...(cmd.description === undefined ? {} : { description: cmd.description }),
+				source: cmd.source,
+				sourceInfo: cmd.sourceInfo,
 			}));
 			availability.commands = true;
 		}
 	} catch {
-		availability.commands = false;
+		/* Unavailable commands surface stays false. */
 	}
-	return { tools, activeTools, ...(callableTools ? { callableTools } : {}), commands, observation, availability, at };
+	return { tools, activeTools, ...(callableTools ? { callableTools } : {}), commands, contextFiles, availability, at };
 }
 
 function sessionFacts(ctx: ExtensionContext) {
@@ -114,89 +102,49 @@ function sessionFacts(ctx: ExtensionContext) {
 	try {
 		if (typeof ctx.isProjectTrusted === "function") facts.projectTrusted = ctx.isProjectTrusted();
 	} catch {
-		// An unavailable trust probe stays unavailable rather than guessing a value.
+		/* Leave trust unavailable if probe throws. */
 	}
 	try {
 		facts.sessionId = ctx.sessionManager.getSessionId();
 	} catch {
-		/* Session metadata remains unavailable when its accessor fails. */
+		/* Leave sessionId unavailable if accessor throws. */
 	}
 	try {
 		facts.sessionFile = ctx.sessionManager.getSessionFile() ?? null;
 	} catch {
-		/* An unavailable accessor is not an ephemeral session. */
+		/* Leave sessionFile unavailable if accessor throws. */
 	}
 	return facts;
 }
 
 export default function registerRegistry(pi: ExtensionAPI) {
 	const registryDisplay = toolDisplay().tools[0];
-	const observations = new ObservationStore();
-	const agentDir = getAgentDir();
-	const stopPublishing = publishSettings(pi.events, { agentDir });
 	const configuredSettings = settingsReader(pi.events);
 	configuredSettings.read();
 	pi.events.emit(
 		"durable:contribution",
 		createRegistryDurableContribution(fileURLToPath(import.meta.url), pi.events, () => {
-			stopPublishing();
 			configuredSettings.dispose();
 		}),
 	);
-	let noteCwd = "";
-	const notes = new RegistryNotes(
-		() => {
-			const resources = ordinaryNoteResources(readSnapshot(pi, null, Date.now()));
-			return noteKnowledge(noteCwd, agentDir, resources, configuredSettings.peek());
-		},
-		() => configuredSettings.read(),
-		() => readSettings({ agentDir }).values.notes,
-	);
-	pi.on("tool_result", async (event, ctx) => {
-		noteCwd = ctx.cwd;
-		const appended = notes.result(
-			{ name: event.toolName, input: event.input },
-			event.toolCallId,
-			event.parentToolCallId,
-		);
-		if (!appended.length) return;
-		return {
-			content: [...event.content, ...appended.map((text) => ({ type: "text" as const, text }))],
-			structuredContent: event.structuredContent,
-		};
-	});
-	// Notes own their session lifecycle, separate from the lookup's cursor and observation state.
-	pi.on("session_start", async () => {
-		notes.reset();
-	});
-	pi.on("session_shutdown", async () => {
-		notes.reset();
-		stopPublishing();
-	});
-	// The epoch separates one session's cursors from the next. A cursor issued
-	// before a session boundary can never resume against the new session.
-	let epoch = randomUUID();
+
+	let observedContextFiles: string[] | null = null;
 	let sessionAbort = new AbortController();
 	const reset = () => {
 		sessionAbort.abort();
 		sessionAbort = new AbortController();
-		epoch = randomUUID();
-		observations.clear();
+		observedContextFiles = null;
 	};
 
 	pi.on("before_agent_start", async (event) => {
-		const options = event.systemPromptOptions;
-		if (options) observations.observe(options, Date.now());
-		else observations.clear();
+		const files = event.systemPromptOptions?.contextFiles;
+		observedContextFiles = Array.isArray(files) ? files.map((file) => file.path) : null;
 	});
-
 	pi.on("session_start", async () => {
 		reset();
 	});
-
 	pi.on("session_shutdown", async () => {
 		reset();
-		sessionAbort.abort();
 		configuredSettings.dispose();
 	});
 
@@ -207,7 +155,7 @@ export default function registerRegistry(pi: ExtensionAPI) {
 		exposure: "deferred",
 		namespace: {
 			name: "registry",
-			description: "Read-only metadata lookup for session tools, skills, models, context files, and settings",
+			description: "Read-only metadata lookup for host facts, settings, chat models, and session resources",
 		},
 		parameters: RegistryParams,
 		outputSchema: RegistryOutputSchema,
@@ -216,28 +164,20 @@ export default function registerRegistry(pi: ExtensionAPI) {
 		async execute(_toolCallId, params: Static<typeof RegistryParams>, signal, _onUpdate, ctx) {
 			const at = Date.now();
 			const abortSignal = signal ? AbortSignal.any([signal, sessionAbort.signal]) : sessionAbort.signal;
-			const plan = prepareLookup(params as RawParams, at, abortSignal);
-			const kind = "mode" in plan && plan.mode === "query" ? plan.query.kind : undefined;
-			const result =
-				"outcome" in plan
-					? plan
-					: await lookup(
-							{
-								...(kind === "model" ? { models: readModels(ctx, at) } : {}),
-								...(kind === "setting" ? { settings: configuredSettings.read() } : {}),
-								params: params as RawParams,
-								snapshot: readSnapshot(pi, observations.snapshot(), at, ctx),
-								session: sessionFacts(ctx),
-								readContext: () => readContext(ctx, at),
-								epoch,
-								signal: abortSignal,
-							},
-							plan,
-						);
+			const kind = typeof params.kind === "string" ? params.kind : undefined;
+			const result = lookup({
+				params: params as RawParams,
+				snapshot: readSnapshot(pi, observedContextFiles, at, ctx),
+				session: sessionFacts(ctx),
+				readContext: () => readContext(ctx, at),
+				...(kind === "model" ? { models: readModels(ctx, at) } : {}),
+				...(kind === "setting" ? { settings: configuredSettings.read() } : {}),
+				signal: abortSignal,
+			});
 			return {
 				content: [{ type: "text" as const, text: result.text }],
 				details: result.details,
-				structuredContent: result.structuredContent,
+				structuredContent: JSON.parse(JSON.stringify(result.structuredContent)),
 				isError: lookupIsError(result.outcome),
 			};
 		},
