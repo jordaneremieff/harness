@@ -718,7 +718,7 @@ extension ProjectCheckSession {
 
         // With a document shown, the same items act on the document page as before.
         let guide = DocumentReference.file(path: fixture.root + "/docs/guide.md")
-        container.openFile(fixture.root + "/docs/guide.md")
+        _ = await container.openFileTab(path: fixture.root + "/docs/guide.md", preview: false)
         let documentShown = await wait(seconds: 10) {
             !self.container.showingProject && self.container.document.model.snapshot?.reference == guide && self.container.document.model.page.documentReady
         }
@@ -729,7 +729,7 @@ extension ProjectCheckSession {
         let documentText = (try? await documentView.callAsyncJavaScript("return getSelection().toString();", arguments: [:], in: nil, contentWorld: .page)) as? String ?? ""
         let undoRule = delegate.validateMenuItem(undo) == container.document.commandEnabled("undo")
         let fieldUntouched = await js("return document.querySelector(s)?.value ?? '';", ["s": field]) as? String ?? ""
-        container.back()
+        container.showProjectPage()
         let backToProject = container.showingProject
         let pass = typed && selected && undone && afterUndo != "Undo me" && redone && afterRedo == "Undo me"
             && documentShown && documentSelected && documentText.contains("Read the source first.") && undoRule && fieldUntouched.isEmpty && backToProject

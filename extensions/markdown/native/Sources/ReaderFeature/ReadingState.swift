@@ -62,8 +62,8 @@ struct ReadingStateFile: Codable, Sendable {
     var knownRoots: [String] = []
     var selectedStoreRoot: String?
     var settings = PageSettings()
-    var outlineWidth: Double?
-    var outlineOpen: Bool?
+    var explorerWidth: Double?
+    var explorerOpen: Bool?
 }
 
 public enum ReadingStateFlushResult: Sendable, Equatable {
@@ -227,17 +227,17 @@ public final class ReadingStateStore {
     /// The Catppuccin flavour of the dark appearance; the light appearance is always Latte.
     public var darkTheme: String { theme.darkTheme }
     nonisolated public static let darkThemes = PaneAppearance.darkThemes
-    public var outlineWidth: Double { state.outlineWidth ?? 240 }
-    public var outlineOpen: Bool { state.outlineOpen ?? true }
+    public var explorerWidth: Double { state.explorerWidth ?? 240 }
+    public var explorerOpen: Bool { state.explorerOpen ?? true }
 
-    public func setPresentation(appearance: String? = nil, darkTheme: String? = nil, outlineWidth: Double? = nil, outlineOpen: Bool? = nil) {
+    public func setPresentation(appearance: String? = nil, darkTheme: String? = nil, explorerWidth: Double? = nil, explorerOpen: Bool? = nil) {
         if appearance != nil || darkTheme != nil {
             do { try theme.set(appearance: appearance, darkTheme: darkTheme) }
             catch { FileHandle.standardError.write(Data("Markdown Reader: the pane appearance was not saved: \(error)\n".utf8)) }
         }
-        guard outlineWidth != nil || outlineOpen != nil else { return }
-        if let outlineWidth, outlineWidth.isFinite { state.outlineWidth = min(640, max(120, outlineWidth)) }
-        if let outlineOpen { state.outlineOpen = outlineOpen }
+        guard explorerWidth != nil || explorerOpen != nil else { return }
+        if let explorerWidth, explorerWidth.isFinite { state.explorerWidth = min(640, max(120, explorerWidth)) }
+        if let explorerOpen { state.explorerOpen = explorerOpen }
         mark(.settings)
         scheduleSave()
     }
@@ -309,8 +309,8 @@ public final class ReadingStateStore {
         result.knownRoots = added + theirs.knownRoots.filter { !added.contains($0) }
         if changes.settings {
             result.settings = ours.settings
-            result.outlineWidth = ours.outlineWidth
-            result.outlineOpen = ours.outlineOpen
+            result.explorerWidth = ours.explorerWidth
+            result.explorerOpen = ours.explorerOpen
         }
         if changes.selectedStore { result.selectedStoreRoot = ours.selectedStoreRoot }
         return bounded(result)
@@ -347,8 +347,8 @@ public final class ReadingStateStore {
 
         var kept = ReadingStateFile()
         kept.settings = state.settings
-        kept.outlineWidth = state.outlineWidth
-        kept.outlineOpen = state.outlineOpen
+        kept.explorerWidth = state.explorerWidth
+        kept.explorerOpen = state.explorerOpen
         kept.selectedStoreRoot = state.selectedStoreRoot
         var size = try encoder.encode(kept).count
         if size > fileLimit {

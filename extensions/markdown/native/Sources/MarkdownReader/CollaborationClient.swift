@@ -4,7 +4,7 @@ import MarkdownCore
 import Observation
 
 struct CollaborationConfiguration: Decodable, Sendable {
-    static let paneProtocol = 4
+    static let paneProtocol = 5
     let version: Int
     let endpoint: URL
     let token: String

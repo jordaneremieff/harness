@@ -62,6 +62,7 @@ public enum ProjectError: Error, Equatable, CustomStringConvertible, Sendable {
 /// or an agent types becomes an option, a pathspec or a command.
 public enum GitRequest: Equatable, Sendable {
     case showToplevel
+    case gitCommonDir
     /// `rev-parse --verify --end-of-options <x>^{commit}` for a typed name or a full id.
     case verifyCommit(String)
     case verifyHead
@@ -108,6 +109,7 @@ public enum GitRequest: Equatable, Sendable {
         let tail: [String]
         switch self {
         case .showToplevel: tail = ["rev-parse", "--show-toplevel"]
+        case .gitCommonDir: tail = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
         case .verifyCommit(let name):
             guard GitRevision.isTyped(name) else { throw ProjectError.invalidRevision(name) }
             tail = ["rev-parse", "--verify", "--end-of-options", name + "^{commit}"]

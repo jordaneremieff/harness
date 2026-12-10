@@ -4,20 +4,21 @@ import MarkdownCore
 struct EditorLaunch: Sendable {
     enum Intent: String, Sendable { case scratchpad, file, edit, copy }
     let store: String
+    let root: String
     let intent: Intent
     let input: String?
     let origin: LaunchOrigin?
 
-    static let usage = "--editor --surface pane --store <absolute directory> --intent scratchpad|file|edit|copy [--origin <JSON>] [absolute input path]"
+    static let usage = "--editor --surface pane --store <absolute directory> --root <absolute directory> --intent scratchpad|file|edit|copy [--origin <JSON>] [absolute input path]"
 
     static func parse(_ arguments: [String]) throws -> EditorLaunch {
-        guard arguments.count <= 12 else { throw FileSaveError.invalid(usage) }
+        guard arguments.count <= 14 else { throw FileSaveError.invalid(usage) }
         var values: [String: String] = [:], positional: [String] = []
         var index = 0
         while index < arguments.count {
             let word = arguments[index]
             if word.hasPrefix("--") {
-                guard ["--surface", "--store", "--intent", "--origin"].contains(word),
+                guard ["--surface", "--store", "--root", "--intent", "--origin"].contains(word),
                       values[word] == nil, index + 1 < arguments.count else { throw FileSaveError.invalid(usage) }
                 values[word] = arguments[index + 1]; index += 2
             } else { positional.append(word); index += 1 }
@@ -25,6 +26,7 @@ struct EditorLaunch: Sendable {
         guard values["--surface"] == "pane",
               let intent = values["--intent"].flatMap(Intent.init),
               let store = values["--store"], validPath(store),
+              let root = values["--root"], validPath(root),
               positional.count == (intent == .scratchpad ? 0 : 1),
               positional.allSatisfy(validPath) else { throw FileSaveError.invalid(usage) }
         var origin: LaunchOrigin?
@@ -35,7 +37,7 @@ struct EditorLaunch: Sendable {
             }
             origin = decoded
         }
-        return EditorLaunch(store: store, intent: intent, input: positional.first, origin: origin)
+        return EditorLaunch(store: store, root: root, intent: intent, input: positional.first, origin: origin)
     }
 
     private static func validPath(_ path: String) -> Bool {

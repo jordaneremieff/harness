@@ -194,7 +194,7 @@ struct PaneRun {
         // The reader keeps only its standard descriptors, as in a terminal pane: a copy of the
         // terminal's primary side would keep the terminal open after the test closes it.
         posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
-        let words = [application.binary.path] + (arguments ?? ["--pane", "--store", store, document])
+        let words = [application.binary.path] + (arguments ?? ["--pane", "--store", store, "--root", root.path, document])
         var environment = ProcessInfo.processInfo.environment
         environment["PI_PANE_STACKING"] = nil
         environment["CFFIXED_USER_HOME"] = home.path
@@ -373,7 +373,7 @@ let notSaved = "Markdown Reader: the reading position was not saved."
     @Test func storeTextCannotControlTheTerminal() throws {
         let run = try PaneRun(storeId: "\u{1B}]52;c;aGVsbG8=\u{07}\u{1B}[2J\u{9B}31mRED")
         defer { run.remove() }
-        let process = try run.start(arguments: ["--pane", "--store", run.store, "md-\u{1B}[2Jdoc"])
+        let process = try run.start(arguments: ["--pane", "--store", run.store, "--root", run.root.path, "md-\u{1B}[2Jdoc"])
         defer { close(process.primary) }
         let ended = process.exit(within: 10)
         #expect(ended.status == 1)

@@ -13,10 +13,9 @@ final class ReaderSurface: NSView {
     var onWorkspace: ((EditorWorkspace) -> Void)?
     var onReturnFocus: (() -> Void)?
     /// True when a terminal pane hosts this surface. A pane reader follows the latest revision, so
-    /// a local file it opens from a project follows the file on disk; a check window does not.
+    /// a local file it opens follows the file on disk; a check window does not.
     var hostedInPane = false
-    /// Returns to the project that opened this document; false when no project did.
-    var projectBack: (() -> Bool)?
+    weak var paneContainer: PaneContainer?
     private var pendingAgent: (id: String, attempt: UUID, deadline: Task<Void, Never>, finish: (WebAgentApplyResult) -> Void)?
     private var observedDocument: UUID?
     private weak var displayedDraft: WorkingDocument?
@@ -40,19 +39,25 @@ final class ReaderSurface: NSView {
     private(set) var pageState: [String: Any] = [:]
     private var pageReady = false
     private let draftDirectory: URL
-    enum DraftReference { case session(UUID), recovery(UUID, UUID) }
-    private(set) var draftReferences: [String: DraftReference] = [:]
-    private var draftReferenceKeys: [String: String] = [:]
-    /// The Library place over this surface, once shown, and the place a document opened from it
-    /// returns to.
-    var library: LibrarySurface?
-    var libraryReturn: LibraryPlace?
-    /// The store that this surface's Library lists, fixed when the Library first shows.
-    var libraryStore: String?
-    /// Runs when the Library shows or hides, or opens a document.
-    var onLibraryChange: (() -> Void)?
-    /// The listing that the Library and the Open palette read, kept for its folder cache.
-    let catalog = LibraryCatalog()
+    private var standaloneLibrary: LibraryService?
+
+    private func fallbackLibrary() -> LibraryService {
+        if let standaloneLibrary { return standaloneLibrary }
+        let root: String? = if case .stored(let root, _, _) = model.reference { root } else { workspace?.selectedStore ?? state.selectedStoreRoot }
+        let service = LibraryService(
+            state: state,
+            storeRoot: root,
+            repositoryRoot: FileManager.default.currentDirectoryPath,
+            draftsProvider: { [weak self] in self?.ensureWorkspace().drafts },
+            openDraftKeys: { [weak self] in
+                Set((self?.workspace?.documents ?? []).map {
+                    "\($0.session.record.id.uuidString):\($0.session.record.branch.uuidString)"
+                })
+            }
+        )
+        standaloneLibrary = service
+        return service
+    }
 
     /// The page's paper behind the web view, in the reader's current theme.
     static var paperColour: NSColor { ReaderTheme.paper }
@@ -151,7 +156,6 @@ final class ReaderSurface: NSView {
 
     private func connect(_ workspace: EditorWorkspace) {
         model.live = workspace.collaboration != nil
-        workspace.onEmpty = { [weak self] in Task { await self?.showLibrary() } }
         if workspace.webHostModel !== model {
             let previousKey = workspace.logicalDocumentKey
             workspace.webHostModel = model
@@ -159,12 +163,7 @@ final class ReaderSurface: NSView {
             if previousKey != workspace.logicalDocumentKey { workspace.collaboration?.bind(document: workspace.liveDocumentID) }
         }
         workspace.drainPageChanges = { [weak self] in await self?.waitForPendingChanges() }
-        workspace.onProjectNavigate = { [weak self] subject in
-            guard let self else { return LiveResult(status: "closed", message: "The reader closed.") }
-            return await self.navigateProject(subject)
-        }
-        workspace.onLeaveProject = { [weak self] in self?.projectContainer?.showDocument(fromProject: false) }
-        workspace.onReturnToProject = { [weak self] in self?.projectContainer?.returnToProject() }
+        paneContainer?.bindWorkspace(workspace)
         workspace.pauseWindowInput = { [weak self] in
             guard let window = self?.window else { return nil }
             // Stop new input to this window between the final page flush and teardown without changing focus.
@@ -236,7 +235,7 @@ final class ReaderSurface: NSView {
         if workspace.collaboration != nil {
             workspace.reviewComments.onChange = { [weak self, weak workspace] identity in
                 guard let self, let workspace, self.workspace === workspace else { return }
-                self.projectContainer?.project.reviewSheetChanged(identity: identity)
+                self.paneContainer?.project.reviewSheetChanged(identity: identity)
                 guard let scope = workspace.reviewScope, workspace.reviewComments.identity(scope) == identity else { return }
                 self.signalReviewChange()
             }
@@ -244,7 +243,7 @@ final class ReaderSurface: NSView {
         }
         workspace.collaboration?.onDocumentPromptState = { [weak self, weak workspace] key, id, thread, status, detail in
             // A batch from the project page reports to that page and its own review scope.
-            if self?.projectContainer?.project.receivePromptState(request: id, thread: thread, state: status, detail: detail) == true { return }
+            if self?.paneContainer?.project.receivePromptState(request: id, thread: thread, state: status, detail: detail) == true { return }
             if let self, let workspace, let uuid = UUID(uuidString: id) {
                 let request = ReaderReviewComments.Request(document: key, id: uuid)
                 if ["sent", "admitted", "working", "answered", "unanswered"].contains(status) {
@@ -276,9 +275,21 @@ final class ReaderSurface: NSView {
         switch type {
         case "ready":
             pageReady = true; workspace?.webReady = model.page.documentReady
+            paneContainer?.pageReady(project: false)
             if workspace?.active != nil, observedDocument == nil { await showWorkspace() }
+        case "explorer":
+            guard let fields = message["state"] as? [String: Any],
+                  let state = try? ExplorerState(json: fields) else { throw BridgeFailure.invalid }
+            paneContainer?.receiveExplorer(state, fromProject: false)
+        case "projectTree", "projectFile", "projectCompare", "projectDiff", "projectToken", "projectLog",
+             "projectReviewed", "projectSetReviewed":
+            guard let paneContainer else { throw BridgeFailure.invalid }
+            return try await paneContainer.handleProjectRequest(message, fromProject: false)
         case "state":
             pageState = message
+            if message["overlay"] as? String == "source" || message["lock"] as? String == "writing" {
+                paneContainer?.noteDocumentWriting()
+            }
             guard let workspace, pageMatchesWorkspace else { break }
             let previouslyHeld = workspace.pageHeld != nil
             workspace.pageHeld = Self.range(message["held"])
@@ -360,6 +371,7 @@ final class ReaderSurface: NSView {
             }
             switch result {
             case .submitted:
+                paneContainer?.noteActiveInteraction()
                 if let reviewRequest { await retainReview(reviewRequest, in: workspace) }
                 return ["accepted": true]
             case .unknown(let retryable): return ["accepted": false, "uncertain": true, "retryable": retryable]
@@ -381,7 +393,10 @@ final class ReaderSurface: NSView {
                 }
                 return try await workspace.reviewPage(message)
             }
-            if let reply = try await libraryQuery(message) { return reply }
+            if ["library", "librarySearch"].contains(message["kind"] as? String ?? "") {
+                if let paneContainer { return try await paneContainer.handleLibraryQuery(message) }
+                if let reply = try await fallbackLibrary().query(message) { return reply }
+            }
             guard message["kind"] as? String == "review", message["against"] as? String == "base",
                   let workspace, pageMatchesWorkspace, let document = workspace.active else { throw BridgeFailure.invalid }
             let source = document.text.source, generation = document.text.generation
@@ -394,7 +409,10 @@ final class ReaderSurface: NSView {
             await waitForPendingChanges()
             guard let name = message["name"] as? String else { throw BridgeFailure.invalid }
             let args = message["args"] as? [String: Any] ?? [:]
-            if name == "setReviewDraft", let workspace { return await workspace.reviewDraftSet(args) }
+            if name == "setReviewDraft", let workspace {
+                if args["draft"] != nil { paneContainer?.noteActiveInteraction() }
+                return await workspace.reviewDraftSet(args)
+            }
             if name == "setReviewComment", let workspace { return await workspace.reviewPageSet(args) }
             return try await command(name, args: args)
         default: break
@@ -447,7 +465,10 @@ final class ReaderSurface: NSView {
             guard try await model.sendEnvelope(envelope) as? Bool == true else { throw BridgeFailure.invalid }
             if installed(presentation), workspace.active === document {
                 displayedDraft = document
-                if wasReading, pageMatchesWorkspace { workspace.collaboration?.bind(document: workspace.liveDocumentID) }
+                if wasReading {
+                    paneContainer?.didPromoteReadingToDraft(document)
+                    if pageMatchesWorkspace { workspace.collaboration?.bind(document: workspace.liveDocumentID) }
+                }
             }
             if let operation = change.operationId { finishAgent(operation, result: .accepted(change)) }
             await reportStatus()
@@ -462,21 +483,18 @@ final class ReaderSurface: NSView {
 
     func command(_ name: String, args: [String: Any]) async throws -> [String: Any] {
         switch name {
-        case "back":
-            // The bar's Back control of a document that a project or the Library opened.
-            if await returnToLibrary() { break }
-            guard projectBack?() == true else { throw BridgeFailure.invalid }
+        case "tabActivate", "tabClose", "tabKeep", "tabNew", "explorerOpenPath", "explorerOpenChange",
+             "explorerOpenLibrary", "toggleExplorer", "openProject", "openFolder":
+            guard let paneContainer else { throw BridgeFailure.invalid }
+            return try await paneContainer.handleCommand(name, args: args, fromProject: false)
         case "returnFocus":
-            if projectBack?() == true { break }
             if let onReturnFocus { onReturnFocus() } else { await model.returnToTerminal() }
-        case "showLibrary":
-            await showLibrary()
-        case "openDocument":
-            guard let document = args["document"] as? String else { throw BridgeFailure.invalid }
-            try await openFromLibrary(document, from: args["from"] as? [String: Any])
         case "setStanding":
+            if let paneContainer { return try await paneContainer.handleCommand(name, args: args, fromProject: false) }
             guard let documents = args["documents"] as? [String], let action = args["action"] as? String else { throw BridgeFailure.invalid }
-            return await setStanding(documents, action: action)
+            let reply = await fallbackLibrary().setStanding(documents, action: action)
+            await model.refreshStanding()
+            return reply
         case "openLink":
             guard let href = args["href"] as? String, let url = URL(string: href), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw BridgeFailure.invalid }
             let alert = NSAlert()
@@ -510,7 +528,9 @@ final class ReaderSurface: NSView {
             let reply = try await ensureWorkspace().preparePickedImages(generation: generation, range: range, source: model.source)
             if reply.cancelled { return ["cancelled": true] }
             return ["generation": reply.generation, "edits": reply.edits.map(Self.editPayload)]
-        case "newDraft": ensureWorkspace().newScratchpad(); await showWorkspace()
+        case "newDraft":
+            if let paneContainer { return try await paneContainer.handleCommand("tabNew", args: [:], fromProject: false) }
+            ensureWorkspace().newScratchpad(); await showWorkspace()
         case "save":
             // The page's explicit Save. Only this command, the menu's Save and Save As write a destination.
             guard let workspace, pageMatchesWorkspace, let document = workspace.active else {
@@ -526,25 +546,28 @@ final class ReaderSurface: NSView {
             if let revision = receipt.revision { reply["revision"] = revision }
             return reply
         case "chooseStore":
+            if let paneContainer { return try await paneContainer.handleCommand("chooseStore", args: args, fromProject: false) }
             let result = try await Self.chooseStore(state: state, workspace: workspace)
             return result
         case "open":
+            if let paneContainer { return try await paneContainer.handleCommand("open", args: args, fromProject: false) }
             guard let token = args["ref"] as? String else { throw BridgeFailure.invalid }
             let workspace = ensureWorkspace()
-            if let draft = draftReferences[token] {
-                switch draft {
-                case .session(let id):
-                    guard let document = workspace.documents.first(where: { $0.id == id }) else { throw BridgeFailure.invalid }
-                    workspace.select(document)
-                case .recovery(let id, let branch):
+            if let resolved = fallbackLibrary().resolve(token) {
+                switch resolved {
+                case .stored(let root, let storeId, let docId):
+                    await workspace.openReading(.stored(root: root, storeId: storeId, document: docId), followsLatest: true)
+                case .repository(let path):
+                    await workspace.openReading(.file(path: path), followsLatest: true)
+                case .draft(let id, let branch):
                     if let document = workspace.documents.first(where: { $0.session.record.id == id && $0.session.record.branch == branch }) {
                         workspace.select(document)
                     } else {
                         let record = try await workspace.drafts.load(id: id, branch: branch)
                         workspace.add(record.resumed())
                     }
+                    await showWorkspace()
                 }
-                await showWorkspace()
             } else {
                 guard let reference = model.resolveReference(token) else { throw BridgeFailure.invalid }
                 await workspace.openReading(reference, followsLatest: true)
@@ -567,41 +590,6 @@ final class ReaderSurface: NSView {
         return ["changed": true, "store": ["label": canonical.lastPathComponent]]
     }
 
-    /// The Drafts scope of the Library and the Open palette: open drafts first, then retained
-    /// recovery drafts, each with a reference token that `open` accepts. With `text`, only drafts
-    /// whose source contains it, each with its first matching line.
-    func draftRows(text: String? = nil) async throws -> (rows: [[String: Any]], searched: Int, candidates: Int) {
-        let workspace = ensureWorkspace()
-        let listing = try await workspace.drafts.list(offset: 0, limit: Self.draftLimit)
-        var rows: [[String: Any]] = [], visible = Set<String>(), searched = 0, candidates = 0
-        func row(_ record: DraftRecord, reference: DraftReference, subtitle: String) {
-            let key = record.id.uuidString + ":" + record.branch.uuidString
-            guard visible.insert(key).inserted else { return }
-            candidates += 1
-            var excerpt: [String: Any]?
-            if let text {
-                guard record.source.utf8.count <= Limits.sourceBytes else { return }
-                searched += 1
-                guard let match = LibraryCatalog.match(in: record.source, text: text) else { return }
-                excerpt = ["line": match.line, "text": match.text]
-            }
-            let token = draftReferenceKeys[key] ?? UUID().uuidString
-            draftReferenceKeys[key] = token; draftReferences[token] = reference
-            var item: [String: Any] = ["ref": token, "kind": "draft", "title": record.displayTitle,
-                                       "subtitle": subtitle, "age": ISO8601DateFormatter().string(from: record.updatedAt)]
-            if let excerpt { item["excerpt"] = excerpt }
-            rows.append(item)
-        }
-        for document in workspace.documents {
-            row(document.session.record, reference: .session(document.id), subtitle: "Open draft")
-        }
-        for record in listing.records { row(record, reference: .recovery(record.id, record.branch), subtitle: "Retained draft") }
-        return (rows, searched, candidates)
-    }
-
-    /// The drafts that the Drafts scope lists at most.
-    static let draftLimit = 500
-
     private func metadata(_ document: WorkingDocument, record: DraftRecord? = nil) -> [String: Any] {
         let record = record ?? document.session.record
         var kind = "draft", id = record.id.uuidString
@@ -618,7 +606,6 @@ final class ReaderSurface: NSView {
         case .copy(let base): result["copyOf"] = base.document; result["location"] = ReaderModel.unsavedLocation
         case .scratchpad: result["location"] = ReaderModel.unsavedLocation
         }
-        if let label = model.backLabel { result["back"] = ["label": label] }
         result["standing"] = NSNull()
         result.merge(["documentId": id, "kind": kind, "title": record.displayTitle,
             "shortId": String(id.prefix(12)), "digest": Digest.sha256(Data(record.source.utf8)),
@@ -765,6 +752,7 @@ final class ReaderSurface: NSView {
                     if workspace.active?.id != self.observedDocument { await self.showWorkspace() }
                     await self.reportStatus()
                 }
+                self.paneContainer?.syncDocumentTabMetadata()
             }
         }
     }

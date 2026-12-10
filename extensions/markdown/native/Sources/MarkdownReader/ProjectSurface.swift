@@ -12,12 +12,12 @@ final class ProjectSurface: NSView {
     let platform: ReaderPlatform
     /// The reader's state directory, which holds recent roots and Reviewed marks.
     let stateDirectory: URL
+    weak var paneContainer: PaneContainer?
+    var projectService: ProjectService
     private(set) var subject: ProjectSubject?
     private(set) var repository: ProjectRepository?
     /// Whether a conversation is connected. The page shows Ask's reason from it.
     var live = false
-    /// Opens a Markdown file of the project in this window.
-    var onOpenFile: ((String) -> Void)?
     /// Returns focus as the window or pane does; false when it has no way to.
     var onReturnFocus: (() -> Bool)?
     /// The terminal that launched this project, for a window's return.
@@ -39,8 +39,10 @@ final class ProjectSurface: NSView {
     private var shownPath: String?
     private var shownCompare: ProjectCompare?
 
-    init(state: ReadingStateStore, platform: ReaderPlatform, stateDirectory: URL, webRoot: URL? = nil) {
+    init(state: ReadingStateStore, platform: ReaderPlatform, stateDirectory: URL, webRoot: URL? = nil,
+         projectService: ProjectService? = nil) {
         self.state = state; self.platform = platform; self.stateDirectory = stateDirectory
+        self.projectService = projectService ?? ProjectService(stateDirectory: stateDirectory)
         page = ReaderWebPage(webRoot: webRoot ?? Bundle.main.resourceURL!.appendingPathComponent("web"), entry: "project.html")
         super.init(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
         wantsLayer = true
@@ -89,7 +91,7 @@ final class ProjectSurface: NSView {
         var next = requested
         next.root = canonical
         if repository?.root != canonical {
-            let opened = await Task.detached { try? ProjectRepository.open(canonical) }.value
+            let opened = try? await projectService.repository(for: canonical)
             guard showToken == token, let opened else { return false }
             repository = opened
             delivered = false
@@ -114,8 +116,8 @@ final class ProjectSurface: NSView {
         shownView = next.view
         shownPath = next.path
         shownCompare = next.view == .changes ? (next.compare ?? .uncommitted) : nil
-        if let compare = shownCompare, let repository {
-            shownCompare = (await Task.detached { try? repository.resolve(compare) }.value)?.resolved ?? compare
+        if let compare = shownCompare {
+            shownCompare = await projectService.resolveCompare(compare, root: canonical)
         }
         publishView()
         return true
@@ -134,10 +136,10 @@ final class ProjectSurface: NSView {
         return validator.validateUserInterfaceItem(item)
     }
 
-    /// A native command that the project page handles, such as `askSelection`.
-    func sendCommand(_ name: String) {
-        guard delivered else { return }
-        Task { _ = try? await page.send(["v": ReaderBridgeCodec.envelopeVersion, "type": "command", "name": name, "args": [String: Any]()]) }
+    /// A native command that the project page handles, such as `askSelection` or `focusExplorer`.
+    func sendCommand(_ name: String, args: [String: Any] = [:]) {
+        guard page.isReady else { return }
+        Task { _ = try? await page.send(["v": ReaderBridgeCodec.envelopeVersion, "type": "command", "name": name, "args": args]) }
     }
 
     private func projectEnvelope(_ subject: ProjectSubject) -> [String: Any] {
@@ -164,7 +166,9 @@ final class ProjectSurface: NSView {
         var project = LiveProjectView(root: subject.root, view: shownView.rawValue, path: shownPath, compare: nil)
         if shownView == .changes { project.compare = LiveProjectCompare(shownCompare ?? .uncommitted) }
         let name = (subject.root as NSString).lastPathComponent
-        let next = LivePaneView(kind: "project", title: name.isEmpty ? subject.root : name, mode: "reading", dirty: false, conflict: false, project: project)
+        let explorerRoot = paneContainer?.session.root.path ?? subject.root
+        let next = LivePaneView(kind: "project", title: name.isEmpty ? subject.root : name, mode: "reading",
+                                root: explorerRoot, dirty: false, conflict: false, project: project)
         guard next != view else { return }
         view = next
         onView?(next)
@@ -187,13 +191,14 @@ final class ProjectSurface: NSView {
         let settings = state.settings
         _ = try? await page.send(["v": ReaderBridgeCodec.envelopeVersion, "type": "command", "name": "applySettings", "args": [
             "zoom": ReaderZoom.shared.payload, "codeWrap": settings.wrapCode, "appearance": state.appearance,
-            "darkTheme": state.darkTheme, "outlineWidth": state.outlineWidth, "outlineOpen": state.outlineOpen]])
+            "darkTheme": state.darkTheme, "explorerWidth": state.explorerWidth, "explorerOpen": state.explorerOpen]])
     }
 
     private func saveSettings(_ patch: [String: Any]) {
         state.settings = PageSettings(wrapCode: patch["codeWrap"] as? Bool ?? state.settings.wrapCode)
         state.setPresentation(appearance: patch["appearance"] as? String, darkTheme: patch["darkTheme"] as? String,
-                              outlineWidth: patch["outlineWidth"] as? Double, outlineOpen: patch["outlineOpen"] as? Bool)
+                              explorerWidth: patch["explorerWidth"] as? Double, explorerOpen: patch["explorerOpen"] as? Bool)
+        paneContainer?.syncSettings(fromProject: true)
     }
 
     // MARK: - Page requests
@@ -203,16 +208,18 @@ final class ProjectSurface: NSView {
         init(_ text: String) { errorDescription = text }
     }
 
-    private func repositoryWithGit() throws -> ProjectRepository {
-        guard let repository else { throw Refusal("No project is open.") }
-        guard repository.git != nil else { throw Refusal(repository.gitReason ?? ProjectError.notRepository.description) }
-        return repository
+    private func activeProjectRoot(for type: String) throws -> String {
+        if type == "projectTree", let root = paneContainer?.session.root.path { return root }
+        if ["projectFile", "projectDiff"].contains(type), let root = subject?.root ?? repository?.root { return root }
+        if let root = paneContainer?.session.root.path ?? subject?.root ?? repository?.root { return root }
+        throw Refusal("No project is open.")
     }
 
     private func receive(_ message: [String: Any]) async throws -> [String: Any] {
         guard let type = message["type"] as? String else { throw Refusal("The message has no type.") }
         switch type {
         case "ready":
+            paneContainer?.pageReady(project: true)
             // A reloaded page needs its project again.
             if everDelivered, let subject {
                 delivered = false
@@ -222,15 +229,26 @@ final class ProjectSurface: NSView {
         case "state":
             pageState = message
             return [:]
+        case "explorer":
+            guard let fields = message["state"] as? [String: Any],
+                  let explorer = try? ExplorerState(json: fields) else { throw Refusal("The explorer state is invalid.") }
+            paneContainer?.receiveExplorer(explorer, fromProject: true)
+            return [:]
         case "command":
             let name = message["name"] as? String ?? "", args = message["args"] as? [String: Any] ?? [:]
-            if name == "setReviewDraft" { return await setReviewDraft(args) }
+            if name == "setReviewDraft" {
+                if args["draft"] != nil { paneContainer?.noteActiveInteraction() }
+                return await setReviewDraft(args)
+            }
             if name == "setReviewComment" { return await setReviewComment(args) }
             return try await command(name, args: args)
         case "query":
             switch message["kind"] as? String {
             case "reviewComments": return try await reviewSheet(message)
             case "reviewDraft": return try await reviewDraft(message)
+            case "library", "librarySearch":
+                guard let paneContainer else { throw Refusal("The Library is not available.") }
+                return try await paneContainer.handleLibraryQuery(message)
             case "markdown":
                 // An agent's answer on a card: Markdown that belongs to no file.
                 guard let text = message["text"] as? String else { throw Refusal("The text is missing.") }
@@ -238,85 +256,45 @@ final class ProjectSurface: NSView {
             default: throw Refusal("The project page does not handle this query.")
             }
         case "prompt":
-            return await sendReview(message)
-        case "projectTree":
-            guard let repository else { throw Refusal("No project is open.") }
-            let folder = message["path"] as? String
-            let tree = try await Task.detached {
-                if let folder { return try repository.children(of: folder) }
-                return try repository.tree()
-            }.value
-            return ["entries": tree.entries.map(\.json), "truncated": tree.truncated]
+            let reply = await sendReview(message)
+            if reply["accepted"] as? Bool == true { paneContainer?.noteActiveInteraction() }
+            return reply
+        case "projectTree", "projectToken", "projectLog", "projectReviewed", "projectSetReviewed":
+            let root = try activeProjectRoot(for: type)
+            guard let reply = try await projectService.handle(message, root: root) else {
+                throw Refusal("The project page does not handle \(type).")
+            }
+            return reply
         case "projectFile":
-            guard let repository, let path = message["path"] as? String else { throw Refusal("No project is open.") }
+            let root = try activeProjectRoot(for: type)
+            guard let path = message["path"] as? String else { throw Refusal("No file path was given.") }
             let side = message["side"] as? String ?? "worktree"
-            if side != "worktree" { _ = try repositoryWithGit() }
-            let file = try await Task.detached { try repository.file(path, side: side) }.value
+            let file = try await projectService.file(root: root, path: path, side: side)
             shownView = .files; shownPath = path; shownCompare = nil
             publishView()
             return file.json
         case "projectCompare":
-            let repository = try repositoryWithGit()
+            let root = try activeProjectRoot(for: type)
             guard let compare = ProjectCompare(json: message["compare"]) else { throw Refusal("The comparison is invalid.") }
-            let comparison = try await Task.detached { try repository.compare(compare) }.value
-            shownView = .changes; shownCompare = comparison.resolved.resolved
-            if let path = shownPath, !comparison.files.contains(where: { $0.path == path }) { shownPath = nil }
-            publishView()
+            let comparison = try await projectService.compare(root: root, compare: compare)
+            if subject?.view == .changes, root == subject?.root {
+                shownView = .changes; shownCompare = comparison.resolved.resolved
+                if let path = shownPath, !comparison.files.contains(where: { $0.path == path }) { shownPath = nil }
+                publishView()
+            }
             return ["resolved": comparison.resolved.json, "files": comparison.files.map(\.json), "truncated": comparison.truncated,
                     "token": comparison.token]
         case "projectDiff":
-            let repository = try repositoryWithGit()
+            let root = try activeProjectRoot(for: type)
             guard let compare = ProjectCompare(json: message["compare"]), let path = message["path"] as? String else {
                 throw Refusal("The comparison is invalid.")
             }
             let oldPath = message["oldPath"] as? String
             let context: Int? = message["context"] as? String == "full" ? nil : (message["context"] as? Int ?? 3)
-            let result = try await Task.detached {
-                try repository.diff(try repository.resolve(compare), path: path, oldPath: oldPath, context: context)
-            }.value
+            let result = try await projectService.diff(root: root, compare: compare, path: path, oldPath: oldPath, context: context)
             shownView = .changes; shownPath = path
             publishView()
             return result.json
-        case "projectToken":
-            let repository = try repositoryWithGit()
-            guard let compare = ProjectCompare(json: message["compare"]) else { throw Refusal("The comparison is invalid.") }
-            return ["token": try await Task.detached { try repository.token(compare) }.value]
-        case "projectLog":
-            let repository = try repositoryWithGit()
-            let (commits, branch, base) = try await Task.detached { (try repository.log(), repository.branch(), repository.defaultBase()) }.value
-            var reply: [String: Any] = ["commits": commits.map { ["id": $0.id, "short": $0.short, "subject": $0.subject, "time": $0.time] }]
-            if let branch { reply["branch"] = branch }
-            if let base { reply["defaultBase"] = base }
-            return reply
-        case "projectOpenFile":
-            guard let repository, let path = message["path"] as? String else { throw Refusal("No project is open.") }
-            let lower = path.lowercased()
-            guard [".md", ".markdown", ".mdown", ".mkd"].contains(where: { lower.hasSuffix($0) }) else {
-                throw Refusal("Only Markdown files open as documents.")
-            }
-            let content = try await Task.detached { try repository.worktree(path) }.value
-            guard case .bytes = content else {
-                throw Refusal("\(path) is not a readable Markdown file in the working tree.")
-            }
-            guard let onOpenFile else { throw Refusal("This window cannot open documents.") }
-            onOpenFile(repository.root + "/" + path)
-            return [:]
-        case "projectReviewed":
-            guard let repository, let compare = ProjectCompare(json: message["compare"]) else { throw Refusal("The comparison is invalid.") }
-            let key = (try? await Task.detached { try repository.resolve(compare) }.value)?.resolved ?? compare
-            let store = ProjectReviewedStore(directory: stateDirectory, root: repository.root)
-            let items = await Task.detached { store.items(for: key) }.value
-            return ["items": items.map { ["path": $0.path, "oldDigest": $0.oldDigest, "newDigest": $0.newDigest] }]
-        case "projectSetReviewed":
-            guard let repository, let compare = ProjectCompare(json: message["compare"]), let path = message["path"] as? String,
-                  let oldDigest = message["oldDigest"] as? String, let newDigest = message["newDigest"] as? String,
-                  let reviewed = message["reviewed"] as? Bool else { throw Refusal("The Reviewed mark is invalid.") }
-            let key = (try? await Task.detached { try repository.resolve(compare) }.value)?.resolved ?? compare
-            let store = ProjectReviewedStore(directory: stateDirectory, root: repository.root)
-            do {
-                try await Task.detached { try store.set(key, path: path, oldDigest: oldDigest, newDigest: newDigest, reviewed: reviewed) }.value
-                return ["stored": true]
-            } catch { return ["stored": false] }
         default:
             throw Refusal("The project page does not handle \(type).")
         }
@@ -324,6 +302,10 @@ final class ProjectSurface: NSView {
 
     private func command(_ name: String, args: [String: Any]) async throws -> [String: Any] {
         switch name {
+        case "tabActivate", "tabClose", "tabKeep", "tabNew", "newDraft", "explorerOpenPath",
+             "explorerOpenChange", "explorerOpenLibrary", "toggleExplorer", "open", "setStanding", "chooseStore":
+            guard let paneContainer else { throw Refusal("The pane container is not available.") }
+            return try await paneContainer.handleCommand(name, args: args, fromProject: true)
         case "copy":
             guard let text = args["text"] as? String else { throw Refusal("Nothing to copy.") }
             platform.copyText(text)
@@ -352,11 +334,13 @@ final class ProjectSurface: NSView {
             ReaderZoom.shared.step?(step)
             return ["status": "ok"]
         case "openProject":
+            if let paneContainer { return try await paneContainer.handleCommand(name, args: args, fromProject: true) }
             guard let root = args["root"] as? String, root.hasPrefix("/") else { throw Refusal("The folder is invalid.") }
             guard await show(ProjectSubject(root: root, view: subject?.view ?? .files, compareDefault: true)) else {
                 throw Refusal("\(root) could not be opened.")
             }
         case "openFolder":
+            if let paneContainer { return try await paneContainer.handleCommand(name, args: args, fromProject: true) }
             guard let root = await Self.chooseFolder(window: window) else { return ["cancelled": true] }
             guard await show(ProjectSubject(root: root, view: subject?.view ?? .files, compareDefault: true)) else {
                 throw Refusal("\(root) could not be opened.")

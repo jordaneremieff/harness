@@ -26,7 +26,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let first = ReadingStateStore(directory: directory)
         let second = ReadingStateStore(directory: directory)
-        first.setPresentation(appearance: "dark", darkTheme: "macchiato", outlineWidth: 310, outlineOpen: false)
+        first.setPresentation(appearance: "dark", darkTheme: "macchiato", explorerWidth: 310, explorerOpen: false)
         first.setPresentation(darkTheme: "latte")
         #expect(first.appearance == "dark" && first.darkTheme == "macchiato")
         #expect(await first.flush(timeout: 2) == .saved)
@@ -36,10 +36,21 @@ import Testing
         // The appearance belongs to the shared pane appearance, never to reading state.
         let saved = try String(contentsOf: directory.appendingPathComponent("reading-state.json"), encoding: .utf8)
         #expect(!saved.contains("appearance") && !saved.contains("darkTheme"))
+        #expect(!saved.contains("outlineWidth") && !saved.contains("outlineOpen"))
         #expect(reopened.appearance == "system")
         #expect(reopened.darkTheme == "frappe")
-        #expect(reopened.outlineWidth == 310)
-        #expect(!reopened.outlineOpen)
+        #expect(reopened.explorerWidth == 310)
+        #expect(!reopened.explorerOpen)
+    }
+
+    @Test func unknownOutlineSettingsKeysAreIgnored() throws {
+        let directory = try Self.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let json = #"{"version":1,"outlineWidth":412,"outlineOpen":false,"positions":{},"recents":[],"knownRoots":[],"settings":{"wrapCode":false}}"#
+        try Data(json.utf8).write(to: directory.appendingPathComponent("reading-state.json"))
+        let store = ReadingStateStore(directory: directory)
+        #expect(store.explorerWidth == 240)
+        #expect(store.explorerOpen == true)
     }
 
     @Test func selectionSurvivesAnotherReadersPositionSave() async throws {

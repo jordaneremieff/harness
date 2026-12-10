@@ -38,7 +38,7 @@ final class WorkingDocument: Identifiable {
         text = MirrorText(source: record.source, initialGeneration: record.generation)
         previewIsHost = hostModel != nil
         preview = hostModel ?? ReaderModel(reference: .file(path: "draft:" + record.id.uuidString), platform: MacPlatform.operations(), state: ReadingStateStore(directory: nil))
-        if !previewIsHost { preview.outlineVisible = false }
+        if !previewIsHost { preview.explorerVisible = false }
         if let resolver { baseResolver = resolver }
         else if case .file(let base) = record.destination { baseResolver = DirectoryAssetResolver(directory: URL(fileURLWithPath: base.path).deletingLastPathComponent()) }
         text.select(NSRange(location: record.selection.location, length: record.selection.length))
@@ -181,9 +181,14 @@ final class EditorWorkspace {
     var collaboration: CollaborationClient?
     /// The view of the project that this workspace's window shows instead of a document.
     var projectView: LivePaneView?
+    /// Canonical Explorer root folder reported on every live pane view.
+    var rootPath: String = "/"
+    /// True when the pane has no open tabs and displays the empty state.
+    var isEmptyPane = false
+    @ObservationIgnored var liveTabsProvider: (() -> [LiveTab])?
+    @ObservationIgnored var isInactiveTab: ((String) -> Bool)?
+    @ObservationIgnored var onLiveNavigate: ((LiveCommand) async -> LiveResult)?
     @ObservationIgnored var onProjectNavigate: ((ProjectSubject) async -> LiveResult)?
-    @ObservationIgnored var onLeaveProject: (() -> Void)?
-    @ObservationIgnored var onReturnToProject: (() -> Void)?
     let drafts: DraftStore
     let reviewComments: ReaderReviewComments
     let assetDirectory: URL
@@ -203,8 +208,6 @@ final class EditorWorkspace {
         return installingReading.previousPresentation != nil && webHostModel?.page.presentation == installingReading.previousPresentation
     }
     @ObservationIgnored var onClose: (() -> Void)?
-    /// Runs when the last draft closes and the pane has nothing to show.
-    @ObservationIgnored var onEmpty: (() -> Void)?
     @ObservationIgnored var onRelease: (() -> Void)?
     var active: WorkingDocument? {
         guard reading == nil else { return nil }
@@ -264,6 +267,46 @@ final class EditorWorkspace {
         return allowAction(action)
     }
 
+    func readingHandle(for reference: DocumentReference) -> UUID {
+        if let existing = readingHandles[reference] { return existing }
+        let handle = UUID()
+        readingHandles[reference] = handle
+        return handle
+    }
+
+    func retireReadingHandle(for reference: DocumentReference) {
+        readingHandles.removeValue(forKey: reference)
+    }
+
+    func retireReadingHandle(id: UUID) {
+        for (reference, handle) in readingHandles where handle == id {
+            readingHandles.removeValue(forKey: reference)
+        }
+    }
+
+    /// Switches workspace state to a project tab (code or comparison) without closing open drafts.
+    func selectProjectTab(id: UUID, view: LivePaneView?, closing: UUID? = nil) {
+        if let reading { readingHandles[reading.reference] = liveDocumentID }
+        leaveReading()
+        active?.setVisible(false)
+        selected = nil
+        isEmptyPane = false
+        projectView = view
+        liveDocumentID = id
+        collaboration?.bind(document: id, closing: closing)
+    }
+
+    /// Switches workspace state to an empty pane (no open tabs).
+    func selectEmptyState(id: UUID, closing: UUID? = nil) {
+        leaveReading()
+        active?.setVisible(false)
+        selected = nil
+        projectView = nil
+        isEmptyPane = true
+        liveDocumentID = id
+        collaboration?.bind(document: id, closing: closing)
+    }
+
     func add(_ record: DraftRecord, liveIdentity: UUID? = nil, pagePromotion: Bool = false, resolver: (any AssetResolving)? = nil) {
         guard pagePromotion ? allowAction("opening another document") : allowNavigation("opening another document") else { return }
         let document = WorkingDocument(record: record, drafts: drafts, id: liveIdentity ?? UUID(), hostModel: webHostModel, resolver: resolver)
@@ -281,6 +324,8 @@ final class EditorWorkspace {
             else { readingHandles[reading.reference] = liveDocumentID }
         }
         leaveReading()
+        isEmptyPane = false
+        projectView = nil
         active?.setVisible(false)
         if webHostModel != nil, !pagePromotion { webReady = false }
         documents.append(document); selected = document.id; liveDocumentID = document.id
@@ -352,15 +397,18 @@ final class EditorWorkspace {
         return true
     }
 
-    func select(_ document: WorkingDocument) {
+    func select(_ document: WorkingDocument, closing: UUID? = nil) {
         guard allowNavigation("switching documents") else { return }
         let fromReading = reading != nil
+        let fromProjectOrEmpty = projectView != nil || isEmptyPane
         if let reading { readingHandles[reading.reference] = liveDocumentID }
         leaveReading()
+        projectView = nil
+        isEmptyPane = false
         active?.setVisible(false)
-        if webHostModel != nil, selected != document.id || fromReading || !document.visible { webReady = false }
+        if webHostModel != nil, selected != document.id || fromReading || fromProjectOrEmpty || !document.visible { webReady = false }
         selected = document.id; liveDocumentID = document.id
-        collaboration?.bind(document: liveDocumentID, closing: nil)
+        collaboration?.bind(document: liveDocumentID, closing: closing)
         document.setVisible(true)
         if webReady { document.checkForUpdates() }
     }
@@ -405,13 +453,22 @@ final class EditorWorkspace {
 
     private func navigationFailure(_ text: String) -> NavigationResult { notice = text; return .failed(text) }
 
-    /// Agent navigation must never hide the person's unsaved changes or replace an open passage.
-    private func mayOpenReading(remotely: Bool) -> Bool {
+    /// Agent navigation refuses only while a passage is held, the active document page is in
+    /// Source with lock `writing`, or a page change or image pick is in progress. Dirty drafts in
+    /// tabs stay open in their own tabs and never block navigation.
+    func mayOpenReading(remotely: Bool) -> Bool {
         guard allowNavigation("opening another document") else { return false }
         if remotely {
-            guard webReady, pageHeld == nil else { notice = "The document is not ready or a passage is open for writing."; return false }
-            if let session = active?.session, session.isDirty || session.saving || session.record.conflict != nil || session.record.pendingPublication != nil {
-                notice = "The reader kept this draft open. Resolve or save its changes before the agent switches documents."
+            guard pageHeld == nil else {
+                notice = "A passage is open for writing."
+                return false
+            }
+            if projectView == nil, !isEmptyPane, webHostModel?.showingSource == true, webHostModel?.lock == .writing {
+                notice = "The active page is open for writing in Source."
+                return false
+            }
+            if projectView == nil, !isEmptyPane, webHostModel != nil, !webReady {
+                notice = "The document page is not ready."
                 return false
             }
         }
@@ -419,7 +476,8 @@ final class EditorWorkspace {
     }
 
     @discardableResult func openReading(_ reference: DocumentReference, revision: Int? = nil, digest: String? = nil,
-                                         origin: LaunchOrigin? = nil, followsLatest: Bool = false, remotely: Bool = false) async -> NavigationResult {
+                                         origin: LaunchOrigin? = nil, followsLatest: Bool = false, remotely: Bool = false,
+                                         closingHandle: UUID? = nil) async -> NavigationResult {
         if let reading, reading === webHostModel, reading.reference == reference {
             let navigation = navigationGeneration, handle = liveDocumentID
             await reading.waitForSnapshotDelivery()
@@ -444,7 +502,8 @@ final class EditorWorkspace {
                 let snapshot = try await Task.detached { try DocumentLoader.load(reference, revision: revision, pinnedDigest: digest) }.value
                 guard mayInstall() else { return .busy(notice ?? "The document changed while the reader prepared the page.") }
                 if previous === host, previousReference == reference, host.page.documentReady, let receipt = host.page.presentation,
-                   receipt == host.displayedPresentation, !host.isDraft, (!remotely || host.lock == .reading),
+                   receipt == host.displayedPresentation, !host.isDraft, projectView == nil, !isEmptyPane,
+                   (!remotely || host.lock == .reading),
                    host.snapshot?.revision == snapshot.revision, host.snapshot?.digest == snapshot.digest,
                    host.followsLatest == followsLatest, !followsLatest || host.followsStoredRevisions {
                     return .shown
@@ -466,15 +525,17 @@ final class EditorWorkspace {
             guard mayInstall() else { await next.close(); return .busy("The document changed while the reader prepared the page.") }
             if case .failed(let error) = next.phase { await next.close(); return navigationFailure("Document not opened: \(error)") }
         }
-        if let previousReference { readingHandles[previousReference] = priorHandle }
+        if let previousReference, priorHandle != closingHandle { readingHandles[previousReference] = priorHandle }
         let handle = readingHandles[reference] ?? UUID()
         readingHandles[reference] = handle
         previousDraft?.setVisible(false)
         selected = nil
+        projectView = nil
+        isEmptyPane = false
         reading = next; next.followsLatest = followsLatest
         if case .stored(let root, _, _) = reference { selectedStore = root }
         liveDocumentID = handle; installingReading = nil
-        collaboration?.bind(document: handle, closing: nil)
+        collaboration?.bind(document: handle, closing: closingHandle)
         if let previous, previous !== next, previous !== webHostModel { await previous.close() }
         if followsLatest { await next.checkForUpdate() }
         return .shown
@@ -545,18 +606,42 @@ final class EditorWorkspace {
         }
     }
 
-    func closeActive() async {
-        await drainPageChanges?()
-        guard allowNavigation("closing this document"), let document = active else { return }
-        guard !document.session.updatingExternal else { notice = "Wait for the external change before closing this document."; return }
-        guard await document.session.persist() else { notice = "The draft was not retained. Keep this document open and retry recovery."; return }
-        guard isDisplayed(document), !document.session.updatingExternal else { return }
-        if webHostModel != nil { webReady = false }
-        documents.removeAll { $0.id == document.id }; selected = documents.last?.id
-        liveDocumentID = active?.id ?? UUID(); collaboration?.bind(document: liveDocumentID, closing: document.id)
-        active?.setVisible(true)
+    /// Persists recovery for `id`, removes it from `documents` and closes it. Returns true when closed.
+    func closeDraft(_ id: UUID, manageSelection: Bool = false) async -> Bool {
+        guard let document = documents.first(where: { $0.id == id }) else { return true }
+        let wasActive = isDisplayed(document)
+        if wasActive {
+            await drainPageChanges?()
+            guard allowNavigation("closing this document") else { return false }
+        } else {
+            guard allowAction("closing this document", document: document) else { return false }
+        }
+        guard !document.session.updatingExternal else {
+            notice = "Wait for the external change before closing this document."
+            return false
+        }
+        guard await document.session.persist() else {
+            notice = "The draft was not retained. Keep this document open and retry recovery."
+            return false
+        }
+        guard documents.contains(where: { $0.id == id }), !document.session.updatingExternal else { return false }
+        if wasActive, webHostModel != nil { webReady = false }
+        documents.removeAll { $0.id == id }
+        if manageSelection {
+            selected = documents.last?.id
+            liveDocumentID = active?.id ?? UUID()
+            collaboration?.bind(document: liveDocumentID, closing: id)
+            active?.setVisible(true)
+        } else if wasActive {
+            selected = nil
+        }
         await document.close()
-        if documents.isEmpty { onEmpty?() }
+        return true
+    }
+
+    func closeActive() async {
+        guard let document = active else { return }
+        _ = await closeDraft(document.id, manageSelection: true)
     }
 
     func prepareToClose(saveDeadline: DispatchTime = .now() + PaneHost.saveAllowance) async -> Bool {

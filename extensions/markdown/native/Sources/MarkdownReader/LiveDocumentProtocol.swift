@@ -13,11 +13,28 @@ struct LiveTextEdit: Codable, Sendable {
 
 struct LiveClaimRange: Codable, Sendable { var start: Int; var end: Int }
 
-/// The last accepted page, or a loading surface that cannot yet confirm a document.
+/// One open tab reported in the live pane view.
+struct LiveTab: Codable, Equatable, Sendable {
+    var handle: String
+    var kind: String
+    var title: String
+    var active: Bool
+    var dirty: Bool
+    var preview: Bool
+}
+
+/// The last accepted page, an empty pane, or a loading surface that cannot yet confirm a document.
 struct LivePaneView: Codable, Equatable, Sendable {
     var kind: String
     var title: String
     var mode: String
+    /// The canonical Explorer root folder, present on every live view.
+    var root: String = "/"
+    /// The absolute canonical path of a `local-file` view.
+    var filePath: String?
+    /// Standing of a stored view (`inbox`, `kept`, or `trash`).
+    var standing: String?
+    var tabs: [LiveTab]?
     var dirty: Bool
     var conflict: Bool
     var follows = false
@@ -28,7 +45,15 @@ struct LivePaneView: Codable, Equatable, Sendable {
     /// Set only for a project view, which carries no stored document identity.
     var project: LiveProjectView?
 
-    static let loading = Self(kind: "loading", title: "Opening document", mode: "reading", dirty: false, conflict: false)
+    static func loading(root: String = "/", tabs: [LiveTab]? = nil) -> Self {
+        Self(kind: "loading", title: "Opening document", mode: "reading", root: root, tabs: tabs, dirty: false, conflict: false)
+    }
+
+    static let loading = loading(root: "/")
+
+    static func empty(root: String, tabs: [LiveTab] = []) -> Self {
+        Self(kind: "empty", title: "No open tabs", mode: "reading", root: root, tabs: tabs, dirty: false, conflict: false)
+    }
 }
 
 /// The comparison of a project view or navigation: a kind and, once resolved, full ids.
@@ -61,19 +86,19 @@ struct LiveProjectView: Codable, Equatable, Sendable {
     var compare: LiveProjectCompare?
 }
 
-/// A project subject that a navigation names.
+/// A project subject that a navigation names. `compare` is the `compareWord` string from the extension.
 struct LiveProjectSubject: Codable, Sendable {
     var root: String
     var view: String?
     var path: String?
     var line: Int?
-    var compare: LiveProjectCompare?
+    var compare: String?
 
     var subject: ProjectSubject? {
         var fields: [String: Any] = ["root": root]
         fields["view"] = view; fields["path"] = path; fields["line"] = line
         if let compare {
-            guard let parsed = compare.compare else { return nil }
+            guard let parsed = ProjectCompare(argument: compare) else { return nil }
             fields["compare"] = parsed.json
         }
         return ProjectSubject(json: fields)
@@ -90,6 +115,9 @@ struct LiveCommand: Codable, Sendable {
     var revision: Int?
     var digest: String?
     var currentRevision: Int?
+    var file: String?
+    var root: String?
+    var explorer: String?
     var operationId: String?
     var baseGeneration: UInt64?
     var baseDigest: String?
@@ -341,30 +369,50 @@ extension EditorWorkspace {
 
     /// Never describe a selected model as a visible page before WebKit accepts it.
     var livePaneView: LivePaneView {
-        if let projectView { return projectView }
+        let root = rootPath
+        let tabs = liveTabsProvider?()
+        if var projectView {
+            projectView.root = root
+            projectView.tabs = tabs
+            return projectView
+        }
+        if isEmptyPane {
+            return LivePaneView.empty(root: root, tabs: tabs ?? [])
+        }
         guard webReady, let key = logicalDocumentKey, let model = webHostModel,
               model.page.documentReady, let presentation = model.page.presentation,
-              presentation == model.displayedPresentation, model.page.documentKey == key.uuidString else { return .loading }
+              presentation == model.displayedPresentation, model.page.documentKey == key.uuidString else {
+            return LivePaneView.loading(root: root, tabs: tabs)
+        }
         let mode = model.lock.rawValue
         if let snapshot = reading?.snapshot {
             if case .stored(_, let storeId, let documentId) = snapshot.reference, let stored = snapshot.document {
-                return LivePaneView(kind: stored.kind.rawValue, title: viewTitle(snapshot.title), mode: mode, dirty: false, conflict: false,
-                    follows: model.followsStoredRevisions, storeId: storeId, documentId: documentId, revision: snapshot.revision, digest: snapshot.digest)
+                return LivePaneView(kind: stored.kind.rawValue, title: viewTitle(snapshot.title), mode: mode, root: root,
+                    standing: model.standing?.rawValue, tabs: tabs, dirty: false, conflict: false,
+                    follows: model.followsStoredRevisions, storeId: storeId, documentId: documentId,
+                    revision: snapshot.revision, digest: snapshot.digest)
             }
-            return LivePaneView(kind: "local-file", title: viewTitle(snapshot.title), mode: mode, dirty: false, conflict: false)
+            let filePath: String? = if case .file(let path) = snapshot.reference { path } else { nil }
+            return LivePaneView(kind: "local-file", title: viewTitle(snapshot.title), mode: mode, root: root,
+                filePath: filePath, tabs: tabs, dirty: false, conflict: false)
         }
-        guard let session = active?.session else { return .loading }
+        guard let session = active?.session else { return LivePaneView.loading(root: root, tabs: tabs) }
         let record = session.record, title = viewTitle(record.displayTitle), conflict = record.conflict != nil
-        let kind: String
         switch record.destination {
         case .published(let base):
-            return LivePaneView(kind: "published", title: title, mode: mode, dirty: session.isDirty, conflict: conflict,
+            return LivePaneView(kind: "published", title: title, mode: mode, root: root,
+                standing: model.standing?.rawValue, tabs: tabs, dirty: session.isDirty, conflict: conflict,
                 follows: !conflict, storeId: base.storeId, documentId: base.document, revision: base.revision, digest: base.digest)
-        case .scratchpad: kind = "scratchpad"
-        case .copy: kind = "copy"
-        case .file: kind = "local-file"
+        case .file(let base):
+            return LivePaneView(kind: "local-file", title: title, mode: mode, root: root,
+                filePath: base.path, tabs: tabs, dirty: session.isDirty, conflict: conflict)
+        case .scratchpad:
+            return LivePaneView(kind: "scratchpad", title: title, mode: mode, root: root,
+                tabs: tabs, dirty: session.isDirty, conflict: conflict)
+        case .copy:
+            return LivePaneView(kind: "copy", title: title, mode: mode, root: root,
+                tabs: tabs, dirty: session.isDirty, conflict: conflict)
         }
-        return LivePaneView(kind: kind, title: title, mode: mode, dirty: session.isDirty, conflict: conflict)
     }
 
     private func viewTitle(_ title: String) -> String {
@@ -373,7 +421,7 @@ extension EditorWorkspace {
         return limited.isEmpty ? "Untitled" : limited
     }
 
-    private func navigateLive(_ command: LiveCommand) async -> LiveResult {
+    func navigateLiveStored(_ command: LiveCommand) async -> LiveResult {
         guard let target = command.documentId, PaneCommand.isDocumentIdentity(target), let storeId = command.storeId,
               (command.revision == nil) == (command.digest == nil), command.revision.map({ $0 > 0 }) ?? true,
               command.currentRevision.map({ $0 > 0 && command.revision == nil }) ?? true else {
@@ -383,7 +431,7 @@ extension EditorWorkspace {
         await drainPageChanges?()
         do {
             let actual = try await Task.detached { try DirectoryStore(root: URL(fileURLWithPath: root)).storeId }.value
-            guard command.document == liveDocumentID.uuidString, !closing, selectedStore == root else {
+            guard !closing, selectedStore == root else {
                 return LiveResult(status: "closed", message: "The selected document or store changed.")
             }
             guard actual == storeId else { return LiveResult(status: "error", message: "This reader belongs to another store.") }
@@ -409,10 +457,8 @@ extension EditorWorkspace {
         return LiveResult(status: "navigated", workspace: workspace, document: document, handle: workspace + ":" + document, view: view)
     }
 
-    /// Current/follow of the same published document joins the displayed draft's own update.
-    /// An explicit pin still goes through reading navigation.
-    private func followDisplayedDraft(_ document: WorkingDocument, base: StoredEditBase, reference: DocumentReference,
-                                      requestedRevision: Int?) async -> LiveResult {
+    func followDisplayedDraft(_ document: WorkingDocument, base: StoredEditBase, reference: DocumentReference,
+                              requestedRevision: Int?) async -> LiveResult {
         let handle = liveDocumentID, workspace = id.uuidString
         let editing = LiveResult(status: "busy", message: "The reader kept this draft open. Finish the current edit or resolve its conflict before trying again.")
         func safe() -> Bool {
@@ -446,29 +492,28 @@ extension EditorWorkspace {
     }
 
     func handleLive(_ command: LiveCommand) async -> LiveResult {
-        guard command.workspace == id.uuidString, command.document == liveDocumentID.uuidString, !closing else {
+        guard command.workspace == id.uuidString, !closing else {
+            return LiveResult(status: "closed", message: "This document handle is no longer active.")
+        }
+        if command.document != liveDocumentID.uuidString {
+            if isInactiveTab?(command.document) == true {
+                return LiveResult(status: "stale", message: "That tab is not active. Show it first.")
+            }
             return LiveResult(status: "closed", message: "This document handle is no longer active.")
         }
         expireClaims()
-        if command.op == "navigate", let target = command.project {
-            guard let subject = target.subject else { return LiveResult(status: "error", message: "The project subject is invalid.") }
-            guard let onProjectNavigate else { return LiveResult(status: "error", message: "This reader cannot show a project.") }
-            return await onProjectNavigate(subject)
-        }
-        if command.op == "navigate", projectView != nil {
-            // The document page becomes visible first, so that it renders; a failed navigation
-            // returns to the project.
-            let previous = projectView
-            onLeaveProject?()
-            projectView = nil
-            let result = await navigateLive(command)
-            if result.status != "navigated", let previous, let onReturnToProject {
-                onReturnToProject()
-                projectView = previous
+        if command.op == "navigate" {
+            if let onLiveNavigate { return await onLiveNavigate(command) }
+            if let target = command.project {
+                guard let subject = target.subject else { return LiveResult(status: "error", message: "The project subject is invalid.") }
+                guard let onProjectNavigate else { return LiveResult(status: "error", message: "This reader cannot show a project.") }
+                return await onProjectNavigate(subject)
             }
-            return result
+            return await navigateLiveStored(command)
         }
-        if command.op == "navigate" { return await navigateLive(command) }
+        if isEmptyPane {
+            return LiveResult(status: "error", message: "This pane has no open tab. Show a document first.")
+        }
         if projectView != nil, command.op == "comments" || command.op == "setComment" { return await handleReview(command) }
         if projectView != nil {
             return LiveResult(status: "error", message: "This pane shows a project. Navigate to a document before reading or editing.")

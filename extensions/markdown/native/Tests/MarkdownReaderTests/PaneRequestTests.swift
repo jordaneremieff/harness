@@ -4,22 +4,46 @@ import CryptoKit
 @testable import MarkdownReader
 
 struct PaneLaunchInput {
-    @Test func acceptsTheExistingDocumentAndPinnedRequestInputs() {
-        guard case .pane(.document(let store, let document, nil)) = LaunchMode.parse(["--pane", "--store", "/store", "md-0123456789abcdef0123"]) else {
+    @Test func acceptsDocumentFileRequestAndEmptyPaneInputsWithRoot() {
+        guard case .pane(let doc) = LaunchMode.parse(["--pane", "--store", "/store", "--root", "/project", "md-0123456789abcdef0123"]),
+              case .document(let store, let document, nil) = doc.subject else {
             Issue.record("The store/document input was not parsed")
             return
         }
-        #expect(store == "/store" && document == "md-0123456789abcdef0123")
+        #expect(doc.root == "/project" && doc.explorer == .files && store == "/store" && document == "md-0123456789abcdef0123")
         let request = "/store/opens/selected.json"
-        let mode = LaunchMode.parse(["--pane", request])
-        guard case .pane(.request(let path)) = mode else {
+        let mode = LaunchMode.parse(["--pane", "--root", "/project", request])
+        guard case .pane(let req) = mode, case .request(let path) = req.subject else {
             Issue.record("The pinned request input was not parsed")
             return
         }
-        #expect(path == request && mode.isAccessory && !mode.isCheck)
-        for words in [["--pane"], ["--pane", "--store"], ["--pane", "a.json", "b.json"], ["--pane", "--unknown", "a.json"]] {
+        #expect(req.root == "/project" && path == request && mode.isAccessory && !mode.isCheck)
+        guard case .pane(let fileLaunch) = LaunchMode.parse(["--pane", "--root", "/project", "--file", "/other/notes.md"]),
+              case .file("/other/notes.md") = fileLaunch.subject else {
+            Issue.record("The --file input was not parsed")
+            return
+        }
+        #expect(fileLaunch.root == "/project" && fileLaunch.store == nil && fileLaunch.explorer == .files)
+        guard case .pane(let libLaunch) = LaunchMode.parse(["--pane", "--root", "/project", "--explorer", "library"]),
+              case .empty = libLaunch.subject else {
+            Issue.record("The empty --explorer library input was not parsed")
+            return
+        }
+        #expect(libLaunch.root == "/project" && libLaunch.explorer == .library)
+        for words in [
+            ["--pane"],
+            ["--pane", "--store", "/store", "md-0123456789abcdef0123"],
+            ["--pane", "/store/opens/selected.json"],
+            ["--pane", "--root", "relative"],
+            ["--pane", "--root", "/project", "--explorer", "contents"],
+            ["--pane", "--root", "/project", "--file", "relative.md"],
+            ["--pane", "--store", "/store", "--root", "/project", "--file", "/a.md", "md-0123456789abcdef0123"],
+            ["--pane", "--root", "/project", "--file", "/a.md", "--revision", "1", "--digest", "sha256:" + String(repeating: "a", count: 64)],
+            ["--pane", "--root", "/project", "a.json", "b.json"],
+            ["--pane", "--root", "/project", "--unknown", "a.json"],
+        ] {
             guard case .usage = LaunchMode.parse(words) else {
-                Issue.record("Ambiguous pane input was accepted: \(words)")
+                Issue.record("Ambiguous or invalid pane input was accepted: \(words)")
                 continue
             }
         }
@@ -42,13 +66,13 @@ struct PaneLaunchInput {
 
     @Test func acceptsDirectRevisionAndLiveConfigurationTogether() {
         let digest = "sha256:" + String(repeating: "a", count: 64)
-        let words = ["--pane", "--store", "/store", "md-0123456789abcdef0123"]
+        let words = ["--pane", "--store", "/store", "--root", "/project", "md-0123456789abcdef0123"]
         let launch = NativeLaunch.parse(words + ["--revision", "2", "--digest", digest, "--live", "/private/live.json"])
-        guard case .pane(.document(let store, let document, let pin?)) = launch.mode else {
+        guard case .pane(let parsed) = launch.mode, case .document(let store, let document, let pin?) = parsed.subject else {
             Issue.record("The direct revision input was not parsed")
             return
         }
-        #expect(store == "/store" && document == "md-0123456789abcdef0123")
+        #expect(parsed.root == "/project" && store == "/store" && document == "md-0123456789abcdef0123")
         #expect(pin.revision == 2 && pin.digest == digest)
         #expect(launch.livePath == "/private/live.json")
         for extra in [["--revision", "2"], ["--digest", digest], ["--revision", "0", "--digest", digest],
@@ -109,11 +133,11 @@ struct PaneLaunchInput {
         let arguments: [String]
         if let file {
             #expect(FileManager.default.fileExists(atPath: file.path))
-            arguments = ["--pane", file.path]
+            arguments = ["--pane", "--root", run.root.path, file.path]
         } else {
             let store = try DirectoryStore(root: URL(fileURLWithPath: run.store))
             let digest = try store.loadRevision(run.document, revision: 1).record.digest
-            arguments = ["--pane", "--store", run.store, run.document, "--revision", "1", "--digest", digest]
+            arguments = ["--pane", "--store", run.store, "--root", run.root.path, run.document, "--revision", "1", "--digest", digest]
         }
         let process = try run.start(arguments: arguments)
         defer { close(process.primary) }
@@ -155,7 +179,7 @@ struct PaneLaunchInput {
         let file = try request(run)
         let server = try LiveTestBridge(); defer { server.stop() }
         let configuration = try await server.configurationFile()
-        let process = try run.start(arguments: ["--pane", file.path, "--live", configuration.path])
+        let process = try run.start(arguments: ["--pane", "--root", run.root.path, file.path, "--live", configuration.path])
         defer { close(process.primary) }
         try await confirmedView(server, document: run.document, revision: 1, follows: false)
         #expect(process.read(until: "\(run.document) · revision 1; revision 2 is available", seconds: 15), "placeholder: \(process.text)")
@@ -191,7 +215,7 @@ struct PaneLaunchInput {
             try Data("{}".utf8).write(to: config)
         }
         let open = try request(run)
-        let process = try run.start(arguments: ["--pane", open.path, "--live", config.path])
+        let process = try run.start(arguments: ["--pane", "--root", run.root.path, open.path, "--live", config.path])
         defer { close(process.primary) }
         #expect(process.exit(within: 10).status == 1)
         #expect(process.text.contains("Request a new reader launch from the original Pi conversation"))
@@ -210,7 +234,7 @@ struct PaneLaunchInput {
         let server = try LiveTestBridge(); defer { server.stop() }
         let config = try await server.configurationFile()
         let open = try request(run, invalid: "revision")
-        let process = try run.start(arguments: ["--pane", open.path, "--live", config.path])
+        let process = try run.start(arguments: ["--pane", "--root", run.root.path, open.path, "--live", config.path])
         defer { close(process.primary) }
         #expect(process.exit(within: 10).status == 1)
         #expect(process.text.contains("cannot be shown"))
@@ -226,7 +250,7 @@ struct PaneLaunchInput {
         let run = try PaneRun()
         defer { run.remove() }
         let digest = "sha256:" + String(repeating: "0", count: 64)
-        let process = try run.start(arguments: ["--pane", "--store", run.store, run.document, "--revision", "1", "--digest", digest])
+        let process = try run.start(arguments: ["--pane", "--store", run.store, "--root", run.root.path, run.document, "--revision", "1", "--digest", digest])
         defer { close(process.primary) }
         #expect(process.exit(within: 10).status == 1)
         #expect(process.text.contains("does not match the supplied digest"))
@@ -239,7 +263,7 @@ struct PaneLaunchInput {
         defer { run.remove() }
         try newerPointer(run)
         let file = try request(run, invalid: invalid)
-        let process = try run.start(arguments: ["--pane", file.path])
+        let process = try run.start(arguments: ["--pane", "--root", run.root.path, file.path])
         defer { close(process.primary) }
         #expect(process.exit(within: 10).status == 1)
         #expect(process.text.contains("cannot be shown"))

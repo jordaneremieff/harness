@@ -806,10 +806,11 @@ struct PromptFixture: Decodable, Equatable {
     }
 
     @Test func liveLaunchAcceptsOnlyOneScopedAbsoluteConfiguration() {
-        let launch = NativeLaunch.parse(["--pane", "/store/opens/request.json", "--live", "/private/config.json"])
+        let launch = NativeLaunch.parse(["--pane", "--root", "/srv/root", "/store/opens/request.json", "--live", "/private/config.json"])
         #expect(launch.livePath == "/private/config.json")
-        guard case .pane(.request("/store/opens/request.json")) = launch.mode else { Issue.record("Pane launch changed"); return }
-        for arguments in [["--live", "/private/config.json"], ["--pane", "request", "--live", "relative"], ["--pane", "request", "--live", "/one", "--live", "/two"]] {
+        guard case .pane(let pane) = launch.mode, case .request("/store/opens/request.json") = pane.subject else { Issue.record("Pane launch changed"); return }
+        #expect(pane.root == "/srv/root")
+        for arguments in [["--live", "/private/config.json"], ["--pane", "--root", "/r", "request", "--live", "relative"], ["--pane", "--root", "/r", "request", "--live", "/one", "--live", "/two"]] {
             guard case .usage = NativeLaunch.parse(arguments).mode else { Issue.record("Invalid live launch was accepted"); continue }
         }
     }

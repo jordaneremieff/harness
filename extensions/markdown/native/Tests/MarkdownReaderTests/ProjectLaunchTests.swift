@@ -47,18 +47,27 @@ import EditorFeature
     }
 
     @Test func navigationSubjectsDecode() throws {
-        let data = Data(#"{"requestId":"r","workspace":"w","document":"d","op":"navigate","project":{"root":"/srv/p","view":"changes","compare":{"kind":"commit","rev":"HEAD"}}}"#.utf8)
+        let data = Data(#"{"requestId":"r","workspace":"w","document":"d","op":"navigate","project":{"root":"/srv/p","view":"changes","compare":"commit:HEAD"}}"#.utf8)
         let command = try JSONDecoder().decode(LiveCommand.self, from: data)
         let subject = try #require(command.project?.subject)
         #expect(subject.view == .changes)
         #expect(subject.compare == .commit("HEAD"))
         #expect(!subject.compareDefault)
-        let bad = Data(#"{"requestId":"r","workspace":"w","document":"d","op":"navigate","project":{"root":"/srv/p","compare":{"kind":"commit","rev":"-x"}}}"#.utf8)
+        let bad = Data(#"{"requestId":"r","workspace":"w","document":"d","op":"navigate","project":{"root":"/srv/p","compare":"commit:-x"}}"#.utf8)
         #expect(try JSONDecoder().decode(LiveCommand.self, from: bad).project?.subject == nil)
-        let view = LivePaneView(kind: "project", title: "p", mode: "reading", dirty: false, conflict: false,
+        let fileNav = Data(#"{"requestId":"r","workspace":"w","document":"d","op":"navigate","file":"/srv/p/notes.md","root":"/srv/p"}"#.utf8)
+        let decodedFile = try JSONDecoder().decode(LiveCommand.self, from: fileNav)
+        #expect(decodedFile.file == "/srv/p/notes.md" && decodedFile.root == "/srv/p")
+        let libNav = Data(#"{"requestId":"r","workspace":"w","document":"d","op":"navigate","explorer":"library","root":"/srv/p"}"#.utf8)
+        let decodedLib = try JSONDecoder().decode(LiveCommand.self, from: libNav)
+        #expect(decodedLib.explorer == "library" && decodedLib.root == "/srv/p")
+        let tab = LiveTab(handle: "\(UUID().uuidString):\(UUID().uuidString)", kind: "project", title: "p", active: true, dirty: false, preview: true)
+        let view = LivePaneView(kind: "project", title: "p", mode: "reading", root: "/srv/p", tabs: [tab], dirty: false, conflict: false,
                                 project: LiveProjectView(root: "/srv/p", view: "changes", path: nil, compare: LiveProjectCompare(.commit(String(repeating: "a", count: 40)))))
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(view)) as? [String: Any]
         #expect(encoded?["storeId"] == nil && encoded?["documentId"] == nil)
+        #expect(encoded?["root"] as? String == "/srv/p")
+        #expect(((encoded?["tabs"] as? [[String: Any]])?.first?["preview"] as? Bool) == true)
         #expect(((encoded?["project"] as? [String: Any])?["compare"] as? [String: Any])?["rev"] as? String == String(repeating: "a", count: 40))
     }
 }

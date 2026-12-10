@@ -164,7 +164,7 @@ struct ProjectFixture {
 @MainActor
 final class ProjectCheckSession {
     let fixture: ProjectFixture
-    let container: ProjectContainer
+    let container: PaneContainer
     let window: NSWindow
     let state: ReadingStateStore
     let stateDirectory: URL
@@ -172,7 +172,7 @@ final class ProjectCheckSession {
     var page: ReaderWebPage { container.project.page }
     private var sequence = 0
 
-    private init(fixture: ProjectFixture, container: ProjectContainer, window: NSWindow, state: ReadingStateStore, stateDirectory: URL) {
+    private init(fixture: ProjectFixture, container: PaneContainer, window: NSWindow, state: ReadingStateStore, stateDirectory: URL) {
         self.fixture = fixture; self.container = container; self.window = window; self.state = state; self.stateDirectory = stateDirectory
     }
 
@@ -181,12 +181,13 @@ final class ProjectCheckSession {
                      workspace: EditorWorkspace? = nil) async throws -> ProjectCheckSession {
         let state = ReadingStateStore(directory: nil)
         let platform = CheckRunner.platform()
+        let paneSession = PaneSession(root: PaneRoot(path: fixture.root), state: state, storeRoot: nil, stateDirectory: directory)
         let model = ReaderModel(reference: .file(path: "project:" + fixture.root), platform: platform, state: state)
         let surface = ReaderSurface(model: model, state: state, workspace: workspace,
                                     draftDirectory: directory.appendingPathComponent("Drafts"))
-        let project = ProjectSurface(state: state, platform: platform, stateDirectory: directory)
+        let project = ProjectSurface(state: state, platform: platform, stateDirectory: directory, projectService: paneSession.projects)
         project.live = workspace?.collaboration != nil
-        let container = ProjectContainer(document: surface, project: project)
+        let container = PaneContainer(session: paneSession, document: surface, project: project)
         // The panel holds the container itself, so that real events reach both pages.
         let window = CheckRunner.FocusedPanel(contentRect: NSRect(x: -20000, y: -20000, width: 820, height: 760),
                                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -558,9 +559,8 @@ final class ProjectCheckSession {
         let stillThere = await text(Self.location)
         await PlaceLineProbe.run(page.webView, "step markdown-opens-in-reader-and-back-returns")
         checks.append(.init(name: "markdown-opens-in-reader-and-back-returns",
-            pass: markdown && entry && clicked && reader && backShown && !floating && backClicked && returned && stillThere.contains("guide.md")
-                && container.lastOpen == "shown",
-            detail: "lines \(markdown); entry button \(entry); reader \(reader) (\(container.lastOpen ?? "pending")); #b-back shown \(backShown); floating notice \(floating); back \(backClicked) → \(returned) at \(stillThere); images \(markdownImages) \(readerImage)"))
+            pass: markdown && entry && clicked && reader && backShown && !floating && backClicked && returned && stillThere.contains("guide.md"),
+            detail: "lines \(markdown); entry button \(entry); reader \(reader); #b-back shown \(backShown); floating notice \(floating); back \(backClicked) → \(returned) at \(stillThere); images \(markdownImages) \(readerImage)"))
 
         // Changes, Uncommitted: modified, untracked, deleted and an exact rename.
         _ = await click("#b-changes")
@@ -2261,11 +2261,12 @@ struct ProjectLaunchVerification {
         }
         let state = ReadingStateStore(directory: nil)
         let platform = CheckRunner.platform()
+        let session = PaneSession(root: PaneRoot(path: project.subject.root), state: state, storeRoot: project.store, stateDirectory: directory)
         let model = ReaderModel(reference: .file(path: "project:" + project.subject.root), platform: platform, state: state)
         let surface = ReaderSurface(model: model, state: state, draftDirectory: directory.appendingPathComponent("Drafts"))
-        let projectSurface = ProjectSurface(state: state, platform: platform, stateDirectory: directory)
+        let projectSurface = ProjectSurface(state: state, platform: platform, stateDirectory: directory, projectService: session.projects)
         projectSurface.origin = project.origin
-        let container = ProjectContainer(document: surface, project: projectSurface)
+        let container = PaneContainer(session: session, document: surface, project: projectSurface)
         let window = CheckRunner.FocusedPanel(contentRect: NSRect(x: -20000, y: -20000, width: 820, height: 760),
                                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

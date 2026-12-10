@@ -15,7 +15,7 @@
 
 	async function send(type, fields = {}) {
 		const reply = await window.webkit.messageHandlers.reader.postMessage({
-			v: 6,
+			v: 7,
 			type,
 			id: `fixture-${++messageId}`,
 			...fields,
@@ -121,7 +121,7 @@
 			return true;
 		},
 		async receive(message) {
-			if (message?.v !== 6) throw new Error("Unsupported version");
+			if (message?.v !== 7) throw new Error("Unsupported version");
 			switch (message.type) {
 				case "document": {
 					source = String(message.source);
@@ -133,6 +133,17 @@
 					await reportState();
 					break;
 				}
+				case "empty": {
+					source = "";
+					blocks = [];
+					findOpen = false;
+					doc.replaceChildren();
+					break;
+				}
+				case "pane":
+				case "explorer":
+				case "standing":
+					break;
 				case "command":
 					await command(message.name, message.args || {});
 					break;
