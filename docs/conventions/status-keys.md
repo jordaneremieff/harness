@@ -18,6 +18,7 @@ Each publisher owns its key in this registry.
 | `apps` | [App Pane setup](../../extensions/apps/README.md#setup-and-permissions) | App Pane is updating. A click shows App Pane instructions. | The update ends or the session shuts down. |
 | `jobs` | [Background job status](../../extensions/jobs/README.md#footer-status-and-terminal-records) | A dot, the local running/started count from the first local job, and a separate active count from this session's connected agents when nonzero. | No local history and no observed agent jobs, or session shutdown. The next runtime restores local history. |
 | `markdown` | [Markdown reader app updates](../../extensions/markdown/README.md#keeping-the-reader-app-current) | The Markdown reader app is updating. A click opens the Library in the reader. | The update ends or the session shuts down. |
+| `stash` | [Background distillation](../../extensions/stash/README.md#background-distillation) | A `/stash new` request is starting. The status covers admission, not the work that follows. | The last pending admission returns or fails, or the session shuts down. |
 
 ## Rules
 

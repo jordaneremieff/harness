@@ -80,7 +80,7 @@ fields and rules:
 | Source | Interpretation and continuation |
 | --- | --- |
 | [Agent](../extensions/agent/README.md) | Catalog and cold snapshots are not live host state. Fleet samples do not report provider health. For `agent_list`, repeat query and cwd with `nextCursor` as `cursor`; status overview and fleet have no continuation input. |
-| [Stash](../extensions/stash/README.md) | Repeat the query with `nextOffset` as `offset`. Read the handover before resuming it; search does not activate it. |
+| [Stash](../extensions/stash/README.md) | Keep skipped records and consistency limits. Repeat query and filters with `nextCursor` as `cursor`. Read the handover before resuming it; search does not activate it. |
 | [Memory](../extensions/memory/README.md) | `memory_search` covers one source window. Repeat query and `includeRetired` with `nextCursor` as `cursor`; read a selected file with its digest. `memory_recall` takes the current situation and returns related accounts with their sources, conditions, and gaps. A connection is a lead, not authority. |
 | [Registry](../extensions/registry/README.md) | Configured, active, and cached availability are distinct. Inspect `missing`, `ambiguous`, `partial`, and `truncated` fields; narrow filters or raise `limit` rather than assuming completeness. |
 

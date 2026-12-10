@@ -44,6 +44,8 @@ export type SettingsBus = {
 	on(channel: string, handler: (data: unknown) => void): () => void;
 };
 
+const writerThinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
 export const settings = {
 	slice: "stash",
 	fields: {
@@ -55,7 +57,7 @@ export const settings = {
 			defaultText: "<agentDir>/stash",
 		},
 		capacity: {
-			apply: "reload",
+			apply: "use",
 			type: "boolean",
 			env: "PI_STASH_CAPACITY",
 			description:
@@ -63,7 +65,7 @@ export const settings = {
 			default: true,
 		},
 		checkpointPercent: {
-			apply: "reload",
+			apply: "use",
 			type: "number",
 			env: "PI_STASH_CHECKPOINT_PERCENT",
 			description: "Positive checkpoint threshold, strictly below the decision threshold.",
@@ -71,12 +73,27 @@ export const settings = {
 			max: 100,
 		},
 		decisionPercent: {
-			apply: "reload",
+			apply: "use",
 			type: "number",
 			env: "PI_STASH_DECISION_PERCENT",
-			description: "Positive continuity-decision threshold, strictly above the checkpoint threshold.",
+			description: "Positive continuity-decision threshold, at most 100.",
 			default: 90,
 			max: 100,
+		},
+		stopPercent: {
+			apply: "use",
+			type: "number",
+			env: "PI_STASH_STOP_PERCENT",
+			description: "Positive stop threshold, strictly above the decision threshold.",
+			default: 95,
+			max: 100,
+		},
+		intakeTokenBudget: {
+			apply: "use",
+			type: "integer",
+			env: "PI_STASH_INTAKE_TOKEN_BUDGET",
+			description: "Positive token budget for the unknown-usage text-intake trigger.",
+			min: 1,
 		},
 		checkpointDir: {
 			apply: "use",
@@ -84,6 +101,21 @@ export const settings = {
 			env: "PI_STASH_CHECKPOINT_DIR",
 			description: "Working-checkpoint directory, separate from the handover store.",
 			defaultText: "<dir>/checkpoints",
+		},
+		writerModel: {
+			apply: "use",
+			type: "string",
+			env: "PI_STASH_WRITER_MODEL",
+			description:
+				"Exact provider/model for the independent /stash new writer. Unset follows the workspace Pi default.",
+		},
+		writerThinkingLevel: {
+			apply: "use",
+			type: "enum",
+			env: "PI_STASH_WRITER_THINKING_LEVEL",
+			choices: writerThinkingLevels,
+			description:
+				"Thinking level for the independent /stash new writer. Unset follows Pi defaults for the selected model.",
 		},
 	},
 } as const;
@@ -93,15 +125,21 @@ export type StashSettings = {
 	capacity: boolean;
 	checkpointPercent: number;
 	decisionPercent: number;
+	stopPercent: number;
+	intakeTokenBudget: number | undefined;
 	checkpointDir: string;
+	writerModel?: string;
+	writerThinkingLevel?: (typeof writerThinkingLevels)[number];
 };
 type Snapshot = Omit<SettingsPublication, "declaration"> & { values: StashSettings };
 type Field = {
-	type: "path" | "boolean" | "number";
+	type: "path" | "boolean" | "number" | "integer" | "string" | "enum";
 	env: string;
 	description: string;
 	default?: number | boolean;
 	defaultText?: string;
+	choices?: readonly string[];
+	min?: number;
 	max?: number;
 };
 
@@ -192,7 +230,7 @@ function parseEnvironment(field: Field, raw: unknown): unknown {
 		if (raw === "0" || raw === "false") return false;
 		return undefined;
 	}
-	if (field.type === "number")
+	if (field.type === "number" || field.type === "integer")
 		return /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(raw) ? Number(raw) : undefined;
 	return raw;
 }
@@ -203,8 +241,14 @@ function checkedPath(input: unknown, agentDir: string): string {
 	return path;
 }
 function checkedNumber(field: Field, input: unknown): number {
-	if (typeof input !== "number" || !Number.isFinite(input) || input <= 0 || input > (field.max ?? Infinity))
+	if (
+		typeof input !== "number" ||
+		!Number.isFinite(input) ||
+		input < (field.min ?? -Infinity) ||
+		input > (field.max ?? Infinity)
+	)
 		throw new Error("Invalid number");
+	if (field.type === "integer" ? !Number.isSafeInteger(input) : input <= 0) throw new Error("Invalid number");
 	return input;
 }
 
@@ -213,6 +257,15 @@ function selectedValue(field: Field, input: unknown, origin: Origin, agentDir: s
 	if (field.type === "path") return checkedPath(value, agentDir);
 	if (field.type === "boolean") {
 		if (typeof value !== "boolean") throw new Error("Invalid boolean");
+		return value;
+	}
+	if (field.type === "string") {
+		if (!textValid(value) || value.length > 4096 || !/^[^\s/:]+\/\S+$/u.test(value))
+			throw new Error("Invalid provider/model identity");
+		return value;
+	}
+	if (field.type === "enum") {
+		if (typeof value !== "string" || !field.choices?.includes(value)) throw new Error("Invalid choice");
 		return value;
 	}
 	return checkedNumber(field, value);
@@ -309,6 +362,10 @@ function invalidRelations(values: StashSettings): Set<string> {
 	if (values.checkpointPercent >= values.decisionPercent) {
 		invalid.add("checkpointPercent");
 		invalid.add("decisionPercent");
+	}
+	if (values.decisionPercent >= values.stopPercent) {
+		invalid.add("decisionPercent");
+		invalid.add("stopPercent");
 	}
 	return invalid;
 }

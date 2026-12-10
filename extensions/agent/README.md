@@ -521,7 +521,9 @@ turn. The bounded continuity note stays fixed for its context head: native
 compaction and reset, or ordinary compaction. It names outgoing requests routed
 back here without a delivered result, unconfirmed admissions and timers, and
 native open work that owes a report. It is not a liveness check, a list of
-messages to ordinary primaries, or new operator authority.
+messages to ordinary primaries, or new operator authority. The [continuity tool
+contract](../../docs/conventions/continuity-tools.md) defines the bounded controls
+available at a capacity stop.
 
 `contextBudgetTokens` is a planning preference, not a cap. A measured crossing
 from below can retain a self-notice in the current context episode. A native
