@@ -2231,9 +2231,100 @@ final class ProjectCheckSession {
                 let (check, _) = await ProjectLaunchVerification.execute(item, state: scratchRoot.appendingPathComponent(String(index)))
                 results.append(check)
             }
+            results.append(await liveNavigateFileToUncommittedChanges(in: scratchRoot.appendingPathComponent("live-nav"), storeRoot: store.root.path))
             return results
         } catch {
             return [.init(name: "launch-contract-cases", pass: false, detail: String(describing: error))]
+        }
+    }
+
+    /// Regression check: starting a pane on a local `.pi/markdown/*.md` document tab (so `project.page`
+    /// is unloaded) and navigating via `markdown_live` to `{ project: { root, changes: "uncommitted" } }`
+    /// must deliver root/git metadata cleanly so Explorer > Changes populates changed files instead of
+    /// showing `"This folder is not a git repository."`.
+    private func liveNavigateFileToUncommittedChanges(in directory: URL, storeRoot: String) async -> Verification.Check {
+        let name = "live-navigate-file-to-uncommitted-changes"
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let notesDir = URL(fileURLWithPath: fixture.root).appendingPathComponent(".pi/markdown")
+            try FileManager.default.createDirectory(at: notesDir, withIntermediateDirectories: true)
+            let notesPath = notesDir.appendingPathComponent("notes.md").path
+            try "# Notes\n\nStarted on a local markdown file.\n".write(toFile: notesPath, atomically: true, encoding: .utf8)
+            defer { try? FileManager.default.removeItem(atPath: notesPath) }
+
+            let canonicalRoot = ProjectRepository.canonical(fixture.root) ?? fixture.root
+            let state = ReadingStateStore(directory: nil)
+            let platform = CheckRunner.platform()
+            let session = PaneSession(root: PaneRoot(path: canonicalRoot), state: state, storeRoot: storeRoot,
+                                      stateDirectory: directory, initialSection: .files)
+            let workspace = EditorWorkspace(directory: directory.appendingPathComponent("Drafts"), store: storeRoot)
+            workspace.rootPath = canonicalRoot
+            let model = ReaderModel(reference: .file(path: notesPath), platform: platform, state: state)
+            let surface = ReaderSurface(model: model, state: state, workspace: workspace, draftDirectory: directory.appendingPathComponent("Drafts"))
+            let projectSurface = ProjectSurface(state: state, platform: platform, stateDirectory: directory, projectService: session.projects)
+            let container = PaneContainer(session: session, document: surface, project: projectSurface)
+            let window = CheckRunner.FocusedPanel(contentRect: NSRect(x: -20000, y: -20000, width: 920, height: 760),
+                                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.hidesOnDeactivate = false
+            window.isExcludedFromWindowsMenu = true
+            window.contentView = container
+            container.frame = NSRect(x: 0, y: 0, width: 920, height: 760)
+            window.orderFrontRegardless()
+            defer { projectSurface.close(); window.close(); withExtendedLifetime(surface) {} }
+
+            await container.prepareRoot()
+            let opened = await container.openFileTab(path: notesPath, preview: false)
+            guard case .shown = opened else {
+                return .init(name: name, pass: false, detail: "initial openFileTab failed")
+            }
+            let projectWasUnloaded = !projectSurface.page.isReady
+
+            let command = LiveCommand(
+                requestId: UUID().uuidString,
+                workspace: workspace.id.uuidString,
+                document: workspace.liveDocumentID.uuidString,
+                op: "show",
+                project: LiveProjectSubject(root: canonicalRoot, view: "changes", path: nil, line: nil, compare: "uncommitted")
+            )
+            let nav = await container.handleLiveNavigate(command)
+            guard nav.status == "navigated" else {
+                return .init(name: name, pass: false, detail: "live navigate status \(nav.status): \(nav.message ?? "")")
+            }
+
+            _ = try? await projectSurface.page.callJavaScript(
+                "document.querySelector('.exp-tab[data-section=\"changes\"]')?.click(); return true;"
+            )
+
+            var items = 0
+            var noteHidden = false
+            var noteText = ""
+            let deadline = Date().addingTimeInterval(5)
+            while Date() < deadline {
+                let stateAny = try? await projectSurface.page.callJavaScript(
+                    """
+                    const note = document.querySelector('#changes-note');
+                    const rows = document.querySelectorAll('#changes-list .tree-row[data-kind="file"]');
+                    return { count: rows.length, noteHidden: !!note?.hidden, noteText: note?.textContent ?? '' };
+                    """
+                )
+                if let dict = stateAny as? [String: Any] {
+                    items = dict["count"] as? Int ?? 0
+                    noteHidden = dict["noteHidden"] as? Bool ?? false
+                    noteText = dict["noteText"] as? String ?? ""
+                    if items > 0 && noteHidden { break }
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+
+            let pass = projectWasUnloaded && items > 0 && noteHidden && !noteText.contains("not a git repository")
+            return .init(
+                name: name,
+                pass: pass,
+                detail: "unloadedBefore=\(projectWasUnloaded) items=\(items) noteHidden=\(noteHidden) noteText=\(noteText)"
+            )
+        } catch {
+            return .init(name: name, pass: false, detail: String(describing: error))
         }
     }
 }

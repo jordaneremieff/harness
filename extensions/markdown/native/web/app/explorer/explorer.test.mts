@@ -568,3 +568,130 @@ test("explorer mirrors state without echo, handles project contents fallback, an
 	explorer.dispose();
 	host.dispose();
 });
+
+test("explorer changes recovers from pre-root setCompare and same-path git false-to-true transitions", async () => {
+	const env = makeDom();
+	const compareCalls: Record<string, unknown>[] = [];
+	const ctx = scripts(
+		[
+			"app/host/native.ts",
+			"app/ui/dom.ts",
+			"app/project/model.ts",
+			"app/project/list.ts",
+			"app/library/model.ts",
+			"app/explorer/files.ts",
+			"app/explorer/changes.ts",
+			"app/explorer/library.ts",
+			"app/explorer/explorer.ts",
+		],
+		{
+			...env,
+			getComputedStyle: () => ({ getPropertyValue: () => "280px" }),
+			matchMedia: () => ({ matches: false }),
+			reader: {},
+		},
+	);
+	const api = ctx.reader as ReaderNamespace;
+	const host = api.createNativeHost((m) => {
+		if (m.type === "projectTree") {
+			return { v: 7, type: "reply", id: m.id, ok: true, entries: [], truncated: false };
+		}
+		if (m.type === "projectCompare") {
+			compareCalls.push(m as Record<string, unknown>);
+			return {
+				v: 7,
+				type: "reply",
+				id: m.id,
+				ok: true,
+				resolved: { base: { kind: "head", label: "HEAD" }, head: { kind: "worktree", label: "Working tree" } },
+				token: "tok-1",
+				files: [
+					{ path: "src/app.ts", status: "M", added: 3, removed: 1 },
+					{ path: "README.md", status: "M", added: 1, removed: 0 },
+				],
+				truncated: false,
+			};
+		}
+		if (m.type === "projectReviewed") {
+			return { v: 7, type: "reply", id: m.id, ok: true, items: [] };
+		}
+		return undefined;
+	});
+
+	const explorer = ctx.reader.createExplorer({
+		host,
+		app: env.root as unknown as HTMLElement,
+		hasContents: false,
+		toast: () => {},
+		notice: () => {},
+		hostCommand: async () => ({}),
+	});
+
+	const changesNote = env.root.querySelector("#changes-note");
+	assert.ok(changesNote);
+
+	// 1. project envelope arrives before pane (root === null) and calls setCompare.
+	explorer.changes.setCompare({ kind: "uncommitted" });
+	await new Promise((r) => setTimeout(r, 20));
+	assert.equal(compareCalls.length, 0, "must not query projectCompare before root metadata arrives");
+	assert.equal(changesNote.hidden, true, "must not show non-git error while root is null");
+	assert.equal(changesNote.textContent, "");
+
+	// 2. pane arrives with git: true while storedSection is still "files".
+	host.receive({
+		v: 7,
+		type: "pane",
+		tabs: [
+			{
+				id: "c1",
+				kind: "comparison",
+				title: "Uncommitted",
+				active: true,
+				dirty: false,
+				preview: false,
+				compare: { kind: "uncommitted" },
+			},
+		],
+		root: { path: "/srv/repo", display: "/srv/repo", git: true },
+		explorerAvailable: true,
+	});
+	await new Promise((r) => setTimeout(r, 25));
+	assert.equal(compareCalls.length, 1, "pending comparison loads once root with git:true arrives");
+	assert.deepEqual([...explorer.changes.changedPaths()].sort(), ["README.md", "src/app.ts"]);
+	assert.equal(changesNote.hidden, true);
+
+	// Clicking Changes tab keeps populated files without wedging.
+	env.root.querySelector('.exp-tab[data-section="changes"]')?.click();
+	await new Promise((r) => setTimeout(r, 20));
+	assert.deepEqual([...explorer.changes.changedPaths()].sort(), ["README.md", "src/app.ts"]);
+	assert.equal(changesNote.hidden, true);
+
+	// 3. Same-path git: true -> false clears files and shows non-git note.
+	host.receive({
+		v: 7,
+		type: "pane",
+		tabs: [],
+		root: { path: "/srv/repo", display: "/srv/repo", git: false },
+		explorerAvailable: true,
+	});
+	await new Promise((r) => setTimeout(r, 20));
+	assert.deepEqual([...explorer.changes.changedPaths()], []);
+	assert.equal(changesNote.hidden, false);
+	assert.equal(changesNote.textContent, "This folder is not a git repository.");
+
+	// 4. Same-path git: false -> true (startup prepareRoot transition) clears note and reloads changed files.
+	host.receive({
+		v: 7,
+		type: "pane",
+		tabs: [],
+		root: { path: "/srv/repo", display: "/srv/repo", git: true },
+		explorerAvailable: true,
+	});
+	await new Promise((r) => setTimeout(r, 25));
+	assert.equal(compareCalls.length, 2, "git false -> true transition reloads changed files");
+	assert.deepEqual([...explorer.changes.changedPaths()].sort(), ["README.md", "src/app.ts"]);
+	assert.equal(changesNote.hidden, true);
+
+	explorer.dispose();
+	host.dispose();
+});

@@ -275,6 +275,11 @@
 
 		function drawNote() {
 			const git = ctx.rootGit();
+			if (!git.ready) {
+				note.hidden = true;
+				note.textContent = "";
+				return;
+			}
 			note.hidden = !(reply?.truncated || !git.available);
 			if (!git.available) note.textContent = git.reason ?? "This folder is not a git repository.";
 			else note.textContent = reply?.truncated ? "Showing the first 5,000 changed files" : "";
@@ -328,12 +333,21 @@
 			reply = null;
 			drawPick();
 			const git = ctx.rootGit();
+			if (!git.ready) {
+				files = [];
+				byPath.clear();
+				drawNote();
+				showTree();
+				loading = null;
+				return;
+			}
 			if (!git.available) {
 				files = [];
 				byPath.clear();
 				drawNote();
 				showTree();
 				ctx.onChangedPaths?.(new Set());
+				loading = null;
 				return;
 			}
 			const answer = await ctx.request<ProjectCompareReply>("projectCompare", { compare: next });
@@ -520,10 +534,39 @@
 				note.textContent = "";
 				drawPick();
 			},
+			onGitChange() {
+				clearTimeout(keyTimer);
+				++loadTicket;
+				loading = null;
+				commits = [];
+				reply = null;
+				effective = null;
+				files = [];
+				byPath = new Map();
+				reviewed = [];
+				digests.clear();
+				filesTree.clear();
+				filesTree.set(null);
+				drawPick();
+				drawNote();
+				if (!ctx.rootGit().available) ctx.onChangedPaths?.(new Set());
+			},
+			async reloadIfPending() {
+				if (!hasCompare || loading) return;
+				const git = ctx.rootGit();
+				if (!git.ready || !git.available) return;
+				await ensure();
+			},
 			setCompare(next) {
 				if (hasCompare && model.sameCompare(next, compare) && loading) return;
 				compare = next;
 				hasCompare = true;
+				if (!ctx.rootGit().ready) {
+					loading = null;
+					drawPick();
+					drawNote();
+					return;
+				}
 				loading = load(next, false).catch((error) => {
 					loading = null;
 					note.hidden = false;

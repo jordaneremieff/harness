@@ -98,6 +98,10 @@ final class ProjectSurface: NSView {
         }
         do { try await page.load() } catch { return false }
         guard showToken == token else { return false }
+        if !delivered {
+            await paneContainer?.awaitInitialState(project: true)
+            guard showToken == token else { return false }
+        }
         subject = next
         let result: Any?
         let fresh = !delivered

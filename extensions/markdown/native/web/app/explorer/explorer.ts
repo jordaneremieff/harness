@@ -81,6 +81,7 @@
 			toast: options.toast,
 			closeDrawer,
 			rootGit: () => ({
+				ready: root !== null,
 				available: root?.git ?? false,
 				reason: root?.git === false ? "This folder is not a git repository." : undefined,
 			}),
@@ -231,19 +232,29 @@
 			library.setActiveTab(tab);
 		}
 
+		function syncRootSections(firstRoot: boolean, rootChanged: boolean, gitChanged: boolean) {
+			if (firstRoot || rootChanged) loadSection(shownSection());
+			if (gitChanged && shownSection() === "changes") void changes.ensure();
+			if (firstRoot || gitChanged) void changes.reloadIfPending();
+		}
+
 		function handlePane(message: PaneMessage) {
-			const rootChanged = root !== null && root.path !== message.root.path;
-			const firstRoot = root === null;
+			const prevRoot = root;
+			const rootChanged = prevRoot !== null && prevRoot.path !== message.root.path;
+			const gitChanged = prevRoot !== null && prevRoot.path === message.root.path && prevRoot.git !== message.root.git;
+			const firstRoot = prevRoot === null;
 			root = message.root;
 			available = message.explorerAvailable;
 			if (rootChanged) {
 				files.reset();
 				changes.reset();
 				library.reset();
+			} else if (gitChanged) {
+				changes.onGitChange();
 			}
 			applyOpenDOM();
 			applySectionDOM();
-			if (firstRoot || rootChanged) loadSection(shownSection());
+			syncRootSections(firstRoot, rootChanged, gitChanged);
 			highlightActiveTab(message.tabs.find((tab) => tab.active));
 		}
 

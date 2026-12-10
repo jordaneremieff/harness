@@ -12,6 +12,9 @@ final class PaneContainer: NSView {
     let document: ReaderSurface
     let project: ProjectSurface
     private(set) var showingProject = false
+    private var rootPrepared: Task<Void, Never>?
+    private var documentInitialSync: Task<Void, Never>?
+    private var projectInitialSync: Task<Void, Never>?
     var onTabsOrViewChange: (() -> Void)?
 
     init(session: PaneSession, document: ReaderSurface, project: ProjectSurface) {
@@ -155,15 +158,24 @@ final class PaneContainer: NSView {
 
     /// Loads the Explorer root's repository and warms the Files tree at startup.
     func prepareRoot() async {
-        let updated = await session.setRoot(session.root.path)
-        if let updated {
-            document.workspace?.rootPath = updated.path
+        if let existing = rootPrepared {
+            await existing.value
+            return
         }
-        broadcastPane()
-        let rootPath = session.root.path
-        Task { [projects = session.projects] in
-            _ = try? await projects.tree(root: rootPath)
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let updated = await self.session.setRoot(self.session.root.path)
+            if let updated {
+                self.document.workspace?.rootPath = updated.path
+            }
+            self.broadcastPane()
+            let rootPath = self.session.root.path
+            Task { [projects = self.session.projects] in
+                _ = try? await projects.tree(root: rootPath)
+            }
         }
+        rootPrepared = task
+        await task.value
     }
 
     /// Shows the empty state on the document page ("No open tabs" with Explorer visible).
@@ -188,13 +200,38 @@ final class PaneContainer: NSView {
     // MARK: - Mirroring and broadcasts
 
     func pageReady(project isProject: Bool) {
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.sendInitialState(toProject: isProject)
+        }
+        if isProject { projectInitialSync = task } else { documentInitialSync = task }
+    }
+
+    /// Awaits or performs the initial `pane` + `explorer` delivery to a freshly loaded page so
+    /// subsequent `project` envelopes never race ahead of root/git metadata.
+    func awaitInitialState(project isProject: Bool) async {
+        if let task = isProject ? projectInitialSync : documentInitialSync {
+            await task.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.sendInitialState(toProject: isProject)
+        }
+        if isProject { projectInitialSync = task } else { documentInitialSync = task }
+        await task.value
+    }
+
+    private func sendInitialState(toProject isProject: Bool) async {
+        if let rootPrepared {
+            await rootPrepared.value
+        }
+        let page = isProject ? project.page : document.model.page
+        guard page.isReady else { return }
         let pane = session.paneEnvelope(workspace: document.workspace)
         let explorer = session.explorerEnvelope()
-        let page = isProject ? project.page : document.model.page
-        Task { @MainActor in
-            _ = try? await page.send(pane)
-            _ = try? await page.send(explorer)
-        }
+        _ = try? await page.send(pane)
+        _ = try? await page.send(explorer)
     }
 
     func broadcastPane() {
@@ -496,6 +533,9 @@ final class PaneContainer: NSView {
         guard let canonicalRoot = ProjectRepository.canonical(root), ProjectPath.isValid(path) else { return false }
         let workspace = document.ensureWorkspace()
         bindWorkspace(workspace)
+        if session.root.path == canonicalRoot, !session.root.git {
+            _ = await session.setRoot(canonicalRoot)
+        }
         let subject = TabSubject.code(root: canonicalRoot, path: path)
         let existingTab = session.findTab(matching: subject)
         let title = (path as NSString).lastPathComponent
@@ -525,6 +565,9 @@ final class PaneContainer: NSView {
         guard let canonicalRoot = ProjectRepository.canonical(root) else { return false }
         let workspace = document.ensureWorkspace()
         bindWorkspace(workspace)
+        if session.root.path == canonicalRoot, !session.root.git {
+            _ = await session.setRoot(canonicalRoot)
+        }
         let resolvedCompare = await session.projects.resolveCompare(compare, root: canonicalRoot)
         let subject = TabSubject.comparison(root: canonicalRoot, compare: resolvedCompare)
         let existingTab = session.findTab(matching: subject)

@@ -69,6 +69,8 @@ declare global {
 		refresh(force?: boolean): Promise<void>;
 		checkToken(): Promise<void>;
 		reset(): void;
+		onGitChange(): void;
+		reloadIfPending(): Promise<void>;
 		setCompare(next: ProjectCompare): void;
 		setActive(tab: PaneTabPayload | undefined): void;
 		changedPaths(): Set<string>;
@@ -154,7 +156,7 @@ declare global {
 			hostCommand(name: string, args?: Record<string, unknown>): Promise<unknown>;
 			toast(text: string, action?: { label: string; run: () => void }): void;
 			closeDrawer(): void;
-			rootGit(): { available: boolean; reason?: string };
+			rootGit(): { ready: boolean; available: boolean; reason?: string };
 			commentCount?(path: string): number;
 			onChangedPaths?(paths: Set<string>): void;
 			onStateChange(immediate?: boolean): void;
