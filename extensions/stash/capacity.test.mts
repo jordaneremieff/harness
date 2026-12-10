@@ -32,7 +32,9 @@ test("requests a checkpoint once per episode and never forces a turn", () => {
 	const latched: Entry[] = [{ id: "a", parentId: null, type: "custom", customType: CAPACITY_STATE, data: state.data }];
 	assert.equal(capacityTurnEnd(event(), session(latched, 87), config), undefined);
 	const decision = capacityTurnEnd(event(), session(latched, 91), config);
-	assert.match((decision?.entries?.[0] as { content: string }).content, /continuity path/);
+	assert.ok(decision);
+	const [decisionNotice] = (decision.entries ?? []) as { content?: string }[];
+	assert.match(decisionNotice?.content ?? "", /continuity path/);
 	const compacted: Entry[] = [...latched, { id: "c", parentId: "a", type: "compaction" }];
 	assert.ok(capacityTurnEnd(event(), session(compacted, 86), config), "compaction re-arms the requests");
 	assert.equal(capacityTurnEnd({ outcome: "aborted", entries: [] } as never, session([], 95), config), undefined);
