@@ -33,7 +33,7 @@ import { PaneInventoryFields, PaneSchema, paneInventory } from "./pane-state.ts"
 import { responseDigest, SOURCE_BYTES, validUnicode } from "./responses.ts";
 
 const DESCRIPTION =
-	"Work on the live buffer of a reader pane connected to this conversation, or show a stored document in one. list returns the connected panes, pending and failed launches and departed panes; a handle names one live buffer and view.documentId its stored document. show takes a full stored document ID and follows its current revision, or pins revision; it reuses your agent pane unless newPane is true. show with project opens a folder's files, or its changes with changes; to have the person review code, show it so rather than publish a diff or file copy. Only a navigated result confirms the view; follow the message of any other result, and never type navigation into the pane. read takes the exact handle: complete carries the whole source; join the fragments of a page in order from offset zero with nextOffset and the same baseGeneration and baseDigest. apply takes the handle and unique {find, replace} anchors; an explicit base binds the edit, and ranges require one. applied confirms retention, not a save. For markdown_read proof, keep storedBase and applied.digest. claim ranges before you compose a larger edit, and release a claim you do not use. comments lists the delivered comments of a pane; page with nextOffset and the sheet version as expectedVersion. setComment takes a commentId, its version as expectedVersion and the new commentState, and sends no message.";
+	"Work on the live buffer of a reader pane connected to this conversation, or show a stored document, a Markdown file or a project in it. list returns the connected panes, pending and failed launches and departed panes; a handle names one live buffer and view.documentId its stored document. show takes a full stored document ID and follows its current revision, or pins revision; file names an absolute path or one relative to the session directory and opens it as a document tab; project opens a folder's files, or its changes with changes; to have the person review code, show it so rather than publish a diff or file copy. One pane serves this conversation, so every show opens or activates a tab in it or offers the launch of a first pane. Only a navigated result confirms the view; follow the message of any other result, and never type navigation into the pane. In a git repository, working Markdown documents about the repository's work (reviews, plans, comparisons, reports) go in .pi/markdown/ as plain files with descriptive kebab-case names, revised in place, listed in Explorer > Library > Repository and shown with op show and file; a document that is not about a repository, or that needs stored revision history or a standing, uses markdown_publish (which arrives in the Inbox). read takes the exact handle: complete carries the whole source; join the fragments of a page in order from offset zero with nextOffset and the same baseGeneration and baseDigest. apply takes the handle and unique {find, replace} anchors; an explicit base binds the edit, and ranges require one. applied confirms retention, not a save. For markdown_read proof, keep storedBase and applied.digest. claim ranges before you compose a larger edit, and release a claim you do not use. comments lists the delivered comments of a pane; page with nextOffset and the sheet version as expectedVersion. setComment takes a commentId, its version as expectedVersion and the new commentState, and sends no message.";
 const Anchor = obj({ find: str({ minLength: 1 }), replace: str() }, { open: false });
 const Range = obj(
 	{ start: int({ minimum: 0 }), end: int({ minimum: 0 }), expected: str(), replacement: str() },
@@ -52,7 +52,13 @@ const LiveParameters = obj(
 		handle: opt(str({ minLength: 1, maxLength: 73 })),
 		document: opt(str({ pattern: "^md-[a-f0-9]{20}$" })),
 		revision: opt(int({ minimum: 1 })),
-		newPane: opt(bool({ description: "If true, omit handle." })),
+		file: opt(
+			str({
+				description: "Markdown file: an absolute path, or one relative to the session directory.",
+				minLength: 1,
+				maxLength: 4096,
+			}),
+		),
 		project: opt(
 			obj(
 				{
@@ -478,16 +484,20 @@ function observeBuffer(bridge: LiveBridge, handle: string | undefined, result: L
 
 function invalidOperation(input: Input): string | undefined {
 	if (input.op !== "show") {
-		if (input.document !== undefined || input.revision !== undefined)
-			return "Only show accepts a stored document or revision. Other operations require the exact live handle.";
-		if (input.newPane !== undefined) return "Only show accepts newPane.";
+		if (input.document !== undefined || input.revision !== undefined || input.file !== undefined)
+			return "Only show accepts a stored document, a file or a revision. Other operations require the exact live handle.";
 		if (input.project !== undefined) return "Only show accepts project.";
 		return;
 	}
-	if (Object.keys(input).some((key) => !["op", "handle", "document", "revision", "newPane", "project"].includes(key)))
-		return "Show takes a document with optional revision, or a project, plus optional handle or newPane.";
-	if (input.newPane === true && input.handle !== undefined)
-		return "Use either an exact handle or newPane: true, not both.";
+	if (Object.keys(input).some((key) => !["op", "handle", "document", "revision", "file", "project"].includes(key)))
+		return "Show takes a document with optional revision, a file, or a project, plus an optional handle.";
+	const subjects = [input.document !== undefined, input.file !== undefined, input.project !== undefined].filter(
+		(value) => value,
+	).length;
+	if (subjects === 0) return "Show takes a document, a file or a project.";
+	if (subjects > 1) return "Show takes one of a document, a file or a project, not more than one.";
+	if (input.revision !== undefined && input.document === undefined)
+		return "A revision pins a stored document; a file show has no revision.";
 }
 
 async function execute(
@@ -632,7 +642,7 @@ function usedDocument(op: Input["op"], result: LiveOutcome): { id: string; title
 	return { id: view.documentId, ...(typeof view.title === "string" ? { title: view.title } : {}) };
 }
 
-type LocalShowOptions = Omit<ShowOptions, "connection"> & {
+type LocalShowOptions = Omit<ShowOptions, "connection" | "cwd"> & {
 	lifecycle?: () => AbortSignal;
 	connection: (ctx: ExtensionContext) => ReturnType<ShowOptions["connection"]>;
 	/** Reports a stored document that this session used through a pane; see docs/conventions/work-references.md. */
@@ -654,6 +664,7 @@ async function runLocal(
 		show && input.op === "show"
 			? {
 					...show,
+					cwd: ctx.cwd,
 					checkRoute,
 					connection: () => {
 						checkRoute();

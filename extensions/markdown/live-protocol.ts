@@ -1,12 +1,14 @@
+import { resolve } from "node:path";
 import { type CommentAction, type CommentResult, readCommentAction, readCommentResult } from "./comment-protocol.ts";
 import { PANE_PROTOCOL } from "./pane-command.ts";
+import { markdownFile } from "./project.ts";
 import { SOURCE_BYTES, responseDigest, validUnicode } from "./responses.ts";
-import type { StoredRevisionRef } from "./store.ts";
+import type { Standing, StoredRevisionRef } from "./store.ts";
 
 export const LIVE_WIRE_BYTES = 32 * 1024 * 1024;
 export const LIVE_PROMPT_BYTES = 128 * 1024;
 /** Runtime ownership never enters the native JSON configuration. */
-export const LIVE_LIFETIME = Symbol.for("pi.markdown.live.lifetime.v4");
+export const LIVE_LIFETIME = Symbol.for("pi.markdown.live.lifetime.v5");
 export { PANE_PROTOCOL };
 export interface LiveConfig {
 	version: 1;
@@ -36,10 +38,23 @@ export interface LiveProjectView {
 	path?: string;
 	compare?: { kind: string; rev?: string; base?: string; head?: string };
 }
+export interface LiveTab {
+	handle: string;
+	kind: LivePaneView["kind"];
+	title: string;
+	active: boolean;
+	dirty: boolean;
+	preview: boolean;
+}
 export interface LivePaneView {
-	kind: "published" | "response" | "file" | "scratchpad" | "copy" | "local-file" | "loading" | "project";
+	kind: "published" | "response" | "file" | "scratchpad" | "copy" | "local-file" | "loading" | "project" | "empty";
 	title: string;
 	mode: "reading" | "writing";
+	/** The folder the pane's Explorer shows; it is present on every report. */
+	root: string;
+	/** The absolute canonical path of a `local-file` view. */
+	filePath?: string;
+	tabs?: LiveTab[];
 	dirty: boolean;
 	conflict: boolean;
 	follows?: boolean;
@@ -47,6 +62,7 @@ export interface LivePaneView {
 	documentId?: string;
 	revision?: number;
 	digest?: string;
+	standing?: Standing;
 	project?: LiveProjectView;
 }
 export interface LivePane extends LiveBinding {
@@ -82,6 +98,8 @@ export type LiveAction =
 			currentRevision?: number;
 	  }
 	| { op: "navigate"; project: LiveProjectSubject }
+	| { op: "navigate"; file: string; root: string }
+	| { op: "navigate"; explorer: "library"; root: string }
 	| { op: "apply"; operationId: string; baseGeneration: number; baseDigest: string; edits: LiveEdit[] }
 	| { op: "claim"; baseGeneration: number; baseDigest: string; ranges: LiveRange[]; label?: string }
 	| { op: "release"; claimId: string };
@@ -131,6 +149,9 @@ const oneLine = (value: unknown, max: number): value is string =>
 function invalidField(field: string, requirement?: string): never {
 	throw new Error(`Invalid native field ${field}${requirement ? `: ${requirement}` : ""}.`);
 }
+const STANDINGS = ["inbox", "kept", "trash"] as const;
+const validStanding = (value: unknown): value is Standing => STANDINGS.some((standing) => standing === value);
+const positiveInt = (value: unknown): value is number => generation(value) && value >= 1;
 function requireStoredParents(value: Record<string, unknown>): void {
 	if (value.documentId !== undefined && value.storeId === undefined)
 		invalidField("view.storeId", "required with view.documentId");
@@ -138,39 +159,86 @@ function requireStoredParents(value: Record<string, unknown>): void {
 		invalidField("view.documentId", "required with view.revision");
 	if (value.digest !== undefined && value.revision === undefined)
 		invalidField("view.revision", "required with view.digest");
+	if (value.standing !== undefined && value.documentId === undefined)
+		invalidField("view.documentId", "required with view.standing");
+}
+function checkStoredFields(value: Record<string, unknown>): void {
+	if (value.storeId !== undefined && !storeId(value.storeId)) invalidField("view.storeId");
+	if (value.documentId !== undefined && !documentId(value.documentId)) invalidField("view.documentId");
+	if (value.revision !== undefined && !positiveInt(value.revision)) invalidField("view.revision");
+	if (value.digest !== undefined && !liveDigest(value.digest)) invalidField("view.digest");
+	if (value.standing !== undefined && !validStanding(value.standing)) invalidField("view.standing");
 }
 function readStoredView(
 	value: Record<string, unknown>,
-): Pick<LivePaneView, "storeId" | "documentId" | "revision" | "digest"> {
+): Pick<LivePaneView, "storeId" | "documentId" | "revision" | "digest" | "standing"> {
 	requireStoredParents(value);
-	if (value.storeId !== undefined && !storeId(value.storeId)) invalidField("view.storeId");
-	if (value.documentId !== undefined && !documentId(value.documentId)) invalidField("view.documentId");
-	if (value.revision !== undefined && (!generation(value.revision) || value.revision < 1))
-		invalidField("view.revision");
-	if (value.digest !== undefined && !liveDigest(value.digest)) invalidField("view.digest");
+	checkStoredFields(value);
 	return {
 		...(value.storeId !== undefined && { storeId: value.storeId as string }),
 		...(value.documentId !== undefined && { documentId: value.documentId as string }),
 		...(value.revision !== undefined && { revision: value.revision as number }),
 		...(value.digest !== undefined && { digest: value.digest as string }),
+		...(value.standing !== undefined && { standing: value.standing as Standing }),
 	};
+}
+const VIEW_KINDS = [
+	"published",
+	"response",
+	"file",
+	"scratchpad",
+	"copy",
+	"local-file",
+	"loading",
+	"project",
+	"empty",
+] as const;
+const absolute = (value: unknown, field: string, limit = 4096): string => {
+	if (!oneLine(value, limit) || !value.startsWith("/")) invalidField(field, "expected an absolute path");
+	return value;
+};
+const tabHandle = (value: unknown): value is string =>
+	typeof value === "string" && /^[0-9a-f-]{36}:[0-9a-f-]{36}$/iu.test(value);
+/** The pane's tabs as the page reports them: one row per tab, the active one marked. */
+function readTabs(value: unknown): LiveTab[] | undefined {
+	if (value === undefined) return undefined;
+	if (!Array.isArray(value) || value.length > 64) invalidField("view.tabs");
+	return value.map((tab, index) => {
+		const field = `view.tabs[${index}]`;
+		if (!isRecord(tab)) invalidField(field);
+		if (!tabHandle(tab.handle)) invalidField(`${field}.handle`);
+		if (!VIEW_KINDS.some((kind) => kind === tab.kind)) invalidField(`${field}.kind`);
+		if (!oneLine(tab.title, 1024)) invalidField(`${field}.title`);
+		if (typeof tab.active !== "boolean") invalidField(`${field}.active`);
+		if (typeof tab.dirty !== "boolean") invalidField(`${field}.dirty`);
+		if (typeof tab.preview !== "boolean") invalidField(`${field}.preview`);
+		return {
+			handle: tab.handle as string,
+			kind: tab.kind as LivePaneView["kind"],
+			title: tab.title,
+			active: tab.active,
+			dirty: tab.dirty,
+			preview: tab.preview,
+		};
+	});
 }
 export function readLiveView(value: unknown): LivePaneView {
 	if (!isRecord(value)) invalidField("view");
-	if (
-		typeof value.kind !== "string" ||
-		!["published", "response", "file", "scratchpad", "copy", "local-file", "loading", "project"].includes(value.kind)
-	)
-		invalidField("view.kind");
+	if (typeof value.kind !== "string" || !VIEW_KINDS.some((kind) => kind === value.kind)) invalidField("view.kind");
 	if (!oneLine(value.title, 1024)) invalidField("view.title");
 	if (value.mode !== "reading" && value.mode !== "writing") invalidField("view.mode");
 	if (typeof value.dirty !== "boolean") invalidField("view.dirty");
 	if (typeof value.conflict !== "boolean") invalidField("view.conflict");
 	if (value.follows !== undefined && typeof value.follows !== "boolean") invalidField("view.follows");
+	const root = absolute(value.root, "view.root");
+	const tabs = readTabs(value.tabs);
 	return {
 		kind: value.kind as LivePaneView["kind"],
 		title: value.title,
 		mode: value.mode,
+		root,
+		...(value.filePath !== undefined && { filePath: absolute(value.filePath, "view.filePath") }),
+		...(tabs && { tabs }),
 		dirty: value.dirty,
 		conflict: value.conflict,
 		...(typeof value.follows === "boolean" && { follows: value.follows }),
@@ -268,16 +336,14 @@ function readLiveClaim(value: Record<string, unknown>): Extract<LiveAction, { op
 		...(value.label === undefined ? {} : { label: value.label as string }),
 	};
 }
-function readNavigation(value: Record<string, unknown>): Extract<LiveAction, { op: "navigate" }> {
-	if (value.project !== undefined) return { op: "navigate", project: readProjectSubject(value.project) };
-	if (
-		!storeId(value.storeId) ||
-		!documentId(value.documentId) ||
-		((value.revision !== undefined || value.digest !== undefined) &&
-			(!generation(value.revision) || value.revision < 1 || !liveDigest(value.digest))) ||
-		(value.currentRevision !== undefined &&
-			(value.revision !== undefined || !generation(value.currentRevision) || value.currentRevision < 1))
-	)
+const hasStoredNavigation = (value: Record<string, unknown>): boolean =>
+	value.storeId !== undefined || value.documentId !== undefined || value.revision !== undefined;
+function readStoredNavigation(value: Record<string, unknown>): Extract<LiveAction, { op: "navigate" }> {
+	const pinned = value.revision !== undefined || value.digest !== undefined;
+	const validPin = !pinned || (positiveInt(value.revision) && liveDigest(value.digest));
+	const validCurrent =
+		value.currentRevision === undefined || (value.revision === undefined && positiveInt(value.currentRevision));
+	if (!storeId(value.storeId) || !documentId(value.documentId) || !validPin || !validCurrent)
 		throw new Error("Navigation requires an exact store and document. A pinned revision also needs its digest.");
 	return {
 		op: "navigate",
@@ -286,6 +352,24 @@ function readNavigation(value: Record<string, unknown>): Extract<LiveAction, { o
 		...(value.revision !== undefined && { revision: value.revision as number, digest: value.digest as string }),
 		...(value.currentRevision !== undefined && { currentRevision: value.currentRevision as number }),
 	};
+}
+function readNavigation(value: Record<string, unknown>): Extract<LiveAction, { op: "navigate" }> {
+	if (value.explorer !== undefined) {
+		if (value.explorer !== "library") throw new Error("Navigation to an Explorer section supports only library.");
+		if (value.project !== undefined || value.file !== undefined || hasStoredNavigation(value))
+			throw new Error("Navigation to the Library takes no document, file or project.");
+		return { op: "navigate", explorer: "library", root: absolute(value.root, "root") };
+	}
+	if (value.project !== undefined) {
+		if (value.file !== undefined || hasStoredNavigation(value))
+			throw new Error("Navigation to a project takes no document or file.");
+		return { op: "navigate", project: readProjectSubject(value.project) };
+	}
+	if (value.file !== undefined) {
+		if (hasStoredNavigation(value)) throw new Error("Navigation to a file takes no stored document and no revision.");
+		return { op: "navigate", file: absolute(value.file, "file"), root: absolute(value.root, "root") };
+	}
+	return readStoredNavigation(value);
 }
 function readProjectSubject(value: unknown): LiveProjectSubject {
 	if (
@@ -355,6 +439,33 @@ export function readLiveAction(value: unknown): LiveAction {
 		edits,
 	};
 }
+const requireRoot = (view: LivePaneView, root: string) => {
+	if (view.root !== root) invalidField("view.root", "expected the requested root");
+};
+const requireFile = (view: LivePaneView, file: string, detail: string) => {
+	if (view.kind !== "local-file" || view.filePath !== file) invalidField("view.filePath", detail);
+};
+/**
+ * The rendered view must be the one the show named: a file, the document tab of a Markdown path in
+ * the project, a project tab, or the active tab of a re-rooted Explorer.
+ */
+function checkProjectNavigation(view: LivePaneView, requested: LiveProjectSubject): void {
+	if (requested.compare === undefined && requested.path === undefined) {
+		// Re-rooting changes the Explorer only, so the active tab may keep any kind and payload.
+		requireRoot(view, requested.root);
+		return;
+	}
+	if (requested.compare === undefined && markdownFile(requested.path ?? "") && requested.line === undefined) {
+		requireFile(view, resolve(requested.root, requested.path ?? ""), "expected the requested document file");
+		requireRoot(view, requested.root);
+		return;
+	}
+	// A project tab must be the requested root and view; revisions resolve natively.
+	if (view.kind !== "project" || view.project?.root !== requested.root)
+		invalidField("view.project", "expected the requested project");
+	if (view.project.view !== requested.view) invalidField("view.project.view");
+	requireRoot(view, requested.root);
+}
 function readNavigationResult(
 	value: Record<string, unknown>,
 	action: Extract<LiveAction, { op: "navigate" }> & Partial<LiveBinding>,
@@ -362,11 +473,17 @@ function readNavigationResult(
 	const binding = readLiveBinding(value);
 	const view = readLiveView(value.view);
 	if (value.handle !== liveHandle(binding)) invalidField("handle");
+	if ("explorer" in action) {
+		requireRoot(view, action.root);
+		return { status: "navigated", ...binding, handle: value.handle, view };
+	}
+	if ("file" in action) {
+		requireFile(view, action.file, "expected the requested file");
+		requireRoot(view, action.root);
+		return { status: "navigated", ...binding, handle: value.handle, view };
+	}
 	if ("project" in action) {
-		// The rendered project must be the requested root and view; revisions resolve natively.
-		if (view.kind !== "project" || view.project?.root !== action.project.root)
-			invalidField("view.project", "expected the requested project");
-		if (view.project.view !== action.project.view) invalidField("view.project.view");
+		checkProjectNavigation(view, action.project);
 		return { status: "navigated", ...binding, handle: value.handle, view };
 	}
 	if (!["published", "response", "file"].includes(view.kind)) invalidField("view.kind", "expected a stored document");

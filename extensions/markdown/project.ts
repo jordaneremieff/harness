@@ -70,6 +70,31 @@ export function compareWord(compare: ProjectCompare): string {
 	}
 }
 
+/** The extensions that open as a document in the reader, in any letter case. */
+const MARKDOWN_FILE = /\.(?:md|markdown|mdown|mkd)$/iu;
+
+/** A Markdown file opens as a document tab; every other file opens as source. */
+export function markdownFile(path: string): boolean {
+	return MARKDOWN_FILE.test(path);
+}
+
+/**
+ * The canonical path of an existing regular Markdown file, from an absolute path or one relative to
+ * the session directory. A show names the file that the person sees and nothing else.
+ */
+export async function resolveMarkdownFile(path: string, cwd: string): Promise<string> {
+	if (typeof path !== "string" || !path || path.length > 4096 || CONTROL.test(path))
+		throw new Error("A file show requires a path without control characters.");
+	const candidate = isAbsolute(path) ? path : resolve(cwd, path);
+	const canonical = await realpath(candidate).catch(() => {
+		throw new Error(`The file does not exist: ${path}`);
+	});
+	if (!(await stat(canonical)).isFile()) throw new Error(`Not a file: ${path}`);
+	if (!markdownFile(canonical))
+		throw new Error(`Only a Markdown file opens as a document: ${path}. Show its folder as a project instead.`);
+	return canonical;
+}
+
 /** A root-relative file path: no parent steps, no leading slash, no control characters. */
 export function validProjectPath(path: string): boolean {
 	if (!path || path.length > 4096 || CONTROL.test(path) || path.startsWith("/")) return false;
@@ -126,7 +151,7 @@ export async function defaultProjectRoot(cwd: string, signal?: AbortSignal): Pro
 			(error, stdout) => done(error ? undefined : stdout.trim() || undefined),
 		);
 	});
-	return top && isAbsolute(top) ? top : resolve(cwd);
+	return top && isAbsolute(top) ? top : await realpath(cwd).catch(() => resolve(cwd));
 }
 
 /**

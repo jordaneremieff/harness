@@ -172,7 +172,7 @@ function processAlive(pid: number): boolean {
 		return (error as NodeJS.ErrnoException).code === "EPERM";
 	}
 }
-const failure = (status: "closed" | "uncertain", message: string): LiveResult => ({ status, message });
+const failure = (status: "stale" | "closed" | "uncertain", message: string): LiveResult => ({ status, message });
 const queryOnly = (op: string): boolean => op === "read" || op === "comments";
 function confirmsLaunchView(launch: LiveLaunch, view: LivePaneView): boolean {
 	if (
@@ -489,6 +489,7 @@ export class LiveBridge {
 		);
 	}
 	private inactiveResult(handle: string, action: LiveAction, anchor?: AnchorIdentity): LiveResult {
+		if (this.inactiveTab(handle)) return failure("stale", "That tab is not active. Show it first.");
 		if (action.op === "apply" && !this.closed && this.edits.has(action.operationId)) {
 			const prior = this.priorEdit(handle, action, anchor);
 			if (prior?.rejected && prior.result) return prior.result;
@@ -498,6 +499,12 @@ export class LiveBridge {
 			"closed",
 			"The exact live document is no longer connected. Do not replace it with a stored document.",
 		);
+	}
+	/** A handle the pane lists for an inactive tab is a tab, not a closed document. */
+	private inactiveTab(handle: string): boolean {
+		const workspace = handle.slice(0, handle.indexOf(":"));
+		const pane = this.bindings.get(workspace);
+		return pane?.view.tabs?.some((tab) => tab.handle === handle) === true;
 	}
 	private queueCommand(handle: string, binding: LiveBinding, action: LiveAction, anchor?: AnchorIdentity): Pending {
 		let pending = action.op === "apply" ? this.priorEdit(handle, action, anchor) : undefined;
@@ -898,7 +905,7 @@ export class LiveBridge {
 		if (body.live !== PANE_PROTOCOL)
 			throw new RequestFailure(
 				// Earlier readers stop retrying on 410; they do not recognise the upgrade response.
-				body.live === undefined || body.live === 1 || body.live === 2 || body.live === 3 ? 410 : 426,
+				body.live === undefined || body.live === 1 || body.live === 2 || body.live === 3 || body.live === 4 ? 410 : 426,
 				"This reader and Pi use different live pane protocols. Update the reader and reopen it from this Pi session.",
 			);
 		if (!livePid(body.pid) || !liveId(body.launchId)) throw new Error("Invalid native pane process or launch.");
@@ -1166,11 +1173,7 @@ export class LiveBridge {
 		switch (path) {
 			case "/reserve":
 				this.prune();
-				if (
-					body.origin === "agent" &&
-					body.newPane !== true &&
-					[...this.readers.values()].some((r) => r.origin === "agent")
-				)
+				if (body.origin === "agent" && [...this.readers.values()].some((r) => r.origin === "agent"))
 					throw new Error("An agent reader is already open. Check its connection and navigate that pane instead.");
 				return this.launches.reserve(body, this.config);
 			case "/starting":

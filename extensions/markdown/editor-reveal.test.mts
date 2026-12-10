@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { editorCommand, libraryCommand } from "./pane-command.ts";
+import { EDITOR_OPEN, editorCommand, PANE_MODE, paneCommand } from "./pane-command.ts";
 import { openEditorFile, openEditorStored, openLibrary, openScratchpad, type RevealRuntime } from "./reveal.ts";
 import { MarkdownStore } from "./store.ts";
 
@@ -13,8 +13,8 @@ const origin = {
 	application: { bundleId: "com.superlogical.rex" },
 	exact: { opaque: "invoking-conversation" },
 };
-async function fixture(t: TestContext, build: unknown = { contract: 1, pane: 1, editorOpen: 1 }) {
-	const root = await mkdtemp(join(tmpdir(), "markdown-editor-reveal-"));
+async function fixture(t: TestContext, build: unknown = { contract: 1, pane: PANE_MODE, editorOpen: EDITOR_OPEN }) {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "markdown-editor-reveal-")));
 	const app = join(root, "Reader.app");
 	const dir = join(root, "selected-store");
 	await mkdir(join(app, "Contents", "Resources"), { recursive: true });
@@ -51,6 +51,8 @@ test("New dispatches a fixed editor command beside the captured conversation wit
 				"pane",
 				"--store",
 				f.dir,
+				"--root",
+				f.root,
 				"--intent",
 				"scratchpad",
 				"--origin",
@@ -66,7 +68,7 @@ test("New dispatches a fixed editor command beside the captured conversation wit
 			};
 		},
 	};
-	const notice = await openScratchpad(new AbortController().signal, { runtime });
+	const notice = await openScratchpad(new AbortController().signal, { runtime, cwd: f.root });
 	assert.equal(dispatches, 1);
 	assert.match(notice, /focus and readiness are not yet confirmed/u);
 	assert.equal(await new MarkdownStore(f.dir).identity(), undefined);
@@ -243,8 +245,8 @@ test("outside Rex every editor action refuses in one sentence before it writes o
 });
 
 test("old installed readers do not accept editor requests and cancelled actions never launch", async (t) => {
-	const f = await fixture(t, { contract: 1, pane: 1 });
-	assert.ok("showUnavailable" in editorCommand(f.app, f.dir, "scratchpad"));
+	const f = await fixture(t, { contract: 1, pane: PANE_MODE });
+	assert.ok("showUnavailable" in editorCommand(f.app, f.dir, f.dir, "scratchpad"));
 	let calls = 0;
 	const controller = new AbortController();
 	const runtime: RevealRuntime = {
@@ -259,8 +261,8 @@ test("old installed readers do not accept editor requests and cancelled actions 
 	assert.equal(await new MarkdownStore(f.dir).identity(), undefined);
 });
 
-test("the Library opens in a pane beside the conversation, only with an app that declares it", async (t) => {
-	const f = await fixture(t, { contract: 1, pane: 1, library: 1 });
+test("the Library opens in a pane on Explorer > Library, or navigates the connected operator pane", async (t) => {
+	const f = await fixture(t, { contract: 1, pane: PANE_MODE });
 	const argv: string[][] = [];
 	const runtime = (captured: unknown): RevealRuntime => ({
 		run: async (_exe, args, options) => {
@@ -270,25 +272,31 @@ test("the Library opens in a pane beside the conversation, only with an app that
 		},
 	});
 	assert.equal(
-		await openLibrary(new AbortController().signal, { runtime: runtime(origin) }),
+		await openLibrary(new AbortController().signal, { runtime: runtime(origin), cwd: f.root }),
 		"Rex created a Library pane. Readiness is not yet confirmed.",
 	);
 	assert.deepEqual(argv, [
 		[
 			join(f.app, "Contents", "MacOS", "MarkdownReader"),
-			"--library",
+			"--pane",
 			"--store",
 			f.dir,
-			"--origin",
-			JSON.stringify(origin),
+			"--root",
+			f.root,
+			"--explorer",
+			"library",
 		],
 	]);
 	assert.equal(
-		await openLibrary(new AbortController().signal, { runtime: runtime(null) }),
+		await openLibrary(new AbortController().signal, { runtime: runtime(null), cwd: f.root }),
 		"The Markdown reader opens only in a Rex pane, and this session has no Rex pane to open it beside.",
 	);
 	assert.equal(argv.length, 1);
 	await writeFile(join(f.app, "Contents", "Resources", "build.json"), JSON.stringify({ contract: 1, pane: 1 }));
-	const refused = libraryCommand(f.app, f.dir);
-	assert.ok("showUnavailable" in refused && /cannot show the Library/u.test(refused.showUnavailable));
+	const refused = paneCommand(f.app, f.dir, f.root, { explorer: "library" });
+	assert.ok("showUnavailable" in refused && /cannot show documents in a pane/u.test(refused.showUnavailable));
+	await assert.rejects(
+		openLibrary(new AbortController().signal, { runtime: runtime(origin), cwd: f.root }),
+		/cannot show documents in a pane/u,
+	);
 });

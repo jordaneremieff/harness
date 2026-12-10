@@ -5,6 +5,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { PANE_PROTOCOL } from "./live-protocol.ts";
+import { EDITOR_OPEN, PANE_MODE } from "./pane-command.ts";
 
 /**
  * The argument lists that the extension builds for a project, from the command and from an
@@ -37,7 +39,14 @@ function standInApp(root: string): string {
 	mkdirSync(join(app, "Contents", "Resources"), { recursive: true });
 	writeFileSync(
 		join(app, "Contents", "Resources", "build.json"),
-		JSON.stringify({ contract: 1, pane: 1, paneOpenRequest: 1, editorOpen: 1, paneProtocol: 4, projectOpen: 1 }),
+		JSON.stringify({
+			contract: 1,
+			pane: PANE_MODE,
+			paneOpenRequest: 1,
+			editorOpen: EDITOR_OPEN,
+			paneProtocol: PANE_PROTOCOL,
+			projectOpen: 1,
+		}),
 	);
 	return app;
 }
@@ -92,14 +101,14 @@ async function showArguments(dir: string, app: string): Promise<string[]> {
 			version: 1 as const,
 			endpoint: `http://127.0.0.1:${address.port}`,
 			token: "a".repeat(64),
-			live: 4 as const,
+			live: PANE_PROTOCOL as typeof PANE_PROTOCOL,
 			conversation: "check",
 			hostPid: process.pid,
 		};
 		const result = (await showStored(
 			undefined,
 			{ project: { root: dir, path: "src/a.ts", line: 2 } },
-			{ store: { root: "/srv/store" } as never, app, connection: async () => config },
+			{ store: { root: "/srv/store" } as never, app, cwd: dir, connection: async () => config },
 		)) as { status: string; argv?: string[]; message?: string };
 		assert.equal(result.status, "launch", result.message);
 		assert.ok(result.argv);

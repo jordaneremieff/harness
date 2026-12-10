@@ -98,6 +98,52 @@ test("the broker binds prompts and unsaved reads to one authenticated conversati
 		bridge.close();
 	}
 });
+test("a handle the pane lists for an inactive tab is stale, and an unknown handle stays closed", {
+	timeout: 10000,
+}, async () => {
+	const bridge = new LiveBridge({ submit: async () => ({ status: "requested" }) });
+	const config = await bridge.start();
+	const pane = binding();
+	try {
+		const inactive = `${pane.workspace}:${randomUUID()}`;
+		const tabs = [
+			{
+				handle: `${pane.workspace}:${pane.document}`,
+				kind: "scratchpad",
+				title: "Notes",
+				active: true,
+				dirty: false,
+				preview: false,
+			},
+			{ handle: inactive, kind: "published", title: "Plan", active: false, dirty: true, preview: true },
+		];
+		const connected = await connect(config, pane, {
+			view: {
+				kind: "scratchpad",
+				title: "Notes",
+				mode: "writing",
+				root: "/srv/code",
+				dirty: false,
+				conflict: false,
+				tabs,
+			},
+		});
+		assert.equal(connected.status, 200);
+		const listed = bridge.list()[0];
+		assert.deepEqual(listed?.view.tabs, tabs);
+		const tab = await bridge.execute(inactive, { op: "read" });
+		assert.equal(tab.status, "stale");
+		assert.equal(tab.status === "stale" ? tab.message : "", "That tab is not active. Show it first.");
+		const unknown = await bridge.execute(`${pane.workspace}:${randomUUID()}`, { op: "read" });
+		assert.equal(unknown.status, "closed");
+		assert.match(unknown.status === "closed" ? unknown.message : "", /no longer connected/u);
+		// The active tab is still the pane's one live buffer.
+		void bridge.execute(`${pane.workspace}:${pane.document}`, { op: "read" });
+		assert.equal((await post(config, "/poll", { ...pane, after: 0 })).data.command.op, "read");
+	} finally {
+		bridge.close();
+	}
+});
 test("a code request keeps its code field on retry, and the field binds the request", { timeout: 10000 }, async () => {
 	const calls: LivePrompt[] = [];
 	let fail = true;
@@ -114,7 +160,7 @@ test("a code request keeps its code field on retry, and the field binds the requ
 	});
 	const config = await bridge.start();
 	const pane = binding();
-	const project = { kind: "project", title: "app", mode: "reading", dirty: false, conflict: false };
+	const project = { kind: "project", title: "app", mode: "reading", root: "/srv/app", dirty: false, conflict: false };
 	try {
 		const files = { ...project, project: { root: "/srv/app", view: "files" } };
 		const { handle } = (await connect(config, pane, { view: files })).data;
@@ -137,7 +183,7 @@ test("a code request keeps its code field on retry, and the field binds the requ
 		assert.equal((await connect(config, pane, { view: changes })).status, 200);
 		assert.equal((await post(config, "/prompt", batch)).data.status, "admitted");
 		await connect(config, pane, {
-			view: { kind: "scratchpad", title: "Notes", mode: "writing", dirty: false, conflict: false },
+			view: { kind: "scratchpad", title: "Notes", mode: "writing", root: "/srv/app", dirty: false, conflict: false },
 		});
 		assert.equal((await post(config, "/prompt", { ...ask, code: undefined })).data.status, "rejected");
 		assert.equal((await post(config, "/prompt", ask)).data.status, "admitted");
@@ -855,7 +901,7 @@ test("command wait expiry does not evict a live reader, and departure keeps the 
 	await post(config, "/state", {
 		...pane,
 		serial: 2,
-		view: { kind: "loading", title: "Opening", mode: "reading", dirty: false, conflict: false },
+		view: { kind: "loading", title: "Opening", mode: "reading", root: "/srv/app", dirty: false, conflict: false },
 	});
 	assert.equal(bridge.list()[0].view.kind, "loading");
 	const departure = next();
@@ -1025,6 +1071,7 @@ test("same-current navigation rejects an older revision in either mode and prese
 		...target,
 		kind: "published",
 		mode: "writing",
+		root: "/srv/code",
 		title: "Confirmed",
 		dirty: false,
 		conflict: false,
@@ -1064,6 +1111,7 @@ const shown = {
 	kind: "published",
 	title: "Target",
 	mode: "reading",
+	root: "/srv/code",
 	dirty: false,
 	conflict: false,
 	follows: false,

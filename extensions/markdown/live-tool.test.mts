@@ -294,6 +294,7 @@ test("the exact read exposes its published base, never the later report on the s
 		kind: "published",
 		title: "Plan",
 		mode: "writing",
+		root: "/srv/code",
 		dirty: true,
 		conflict: false,
 		storeId: "1".repeat(32),
@@ -725,4 +726,19 @@ test("comment refusals retain the exact result and do not retry or retarget", as
 		assert.match(result.message, /exact handle/u);
 		assert.deepEqual(actions, [{ op: "setComment", commentId, commentState: "open", expectedVersion: 4 }]);
 	}
+});
+
+test("the live tool description states one pane, a file show and the documents folder without a machine path", () => {
+	const description = createLiveTool(async () => undefined).description ?? "";
+	assert.match(description, /One pane serves this conversation/u);
+	assert.match(description, /file names an absolute path or one relative to the session directory/u);
+	assert.match(description, /\.pi\/markdown\//u);
+	assert.match(description, /descriptive kebab-case names, revised in place/u);
+	assert.match(description, /Explorer > Library > Repository/u);
+	assert.match(
+		description,
+		/stored revision history or a standing, uses markdown_publish \(which arrives in the Inbox\)/u,
+	);
+	assert.doesNotMatch(description, /newPane|For a new pane/u);
+	assert.doesNotMatch(description, /\/(?:Users|home|var|private|tmp)\//u, "no absolute machine path in source");
 });

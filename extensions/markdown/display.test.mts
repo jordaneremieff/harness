@@ -269,6 +269,15 @@ test("shows a launch offer, confirmed view, refusal and thrown diagnostic as dis
 	assert.doesNotMatch(screen(component), /Additional diagnosis\./u);
 	component.setExpanded(true);
 	assert.match(screen(component), /Additional diagnosis\./u);
+
+	const fileCard = card("markdown_live", { op: "show", file: ".pi/markdown/plan.md" });
+	assert.match(screen(fileCard), /markdown_live show \.pi\/markdown\/plan\.md/u);
+	fileCard.updateResult(result("", { status: "launch", file: "/srv/code/.pi/markdown/plan.md", argv: ["private"] }));
+	assert.match(screen(fileCard), /Launch offered for \/srv\/code\/\.pi\/markdown\/plan\.md; display unconfirmed\./u);
+	fileCard.updateResult(
+		result("", { status: "navigated", view: { kind: "local-file", filePath: "/srv/code/.pi/markdown/plan.md" } }),
+	);
+	assert.match(screen(fileCard), /Reader confirmed \/srv\/code\/\.pi\/markdown\/plan\.md\./u);
 });
 
 test("the brief uses a human preview and a long retained fallback names its separate display cap", (t) => {

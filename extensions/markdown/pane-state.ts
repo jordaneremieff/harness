@@ -4,19 +4,34 @@ import { PANE_PROTOCOL } from "./live-protocol.ts";
 /** A saved document is a show target, not evidence of a launch or an invitation to type into a terminal. */
 export const ShowRequestSchema = obj({ op: lit("show"), document: str(), revision: opt(int()) });
 export type ShowRequest = Static<typeof ShowRequestSchema>;
+/** Every kind of buffer one tab of a pane can show; a project tab reports `project`. */
+export const PaneViewKinds = [
+	"published",
+	"response",
+	"file",
+	"scratchpad",
+	"copy",
+	"local-file",
+	"loading",
+	"project",
+	"empty",
+] as const;
+/** One tab of a pane, as the pane reports it: the handle is `<workspace>:<live document UUID>`. */
+export const PaneTabSchema = obj({
+	handle: str(),
+	kind: union(PaneViewKinds.map((kind) => lit(kind))),
+	title: str(),
+	active: bool(),
+	dirty: bool(),
+	preview: bool(),
+});
 export const PaneViewSchema = obj({
-	kind: union([
-		lit("published"),
-		lit("response"),
-		lit("file"),
-		lit("scratchpad"),
-		lit("copy"),
-		lit("local-file"),
-		lit("loading"),
-		lit("project"),
-	]),
+	kind: union(PaneViewKinds.map((kind) => lit(kind))),
 	title: str(),
 	mode: union([lit("reading"), lit("writing")]),
+	root: str(),
+	filePath: opt(str()),
+	tabs: opt(arr(PaneTabSchema)),
 	follows: opt(bool()),
 	dirty: bool(),
 	conflict: bool(),
@@ -24,6 +39,7 @@ export const PaneViewSchema = obj({
 	documentId: opt(str()),
 	revision: opt(int()),
 	digest: opt(str()),
+	standing: opt(union([lit("inbox"), lit("kept"), lit("trash")])),
 	project: opt(
 		obj({
 			root: str(),

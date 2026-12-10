@@ -171,8 +171,11 @@ function editPreview(edits: unknown[]): string {
 function liveInput(args: Fields) {
 	const op = line(args.op);
 	const show = op === "show";
+	const target = show
+		? line(args.document) || shortenHomePath(line(args.file)) || shortenHomePath(line(record(args.project).root))
+		: "";
 	return {
-		subject: [op, show ? line(args.document) : ""].filter(Boolean).join(" "),
+		subject: [op, target].filter(Boolean).join(" "),
 		facts: [
 			show ? line(args.handle) : "",
 			fact("revision", args.revision),
@@ -184,7 +187,7 @@ function liveInput(args: Fields) {
 			"revision",
 			"offset",
 			"commentState",
-			...(show ? ["document", "handle"] : []),
+			...(show ? ["document", "file", "handle"] : []),
 			...(op === "apply" && Array.isArray(args.edits) ? ["edits"] : []),
 		],
 	};
@@ -371,14 +374,23 @@ function liveSnapshot(v: Fields): boolean {
 	// Retained read receipts can carry the complete snapshot under the bridge's ok status.
 	return typeof v.source === "string" && number(v.generation) !== undefined && v.offset === 0 && v.nextOffset === null;
 }
+function showTarget(v: Fields) {
+	return (
+		documentIdentity(v) ||
+		shortenHomePath(line(v.filePath) || line(v.file)) ||
+		shortenHomePath(line(record(v.project).root)) ||
+		line(v.title) ||
+		"the pane"
+	);
+}
 function liveCopy(v: Fields, args: Fields): Copy | undefined {
 	switch (v.status) {
 		case "ok":
 			return args.op === "read" && liveSnapshot(v) ? liveRead(v, args, true) : liveList(v);
 		case "navigated":
-			return { outcome: `Reader confirmed ${documentIdentity(record(v.view))}.`, more: receipt(v) };
+			return { outcome: `Reader confirmed ${showTarget(record(v.view))}.`, more: receipt(v) };
 		case "launch":
-			return { outcome: `Launch offered for ${documentIdentity(v)}; display unconfirmed.`, more: receipt(v) };
+			return { outcome: `Launch offered for ${showTarget(v)}; display unconfirmed.`, more: receipt(v) };
 		case "pending":
 			return { outcome: "Reader launch outstanding; display unconfirmed.", more: receipt(v) };
 		case "complete":

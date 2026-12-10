@@ -3,7 +3,7 @@ import { hostname } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Context } from "@earendil-works/chord/context";
-import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME, type ExtensionContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
 import {
 	arr,
@@ -237,13 +237,25 @@ const PLACEMENT: Record<AgentPane, string> = {
 };
 const CHAT_BESIDE_PANE =
 	"When a reader pane shows your material, the chat reply is at most three sentences: the answer or the decision you need, and what the pane holds. Do not summarise or repeat the pane in chat.";
+const DOCUMENTS_RULE =
+	"A document that is not about a repository, or that needs stored revision history or a standing, goes through markdown_publish and starts in the person's Inbox. A worker that runs without the operator writes there and reports the path.";
+/** Where working documents belong, named by the absolute folder when the session resolved one. */
+const documentsPlace = (folder: string | undefined) => folder ?? `the repository's ${CONFIG_DIR_NAME}/markdown/ folder`;
+/**
+ * The one rule about working documents: files in the repository's documents folder, listed in
+ * Explorer > Library > Repository and shown as one tab of one reader pane, or a stored publication
+ * when the document needs revision history or a standing.
+ */
+export const documentsGuidance = (folder?: string): string =>
+	`In a git repository, working Markdown documents about the repository's work, such as reviews, plans, comparisons and reports, go in ${documentsPlace(folder)} as plain files with descriptive kebab-case names, revised in place; show one with markdown_live op show and file, and the person finds them in Explorer > Library > Repository. ${DOCUMENTS_RULE}`;
 /**
  * Standing guidance on when to publish and show. The tool description states how a show works, and a reader
  * question carries its own answer rules, so neither repeats here.
  */
-export const NATIVE_PUBLISH_GUIDANCE = `Publish silently when a document helps the recipient. ${REPORT} Do not open or navigate a reader pane unless the operator explicitly asks you to show the material. For that request, reuse a reader pane you opened. For a new pane, use a split on the left of the inherited pane unless the operator names another placement, and take focus only when the operator asked to see it now.`;
-export const publishGuideline = (pane: AgentPane): string =>
-	`If you work for another agent or run without an interactive conversation, publish silently and do not open or navigate a reader pane unless the operator explicitly asks you to show the material. ${REPORT} In the interactive session with the operator, show material that is hard to read in a terminal without waiting to be asked: ${READER_MATERIAL}. Choose which findings from other agents to show. Publish your synthesis or use markdown_read with the reported document ID. Reuse your reader pane across reports. For a new pane, use ${PLACEMENT[pane]} unless the operator names another placement, and take focus only when the operator asked to see it now. Say that the pane holds the material only after a navigated result or a confirming list. ${CHAT_BESIDE_PANE} A plain answer of a few sentences stays in chat without a document.`;
+export const NATIVE_PUBLISH_GUIDANCE = (folder?: string): string =>
+	`Publish silently when a document helps the recipient. ${REPORT} Do not open or navigate a reader pane unless the operator explicitly asks you to show the material. For that request, reuse a reader pane you opened; one pane holds every document you show as a tab. When you have no reader pane yet, open one as a split on the left of the inherited pane unless the operator names another placement, and take focus only when the operator asked to see it now. ${documentsGuidance(folder)} When you create the folder, first create its .gitignore file, containing only *.`;
+export const publishGuideline = (pane: AgentPane, folder?: string): string =>
+	`If you work for another agent or run without an interactive conversation, publish silently and do not open or navigate a reader pane unless the operator explicitly asks you to show the material. ${REPORT} In the interactive session with the operator, show material that is hard to read in a terminal without waiting to be asked: ${READER_MATERIAL}. Choose which findings from other agents to show. Publish your synthesis or use markdown_read with the reported document ID. Reuse your reader pane across reports; one pane holds every document you show as a tab. When you have no reader pane yet, open one as ${PLACEMENT[pane]} unless the operator names another placement, and take focus only when the operator asked to see it now. Say that the pane holds the material only after a navigated result or a confirming list. ${documentsGuidance(folder)} ${CHAT_BESIDE_PANE} A plain answer of a few sentences stays in chat without a document.`;
 /** How to call the tool. The result carries the steps for a conflict, a refusal and a show. */
 export const PUBLISH_DESCRIPTION =
 	'Save an exact Markdown document silently: new text, a local file, or the earlier answer with response "previous". For a diagram, publish a Markdown file that references the SVG or PNG beside it. To revise a stored document, pass its ID and expectedRevision; read it with markdown_read if needed. For edits, give unique, disjoint finds; omit the title and other sources. To change the buffer of a connected pane, use markdown_live. The result states what was saved and what each pane confirmed; after a conflict or a refusal, follow its steps. A publication starts in the person\'s Inbox and may be discarded; treat it as a working report unless its standing is kept.';
@@ -963,6 +975,8 @@ export function createPublishTool(
 		cwd?: string;
 		panes?: (context: ExtensionContext) => Promise<PaneInventory | undefined>;
 		pane?: AgentPane;
+		/** The repository documents folder of this session, named in the guidance. */
+		documentsFolder?: string;
 		/** Reports a stored document that this session published; see docs/conventions/work-references.md. */
 		workReference?: (sessionId: string, document: { id: string; title: string }) => void;
 	},
@@ -975,7 +989,7 @@ export function createPublishTool(
 		name: "markdown_publish",
 		label: "Markdown Publish",
 		description: PUBLISH_DESCRIPTION,
-		promptGuidelines: [publishGuideline(pane)],
+		promptGuidelines: [publishGuideline(pane, options.documentsFolder)],
 		parameters: PublishParameters,
 		outputSchema: PublishOutcomeSchema,
 		async execute(_id, params, signal, _update, context) {

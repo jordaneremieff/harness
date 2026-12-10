@@ -102,6 +102,7 @@ const projectView = (view: "files" | "changes") => ({
 	kind: "project",
 	title: "app",
 	mode: "reading",
+	root: "/srv/app",
 	dirty: false,
 	conflict: false,
 	project: { root: "/srv/app", view },
@@ -979,6 +980,7 @@ test("a pane closure notice names the closed and still connected panes", () => {
 		view: {
 			kind: "published",
 			mode: "reading",
+			root: "/srv/code",
 			dirty: false,
 			conflict: false,
 			title: "Draft",

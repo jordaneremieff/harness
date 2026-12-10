@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -11,13 +11,14 @@ import { compile } from "@earendil-works/pi-schema";
 import { LiveBridge } from "./live-bridge.ts";
 import { liveArguments } from "./live-launch.ts";
 import { isRecord, type LiveConfig, PANE_PROTOCOL } from "./live-protocol.ts";
+import { PANE_MODE } from "./pane-command.ts";
 import { createLiveTool, createNativeLiveTool } from "./live-tool.ts";
 import type { PaneInventory } from "./pane-state.ts";
 import { responseDigest } from "./responses.ts";
 import { MarkdownStore } from "./store.ts";
 
 async function fixture(t: TestContext) {
-	const root = await mkdtemp(join(tmpdir(), "markdown-show-"));
+	const root = await realpath(await mkdtemp(join(tmpdir(), "markdown-show-")));
 	t.after(() => rm(root, { force: true, recursive: true }));
 	const store = new MarkdownStore(join(root, "store"));
 	const first = await store.create({
@@ -54,7 +55,15 @@ function pane(origin: "agent" | "operator"): PaneInventory["panes"][number] {
 		live: PANE_PROTOCOL,
 		pid: process.pid,
 		reportedAt: Date.now(),
-		view: { kind: "scratchpad", mode: "writing", title: "Notes", dirty: false, conflict: false, follows: false },
+		view: {
+			kind: "scratchpad",
+			mode: "writing",
+			title: "Notes",
+			root: "/srv/code",
+			dirty: false,
+			conflict: false,
+			follows: false,
+		},
 	};
 }
 function recipient(inventory: PaneInventory, deliver: (handle: string, action: Record<string, unknown>) => unknown) {
@@ -67,8 +76,8 @@ function recipient(inventory: PaneInventory, deliver: (handle: string, action: R
 const forbidden = async (): Promise<never> => {
 	throw new Error("Unexpected reader launch");
 };
-const ctx = (session = () => "original") =>
-	({ sessionManager: { getSessionId: session } }) as unknown as ExtensionToolContext;
+const ctx = (session = () => "original", cwd = process.cwd()) =>
+	({ sessionManager: { getSessionId: session }, cwd }) as unknown as ExtensionToolContext;
 type NativeTool = ReturnType<typeof createNativeLiveTool>;
 type Input = Parameters<NativeTool["execute"]>[0];
 async function ordinary(tool: ReturnType<typeof createLiveTool>, input: Input, context = ctx()) {
@@ -142,9 +151,9 @@ test("show requests current-follow or an exact revision, and reports only what t
 	});
 	const current = { op: "show", document } as const;
 	assert.deepEqual(await ordinary(tool, current), receipts[0]);
-	assert.deepEqual(await ordinary(tool, { ...current, revision: 1, newPane: false }), receipts[1]);
+	assert.deepEqual(await ordinary(tool, { ...current, revision: 1 }), receipts[1]);
 	assert.deepEqual(await ordinary(tool, current), receipts[2]);
-	const uncertain = await ordinary(tool, { ...current, handle: nextHandle, newPane: false });
+	const uncertain = await ordinary(tool, { ...current, handle: nextHandle });
 	assert.deepEqual(
 		reports,
 		[0, 1].map(() => ["original", { id: document, title: "Plan" }]),
@@ -244,7 +253,7 @@ async function launchFixture(t: TestContext, root: string) {
 	await mkdir(resources, { recursive: true });
 	await writeFile(
 		join(resources, "build.json"),
-		JSON.stringify({ contract: 1, pane: 1, paneProtocol: PANE_PROTOCOL, paneRevision: 1 }),
+		JSON.stringify({ contract: 1, pane: PANE_MODE, paneProtocol: PANE_PROTOCOL, paneRevision: 1 }),
 	);
 	const server = new LiveBridge({ submit: async () => ({ status: "requested" }) });
 	t.after(() => server.close());
@@ -271,128 +280,212 @@ function privatePath(argv: unknown) {
 	return path;
 }
 
-test("only show accepts newPane, and true rejects an exact handle", async () => {
+test("show takes exactly one subject: a document with its revision, a file, or a project", async () => {
 	const ordinaryTool = createLiveTool(forbidden);
 	const nativeTool = createNativeLiveTool(Durable, forbidden);
 	const show = { op: "show", document: `md-${"a".repeat(20)}` } as const;
+	const file = { op: "show", file: "./plan.md" } as const;
 	for (const tool of [ordinaryTool, nativeTool]) {
 		const check = compile(tool.parameters).check;
-		assert.ok(check({ ...show, newPane: true }));
-		assert.ok(check({ ...show, newPane: false }));
-		assert.equal(check({ ...show, newPane: "true" }), false);
+		assert.ok(check(show));
+		assert.ok(check(file));
+		assert.ok(check({ ...file, handle: pane("agent").handle }));
+		assert.equal(check({ ...show, newPane: true }), false, "one pane per conversation leaves no newPane");
+		assert.ok(check({ ...file, revision: 2 }), "a revision with a file is refused by the operation check");
 	}
 	for (const execute of [
 		(input: Input) => ordinary(ordinaryTool, input),
 		(input: Input) => native(nativeTool, input, task()),
 	]) {
-		for (const newPane of [false, true]) {
-			const result = await execute({ op: "list", newPane });
-			assert.equal(result.status, "error");
-			assert.match(String(result.message), /Only show accepts newPane/u);
-		}
-		const result = await execute({ ...show, handle: pane("agent").handle, newPane: true });
-		assert.equal(result.status, "error");
-		assert.match(String(result.message), /not both/u);
+		const none = await execute({ op: "show" });
+		assert.equal(none.status, "error");
+		assert.match(String(none.message), /takes a document, a file or a project/u);
+		const both = await execute({ ...show, file: "./plan.md" });
+		assert.equal(both.status, "error");
+		assert.match(String(both.message), /not more than one/u);
+		const pinnedFile = await execute({ ...file, revision: 2 });
+		assert.equal(pinnedFile.status, "error");
+		assert.match(String(pinnedFile.message), /has no revision/u);
+		const misplaced = await execute({ ...show, offset: 1 });
+		assert.equal(misplaced.status, "error");
+		assert.match(String(misplaced.message), /plus an optional handle/u);
 	}
 });
 
-test("explicit new launches preserve connected panes and still use one pending reservation", {
-	timeout: 10000,
-}, async (t) => {
-	const { root, store, storeId, document, first } = await fixture(t);
+test("a connected agent pane takes every show instead of offering another launch", async (t) => {
+	const { root, store, document } = await fixture(t);
 	const { app, server, live } = await launchFixture(t, root);
-	const tool = createLiveTool(async () => server, { store, app, connection: async () => live });
-	const durable = createNativeLiveTool(Durable, async () => server, { store, app, connection: async () => live });
-	const { workspace, document: liveDocument, view, pid } = pane("agent");
-	const original = await liveArguments(["reader"], live, { origin: "agent" });
-	const binding = {
-		workspace,
-		document: liveDocument,
-		view,
-		pid,
-		launchId: original.launchId,
-		live: PANE_PROTOCOL,
-		serial: 1,
-	};
-	assert.equal(await post(live, "/starting", binding), 200);
-	assert.equal(await post(live, "/connect", binding), 200);
-	const existing = server.list();
-	assert.equal(existing.length, 1);
-	assert.equal(existing[0].origin, "agent");
-	await assert.rejects(liveArguments(["reader"], live, { origin: "agent", newPane: false }), /refused/u);
-
-	const show = { op: "show", document, revision: 1, newPane: true } as const;
-	const offer = await ordinary(tool, show);
-	assert.equal(offer.status, "launch", String(offer.message));
+	const existing = pane("agent");
+	const dispatched: unknown[] = [];
+	let panes: PaneInventory["panes"] = [];
+	const host = {
+		list: () => panes,
+		pendingLaunches: () => [],
+		execute: async (handle: string, action: unknown) => {
+			dispatched.push([handle, action]);
+			return {
+				status: "navigated" as const,
+				workspace: existing.workspace,
+				document: existing.document,
+				handle: existing.handle,
+				view: { ...existing.view, root },
+			};
+		},
+	} as unknown as LiveBridge;
+	const tool = createLiveTool(async () => host, { store, app, connection: async () => live });
+	const show = { op: "show", document } as const;
+	// A conversation without a pane receives one offer, and its argv names the store, the root and the document.
+	const offer = await ordinary(tool, show, ctx(undefined, root));
+	assert.equal(offer.status, "launch", JSON.stringify(offer));
 	assert.equal(offer.documentId, document);
-	assert.equal(offer.revision, 1);
-	assert.ok(typeof offer.expiresAt === "number");
 	const path = privatePath(offer.argv);
 	assert.deepEqual(offer.argv, [
 		join(app, "Contents", "MacOS", "MarkdownReader"),
 		"--pane",
 		"--store",
 		store.root,
+		"--root",
+		root,
 		document,
-		"--revision",
-		"1",
-		"--digest",
-		first,
 		"--live",
 		path,
 	]);
 	assert.equal((await stat(path)).mode & 0o777, 0o600);
 	assert.equal(JSON.parse(await readFile(path, "utf8")).launchId, offer.launchId);
-	assert.deepEqual(server.list(), existing);
+	await rm(path, { force: true });
 
-	const pending = await native(durable, show, task());
-	assert.equal(pending.status, "pending");
-	assert.ok(!("argv" in pending));
-	assert.deepEqual(pending.pending, [
-		{
-			status: "offered",
-			origin: "agent",
-			documentId: document,
-			revision: 1,
-			launchId: offer.launchId,
-			expiresAt: offer.expiresAt,
-		},
+	// The connected pane takes the same show: one navigation, no launch offer.
+	panes = [existing];
+	const navigated = await ordinary(tool, show, ctx(undefined, root));
+	assert.equal(navigated.status, "navigated");
+	assert.deepEqual(dispatched, [
+		[existing.handle, { op: "navigate", storeId: (await store.identity())?.storeId, documentId: document }],
 	]);
-	await assert.rejects(liveArguments(["reader"], live, { origin: "agent", newPane: true }), /refused/u);
-	assert.deepEqual(server.pendingLaunches(), pending.pending);
+	assert.equal(server.list().length, 0);
+});
 
-	const separate = {
-		...binding,
-		workspace: randomUUID(),
-		document: randomUUID(),
-		launchId: offer.launchId,
-		view: {
-			...view,
-			kind: "published",
-			mode: "reading",
-			storeId,
-			documentId: document,
-			revision: 1,
-			digest: first,
-			follows: false,
-		},
+test("a second agent launch is refused while an agent pane is connected", { timeout: 10000 }, async (t) => {
+	const { root, store } = await fixture(t);
+	const { server, live } = await launchFixture(t, root);
+	const existing = pane("agent");
+	const original = await liveArguments(["reader"], live, { origin: "agent" });
+	const binding = {
+		workspace: existing.workspace,
+		document: existing.document,
+		view: existing.view,
+		pid: process.pid,
+		launchId: original.launchId,
+		live: PANE_PROTOCOL,
+		serial: 1,
 	};
-	assert.equal(await post(live, "/starting", separate), 200);
-	assert.equal(await post(live, "/connect", separate), 200);
-	assert.equal(await post(live, "/connect", { ...separate, workspace: randomUUID() }), 410);
-	await assert.rejects(stat(path), { code: "ENOENT" });
-	assert.equal(server.list().length, 2);
-	assert.deepEqual(server.list()[0], existing[0]);
-	const ambiguous = await ordinary(tool, { ...show, newPane: false });
-	assert.equal(ambiguous.status, "busy");
+	assert.equal(await post(live, "/starting", binding), 200);
+	assert.equal(await post(live, "/connect", binding), 200);
+	assert.equal(server.list().length, 1);
+	assert.equal(server.list()[0]?.origin, "agent");
+	await assert.rejects(liveArguments(["reader"], live, { origin: "agent" }), /refused/u);
+	assert.equal(server.pendingLaunches().length, 0);
+	assert.equal(store.root.length > 0, true);
+});
 
-	const api = task();
-	const another = await native(durable, show, api);
-	assert.equal(another.status, "launch", String(another.message));
-	const replay = await native(durable, show, api);
-	assert.equal(replay.status, "uncertain");
-	assert.ok(!("argv" in replay));
-	assert.equal(server.pendingLaunches().length, 1);
+test("a file show resolves the path, refuses anything but a Markdown file, and reuses the agent pane", async (t) => {
+	const { root, store } = await fixture(t);
+	const { app, live } = await launchFixture(t, root);
+	const agent = pane("agent");
+	const dispatched: unknown[] = [];
+	let panes: PaneInventory["panes"] = [];
+	const file = join(root, "plan.md"),
+		other = join(root, "notes.txt");
+	await writeFile(file, "# Plan\n");
+	await writeFile(other, "plain\n");
+	const host = {
+		list: () => panes,
+		pendingLaunches: () => [],
+		execute: async (handle: string, action: unknown) => {
+			dispatched.push([handle, action]);
+			return {
+				status: "navigated" as const,
+				workspace: agent.workspace,
+				document: agent.document,
+				handle: agent.handle,
+				view: { ...agent.view, kind: "local-file", root, filePath: file, title: "plan.md" },
+			};
+		},
+	} as unknown as LiveBridge;
+	const tool = createLiveTool(async () => host, { store, app, connection: async () => live });
+	const context = ctx(undefined, root);
+	// One offer, with the file subject, when no pane is connected.
+	const offer = await ordinary(tool, { op: "show", file: "plan.md" }, context);
+	assert.equal(offer.status, "launch", JSON.stringify(offer));
+	assert.deepEqual((offer.argv as string[]).slice(0, -2), [
+		join(app, "Contents", "MacOS", "MarkdownReader"),
+		"--pane",
+		"--store",
+		store.root,
+		"--root",
+		root,
+		"--file",
+		file,
+	]);
+	await rm(privatePath(offer.argv), { force: true });
+	// The connected pane receives a file navigation with the session's Explorer root.
+	panes = [agent];
+	const navigated = await ordinary(tool, { op: "show", file: "plan.md" }, context);
+	assert.equal(navigated.status, "navigated");
+	assert.deepEqual(dispatched, [[agent.handle, { op: "navigate", file, root }]]);
+	assert.equal((navigated.view as { filePath?: string } | undefined)?.filePath, file);
+	for (const [request, message] of [
+		[{ op: "show", file: "missing.md" }, /does not exist/u],
+		[{ op: "show", file: "notes.txt" }, /Only a Markdown file/u],
+		[{ op: "show", file: "plan.md", document: "md-0123456789abcdef0123" }, /not more than one/u],
+	] as const) {
+		const refused = await ordinary(tool, request as Input, context);
+		assert.equal(refused.status, "error");
+		assert.match(String(refused.message), message);
+	}
+	assert.equal(dispatched.length, 1);
+});
+
+test("a project show opens the folder's files, a comparison, or re-roots the Explorer", async (t) => {
+	const { root, store } = await fixture(t);
+	const { app, live } = await launchFixture(t, root);
+	const agent = pane("agent");
+	const dispatched: unknown[] = [];
+	const host = {
+		list: () => [agent],
+		pendingLaunches: () => [],
+		execute: async (handle: string, action: unknown) => {
+			dispatched.push([handle, action]);
+			return {
+				status: "navigated" as const,
+				workspace: agent.workspace,
+				document: agent.document,
+				handle: agent.handle,
+				view: { ...agent.view, kind: "empty", root, title: "No open tabs" },
+			};
+		},
+	} as unknown as LiveBridge;
+	const tool = createLiveTool(async () => host, { store, app, connection: async () => live });
+	const context = ctx(undefined, root);
+	for (const request of [
+		{ root, changes: "uncommitted" },
+		{ root, path: "docs/plan.md" },
+		{ root, path: "src/a.ts", line: 2 },
+		{ root },
+	])
+		await ordinary(tool, { op: "show", project: request }, context);
+	assert.deepEqual(
+		dispatched.map((row) => (row as unknown[])[1]),
+		[
+			{ op: "navigate", project: { root, view: "changes", compare: "uncommitted" } },
+			{ op: "navigate", project: { root, view: "files", path: "docs/plan.md" } },
+			{ op: "navigate", project: { root, view: "files", path: "src/a.ts", line: 2 } },
+			{ op: "navigate", project: { root, view: "files" } },
+		],
+	);
+	const both = await ordinary(tool, { op: "show", project: { root }, file: "plan.md" }, context);
+	assert.equal(both.status, "error");
+	assert.match(String(both.message), /not more than one/u);
+	assert.equal(dispatched.length, 4);
 });
 
 test("an operator pane permits one initial agent offer, never a second argv on task recovery", {
@@ -417,6 +510,7 @@ test("an operator pane permits one initial agent offer, never a second argv on t
 		{
 			store,
 			app,
+			cwd: root,
 			connection: async (id) => {
 				assert.equal(id, "original");
 				return live;
@@ -456,7 +550,7 @@ test("an interrupted show never navigates a replacement pane on task recovery", 
 		dispatched.push(handle);
 		return { status: "uncertain", message: "No page acknowledgement." };
 	});
-	const tool = createNativeLiveTool(Durable, async () => host, { store, connection: forbidden });
+	const tool = createNativeLiveTool(Durable, async () => host, { store, cwd: "/srv/code", connection: forbidden });
 	const api = task((value) => {
 		if (isRecord(value)) throw new Error("Interrupted before receipt commit");
 	});
@@ -508,6 +602,7 @@ test("an edit in a pane that shows a stored document reports it; scratchpads and
 			storeId,
 			documentId: document,
 			revision: 2,
+			root: "/srv/code",
 		},
 	};
 	const scratch = pane("agent");

@@ -119,6 +119,7 @@ test("Enter checks the exact live pane without opening a stored copy or showing 
 			kind: "published",
 			title: "Saved title",
 			mode: "reading",
+			root: "/srv/code",
 			dirty: false,
 			conflict: false,
 			documentId: "md-0123456789abcdef0123",

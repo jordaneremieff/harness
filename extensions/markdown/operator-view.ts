@@ -46,6 +46,7 @@ const paneKinds = {
 	"local-file": "Local file",
 	loading: "Document not ready",
 	project: "Project",
+	empty: "No open tabs",
 };
 const paneTitle = ({ view }: LivePane) =>
 	(view.documentId || view.project) && !view.dirty && !view.conflict ? plainLine(view.title) : paneKinds[view.kind];

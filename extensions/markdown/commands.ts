@@ -43,7 +43,7 @@ const notes = {
 	library: {
 		usage: "/markdown library",
 		description:
-			"Open the Library beside this conversation: Inbox, Kept, Drafts and Trash, with search, Keep and Move to Trash.",
+			"Open the Explorer's Library beside this conversation: Inbox, Kept, Drafts, Repository and Trash, with search, Keep and Move to Trash.",
 	},
 	id: {
 		usage: "/markdown <id or unique prefix>",

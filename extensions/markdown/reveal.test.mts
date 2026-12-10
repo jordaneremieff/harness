@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import { PANE_MODE } from "./pane-command.ts";
 import { responseSnapshot } from "./responses.ts";
 import {
 	materializeAndReveal,
+	type OperatorPanes,
+	openLibrary,
+	openProject,
 	openStored,
 	type RevealRuntime,
 	readLaunchOrigin,
@@ -17,11 +21,14 @@ import {
 } from "./reveal.ts";
 import { MarkdownStore } from "./store.ts";
 
+/** Terminal-pane dispatches only: the origin capture is not a pane. */
+const dispatches = (f: { calls: { args: string[] }[] }) => f.calls.filter(({ args }) => args[1] !== "capture");
 const revealSaved = (
 	saved: Awaited<ReturnType<Parameters<typeof materializeAndReveal>[0]>>,
 	signal: AbortSignal,
 	runtime: RevealRuntime,
-) => materializeAndReveal(async () => saved, signal, { gui: true, runtime });
+	cwd?: string,
+) => materializeAndReveal(async () => saved, signal, { gui: true, runtime, ...(cwd && { cwd }) });
 const paneReceipt = { placement: "opaque receipt from the terminal-pane contract" };
 const paneOrigin = {
 	version: 1,
@@ -31,10 +38,10 @@ const paneOrigin = {
 };
 const created = JSON.stringify({ version: 1, outcome: "created", detail: "Created.", receipt: paneReceipt });
 /** The open request that a terminal-pane dispatch names as the reader's argument. */
-const dispatchedRequest = (options: { input?: string }) => JSON.parse(options.input ?? "null").argv[2] as string;
+const dispatchedRequest = (options: { input?: string }) => JSON.parse(options.input ?? "null").argv.at(-1) as string;
 
-async function fixture(build: unknown = { contract: 1, pane: 1, paneOpenRequest: 1 }) {
-	const root = await mkdtemp(join(tmpdir(), "markdown-reveal-"));
+async function fixture(build: unknown = { contract: 1, pane: PANE_MODE, paneOpenRequest: 1 }) {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "markdown-reveal-")));
 	const app = join(root, "client", "Reader.app");
 	const resources = join(app, "Contents", "Resources");
 	await mkdir(resources, { recursive: true });
@@ -99,7 +106,7 @@ test("the open request alone carries the terminal origin; another store identity
 				return { stdout: created };
 			},
 		};
-		const result = await revealSaved(f.saved, new AbortController().signal, runtime);
+		const result = await revealSaved(f.saved, new AbortController().signal, runtime, f.root);
 		assert.equal(result.state, "not-confirmed");
 		const envelope = JSON.parse(await readFile(request, "utf8"));
 		assert.deepEqual(envelope.launchOrigin, paneOrigin);
@@ -118,7 +125,7 @@ test("the open request alone carries the terminal origin; another store identity
 	}
 });
 test("default reveal dispatches one literal pinned request through the terminal-pane contract", async () => {
-	const f = await fixture({ contract: 1, pane: 1, paneOpenRequest: 1 });
+	const f = await fixture({ contract: 1, pane: PANE_MODE, paneOpenRequest: 1 });
 	try {
 		await f.store.update(f.saved.documentId, 1, {
 			title: "Saved",
@@ -140,8 +147,14 @@ test("default reveal dispatches one literal pinned request through the terminal-
 				assert.deepEqual(payload.origin, paneOrigin);
 				assert.equal(payload.version, 1);
 				assert.deepEqual(payload.placement, { side: "left", share: 0.5 });
-				requestPath = payload.argv[2];
-				assert.deepEqual(payload.argv, [join(f.app, "Contents", "MacOS", "MarkdownReader"), "--pane", requestPath]);
+				requestPath = payload.argv.at(-1);
+				assert.deepEqual(payload.argv, [
+					join(f.app, "Contents", "MacOS", "MarkdownReader"),
+					"--pane",
+					"--root",
+					f.root,
+					requestPath,
+				]);
 				const envelope = JSON.parse(await readFile(requestPath, "utf8"));
 				assert.equal(envelope.revision, 1);
 				assert.equal(envelope.digest, f.saved.digest);
@@ -151,7 +164,7 @@ test("default reveal dispatches one literal pinned request through the terminal-
 				return { stdout: JSON.stringify({ version: 1, outcome: "created", detail: "Created.", receipt: paneReceipt }) };
 			},
 		};
-		const outcome = await revealSaved(f.saved, new AbortController().signal, runtime);
+		const outcome = await revealSaved(f.saved, new AbortController().signal, runtime, f.root);
 		assert.equal(outcome.state, "accepted");
 		if (outcome.state === "accepted") assert.deepEqual(outcome.pane.receipt, paneReceipt);
 		assert.equal(calls.length, 2);
@@ -224,11 +237,156 @@ for (const capture of ["null", "failed"] as const)
 		}
 	});
 
-test("pane creation without native request consumption remains unconfirmed", async () => {
-	const f = await fixture({ contract: 1, pane: 1, paneOpenRequest: 1 });
+test("an operator command opens or activates a tab in the connected operator pane", async (t) => {
+	const f = await fixture();
+	t.after(f.cleanup);
+	const signal = new AbortController().signal;
+	const navigations: { handle: string; action: unknown }[] = [];
+	const operator = {
+		handle: "11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222",
+		origin: "operator" as const,
+		reportedAt: Date.now(),
+	};
+	const panes: OperatorPanes = {
+		list: () => [operator, { ...operator, handle: "agent-handle", origin: "agent" as const }] as never,
+		execute: async (handle: string, action) => {
+			navigations.push({ handle, action });
+			return {
+				status: "navigated" as const,
+				workspace: "workspace",
+				document: "document",
+				handle,
+				view: {
+					kind: "empty" as const,
+					title: "No open tabs",
+					mode: "reading" as const,
+					root: f.root,
+					dirty: false,
+					conflict: false,
+				},
+			};
+		},
+	};
+	const outcome = await materializeAndReveal(async () => f.saved, signal, {
+		gui: true,
+		runtime: f.runtime,
+		cwd: f.root,
+		panes: async () => panes,
+	});
+	assert.equal(outcome.state, "navigated");
+	assert.match(revealNotice(outcome), /confirmed the tab in your pane/u);
+	assert.deepEqual(
+		navigations.map(({ handle }) => handle),
+		[operator.handle],
+	);
+	assert.deepEqual(navigations[0]?.action, {
+		op: "navigate",
+		storeId: f.saved.storeId,
+		documentId: f.saved.documentId,
+		revision: 1,
+		digest: f.saved.digest,
+	});
+	// No pane was launched and no open request was written for a connected pane.
+	assert.deepEqual(dispatches(f), []);
+	assert.deepEqual(await readdir(join(f.store.root, "opens")).catch(() => []), []);
+
+	// A failed navigation keeps its own message and never falls back to a second pane.
+	const refusal = await materializeAndReveal(async () => f.saved, signal, {
+		gui: true,
+		runtime: f.runtime,
+		cwd: f.root,
+		panes: async () => ({
+			...panes,
+			execute: async () => ({ status: "busy" as const, message: "A navigation already awaits this pane." }),
+		}),
+	});
+	assert.equal(refusal.state, "pane-unavailable");
+	assert.match(revealNotice(refusal), /A navigation already awaits this pane/u);
+	assert.deepEqual(dispatches(f), []);
+});
+
+test("an operator files command navigates the connected pane instead of splitting one", async (t) => {
+	const f = await fixture({ contract: 1, pane: PANE_MODE, paneOpenRequest: 1, projectOpen: 1 });
+	t.after(f.cleanup);
+	const navigations: unknown[] = [];
+	const notice = await openProject(
+		{ root: f.root, view: "files", path: "src/a.ts", line: 2 },
+		new AbortController().signal,
+		{
+			runtime: f.runtime,
+			cwd: f.root,
+			panes: async (): Promise<OperatorPanes> => ({
+				list: () => [{ handle: "operator-handle", origin: "operator", reportedAt: 1 }] as never,
+				execute: async (_handle, action) => {
+					navigations.push(action);
+					return {
+						status: "navigated" as const,
+						handle: "operator-handle",
+						workspace: "w",
+						document: "d",
+						view: {
+							kind: "project" as const,
+							title: "files",
+							mode: "reading" as const,
+							root: f.root,
+							dirty: false,
+							conflict: false,
+							project: { root: f.root, view: "files" as const },
+						},
+					};
+				},
+			}),
+		},
+	);
+	assert.match(notice, /confirmed the files tab in your pane/u);
+	assert.deepEqual(navigations, [
+		{ op: "navigate", project: { root: f.root, view: "files", path: "src/a.ts", line: 2 } },
+	]);
+	assert.deepEqual(dispatches(f), []);
+});
+
+test("an operator library command focuses Explorer > Library in the connected pane without splitting another", async (t) => {
+	const f = await fixture();
+	t.after(f.cleanup);
+	const navigations: unknown[] = [];
+	const levels: string[] = [];
+	const notice = await openLibrary(new AbortController().signal, {
+		runtime: f.runtime,
+		cwd: f.root,
+		level: (level) => levels.push(level),
+		panes: async (): Promise<OperatorPanes> => ({
+			list: () => [{ handle: "operator-handle", origin: "operator", reportedAt: 1 }] as never,
+			execute: async (_handle, action) => {
+				navigations.push(action);
+				return {
+					status: "navigated" as const,
+					handle: "operator-handle",
+					workspace: "w",
+					document: "d",
+					view: {
+						kind: "empty" as const,
+						title: "No open tabs",
+						mode: "reading" as const,
+						root: f.root,
+						dirty: false,
+						conflict: false,
+					},
+				};
+			},
+		}),
+	});
+	assert.equal(notice, "The reader confirmed the Library in your pane.");
+	assert.deepEqual(levels, ["info"]);
+	assert.deepEqual(navigations, [{ op: "navigate", explorer: "library", root: f.root }]);
+	assert.deepEqual(dispatches(f), []);
+});
+
+test("pane creation without native request consumption remains unconfirmed, and pane mode 1 is refused", async () => {
+	const f = await fixture({ contract: 1, pane: PANE_MODE, paneOpenRequest: 1 });
 	try {
 		const runtime: RevealRuntime = {
 			...f.runtime,
+			acceptanceMs: 20,
 			run: async (_exe, args) => ({
 				stdout: JSON.stringify(
 					args[1] === "capture"
@@ -237,16 +395,24 @@ test("pane creation without native request consumption remains unconfirmed", asy
 				),
 			}),
 		};
-		const outcome = await revealSaved(f.saved, new AbortController().signal, runtime);
+		const outcome = await revealSaved(f.saved, new AbortController().signal, runtime, f.root);
 		assert.equal(outcome.state, "not-confirmed");
 		assert.match(revealNotice(outcome), /pane creation, but the reader did not confirm acceptance/u);
 	} finally {
 		await f.cleanup();
 	}
+	const old = await fixture({ contract: 1, pane: 1, paneOpenRequest: 1 });
+	try {
+		const outcome = await revealSaved(old.saved, new AbortController().signal, old.runtime, old.root);
+		assert.equal(outcome.state, "reveal-failed");
+		assert.match(revealNotice(outcome), /incompatible build/u);
+	} finally {
+		await old.cleanup();
+	}
 });
 
 test("missing pinned native capability refuses pane launch without an unpinned substitute", async () => {
-	const f = await fixture({ contract: 1, pane: 1, paneOpen: 1 });
+	const f = await fixture({ contract: 1, pane: PANE_MODE, paneOpen: 1 });
 	try {
 		const outcome = await revealSaved(f.saved, new AbortController().signal, f.runtime);
 		assert.equal(outcome.state, "reveal-failed");

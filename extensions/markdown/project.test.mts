@@ -88,10 +88,15 @@ test("only an app that declares project launches receives one", () => {
 		const resources = join(app, "Contents", "Resources");
 		mkdirSync(resources, { recursive: true });
 		const manifest = (fields: object) =>
-			writeFileSync(join(resources, "build.json"), JSON.stringify({ contract: 1, pane: 1, ...fields }));
+			writeFileSync(join(resources, "build.json"), JSON.stringify({ contract: 1, pane: 2, ...fields }));
 		manifest({});
 		const old = projectCommand(app, "/srv/store", ["--root", "/srv/code", "--view", "files"]);
 		assert.ok("showUnavailable" in old, "an older app is never sent --project");
+		manifest({ pane: 1, projectOpen: 1 });
+		assert.ok(
+			"showUnavailable" in projectCommand(app, "/srv/store", ["--root", "/srv/code", "--view", "files"]),
+			"pane mode 2 is required",
+		);
 		manifest({ projectOpen: 1 });
 		const command = projectCommand(app, "/srv/store", ["--root", "/srv/code", "--view", "files"], {
 			kind: "x",
@@ -115,23 +120,29 @@ test("only an app that declares project launches receives one", () => {
 	}
 });
 
-test("a project pane reports its resolved subject and answers a project navigation", () => {
-	const commit = "a".repeat(40);
-	const view = readLiveView({
+function viewOf(fields: Record<string, unknown>) {
+	return {
 		kind: "project",
 		title: "harness",
 		mode: "reading",
+		root: "/srv/code",
 		dirty: false,
 		conflict: false,
-		project: { root: "/srv/code", view: "changes", compare: { kind: "commit", rev: commit } },
-	});
+		project: { root: "/srv/code", view: "changes", compare: { kind: "commit", rev: "a".repeat(40) } },
+		...fields,
+	};
+}
+
+test("a project pane reports its resolved subject and answers a project navigation", () => {
+	const commit = "a".repeat(40);
+	const view = readLiveView(viewOf({}));
 	assert.deepEqual(view.project, { root: "/srv/code", view: "changes", compare: { kind: "commit", rev: commit } });
+	assert.deepEqual(view.root, "/srv/code");
 	assert.throws(() =>
-		readLiveView({
-			...view,
-			project: { root: "/srv/code", view: "changes", compare: { kind: "commit", rev: "HEAD" } },
-		}),
+		readLiveView(viewOf({ project: { root: "/srv/code", view: "changes", compare: { kind: "commit", rev: "HEAD" } } })),
 	);
+	assert.throws(() => readLiveView(viewOf({ root: "relative" })), /view.root/u);
+	assert.throws(() => readLiveView(viewOf({ filePath: "relative.md" })), /view.filePath/u);
 	const action = readLiveAction({
 		op: "navigate",
 		project: { root: "/srv/code", view: "files", path: "a.ts", line: 3 },
@@ -144,16 +155,185 @@ test("a project pane reports its resolved subject and answers a project navigati
 	};
 	const handle = `${binding.workspace}:${binding.document}`;
 	const result = readLiveResult(
-		{ status: "navigated", ...binding, handle, view: { ...view, project: { root: "/srv/code", view: "files" } } },
+		{ status: "navigated", ...binding, handle, view: viewOf({ project: { root: "/srv/code", view: "files" } }) },
 		action,
 	);
 	assert.equal(result.status, "navigated");
 	assert.throws(
 		() =>
 			readLiveResult(
-				{ status: "navigated", ...binding, handle, view: { ...view, project: { root: "/srv/other", view: "files" } } },
+				{ status: "navigated", ...binding, handle, view: viewOf({ project: { root: "/srv/other", view: "files" } }) },
 				action,
 			),
 		/project/u,
+	);
+});
+
+test("a file navigation must show that file at the requested root", () => {
+	const binding = {
+		workspace: "11111111-1111-4111-8111-111111111111",
+		document: "22222222-2222-4222-8222-222222222222",
+	};
+	const handle = `${binding.workspace}:${binding.document}`;
+	const action = readLiveAction({ op: "navigate", file: "/code/notes.md", root: "/code" });
+	assert.deepEqual(action, { op: "navigate", file: "/code/notes.md", root: "/code" });
+	assert.throws(() => readLiveAction({ op: "navigate", file: "notes.md", root: "/code" }), /file/u);
+	assert.throws(
+		() => readLiveAction({ op: "navigate", file: "/code/notes.md", root: "/code", revision: 1 }),
+		/revision/u,
+	);
+	const file = { kind: "local-file", title: "notes.md", mode: "reading", root: "/code", filePath: "/code/notes.md" };
+	const receipt = { status: "navigated", ...binding, handle, view: viewOf(file) };
+	assert.equal(readLiveResult(receipt, action).status, "navigated");
+	assert.throws(
+		() => readLiveResult({ ...receipt, view: viewOf({ ...file, filePath: "/code/other.md" }) }, action),
+		/filePath/u,
+	);
+	assert.throws(() => readLiveResult({ ...receipt, view: viewOf({ ...file, root: "/other" }) }, action), /view.root/u);
+	assert.throws(() => readLiveResult({ ...receipt, view: viewOf({ ...file, kind: "alpha" }) }, action), /kind/u);
+});
+
+test("a project show checks each of its four outcomes", () => {
+	const binding = {
+		workspace: "11111111-1111-4111-8111-111111111111",
+		document: "22222222-2222-4222-8222-222222222222",
+	};
+	const handle = `${binding.workspace}:${binding.document}`;
+	const check = (receipt: object, request: object) =>
+		readLiveResult(
+			{ status: "navigated", ...binding, handle, ...receipt },
+			readLiveAction({ op: "navigate", project: request }),
+		);
+	// Rule 2: a Markdown path without a line becomes a document tab.
+	const document = check(
+		{
+			view: viewOf({ kind: "local-file", title: "notes.md", filePath: "/srv/code/docs/notes.md", project: undefined }),
+		},
+		{ root: "/srv/code", view: "files", path: "docs/notes.md" },
+	);
+	assert.equal(document.status, "navigated");
+	assert.throws(() =>
+		check(
+			{ view: viewOf({ kind: "project", project: { root: "/srv/code", view: "files", path: "docs/notes.md" } }) },
+			{ root: "/srv/code", view: "files", path: "docs/notes.md" },
+		),
+	);
+	// Rule 3: any other path becomes a source tab at the requested root and view.
+	assert.equal(
+		check(
+			{ view: viewOf({ kind: "project", project: { root: "/srv/code", view: "files", path: "src/a.ts" } }) },
+			{
+				root: "/srv/code",
+				view: "files",
+				path: "src/a.ts",
+				line: 4,
+			},
+		).status,
+		"navigated",
+	);
+	// Rule 1: a comparison request becomes a comparison tab.
+	assert.equal(
+		check(
+			{
+				view: viewOf({
+					kind: "project",
+					project: { root: "/srv/code", view: "changes", compare: { kind: "uncommitted" } },
+				}),
+			},
+			{ root: "/srv/code", view: "changes", compare: "uncommitted" },
+		).status,
+		"navigated",
+	);
+	// Rule 4: re-rooting changes the Explorer only, whatever the active tab shows.
+	assert.equal(
+		check({ view: viewOf({ kind: "scratchpad", project: undefined }) }, { root: "/srv/code", view: "files" }).status,
+		"navigated",
+	);
+	assert.throws(
+		() =>
+			check(
+				{ view: viewOf({ root: "/other", kind: "empty", project: undefined }) },
+				{ root: "/srv/code", view: "files" },
+			),
+		/view.root/u,
+	);
+});
+
+test("an Explorer Library navigation checks the root, and views preserve tab preview and stored standing", () => {
+	const binding = {
+		workspace: "11111111-1111-4111-8111-111111111111",
+		document: "22222222-2222-4222-8222-222222222222",
+	};
+	const handle = `${binding.workspace}:${binding.document}`;
+	const action = readLiveAction({ op: "navigate", explorer: "library", root: "/srv/code" });
+	assert.deepEqual(action, { op: "navigate", explorer: "library", root: "/srv/code" });
+	assert.throws(() => readLiveAction({ op: "navigate", explorer: "files", root: "/srv/code" }), /library/u);
+	assert.throws(() => readLiveAction({ op: "navigate", explorer: "library", root: "relative" }), /root/u);
+	assert.throws(
+		() => readLiveAction({ op: "navigate", explorer: "library", root: "/srv/code", file: "/srv/code/notes.md" }),
+		/Library/u,
+	);
+	assert.equal(
+		readLiveResult(
+			{
+				status: "navigated",
+				...binding,
+				handle,
+				view: viewOf({ kind: "empty", title: "No open tabs", project: undefined }),
+			},
+			action,
+		).status,
+		"navigated",
+	);
+	assert.throws(
+		() =>
+			readLiveResult(
+				{
+					status: "navigated",
+					...binding,
+					handle,
+					view: viewOf({ kind: "empty", root: "/other", title: "No open tabs", project: undefined }),
+				},
+				action,
+			),
+		/view.root/u,
+	);
+	const stored = readLiveView({
+		kind: "published",
+		title: "Plan",
+		mode: "reading",
+		root: "/srv/code",
+		dirty: false,
+		conflict: false,
+		storeId: "a".repeat(32),
+		documentId: `md-${"b".repeat(20)}`,
+		revision: 1,
+		digest: `sha256:${"c".repeat(64)}`,
+		standing: "kept",
+		tabs: [{ handle, kind: "published", title: "Plan", active: true, dirty: false, preview: true }],
+	});
+	assert.equal(stored.standing, "kept");
+	assert.equal(stored.tabs?.[0]?.preview, true);
+	assert.throws(
+		() =>
+			readLiveView({
+				...stored,
+				tabs: [{ handle, kind: "published", title: "Plan", active: true, dirty: false }],
+			}),
+		/preview/u,
+	);
+	assert.throws(() => readLiveView({ ...stored, standing: "archived" }), /view\.standing/u);
+	assert.throws(
+		() =>
+			readLiveView({
+				kind: "scratchpad",
+				title: "Notes",
+				mode: "writing",
+				root: "/srv/code",
+				dirty: false,
+				conflict: false,
+				standing: "inbox",
+			}),
+		/view\.documentId/u,
 	);
 });

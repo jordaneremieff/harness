@@ -1,6 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type * as Durable from "@earendil-works/pi-durable";
 import { createNativeBriefTool } from "./brief-tool.ts";
+import { documentsFolderFor } from "./documents-folder.ts";
 import { nativeConnection, nativeConversationConnection, nativeLive } from "./live-host.ts";
 import { createNativeLiveTool, createNativeShow } from "./live-tool.ts";
 import { type NativeSource, readNative, recentNative } from "./native-responses.ts";
@@ -121,7 +122,7 @@ export function markdownContribution(source: string, bus: SettingsBus, stopFacto
 				return nativeConversationConnection(host, conversation);
 			};
 			const findBridge = (conversation: string) => live.bridges.find(conversation);
-			const showOptions = { store, app: settings.app, connection };
+			const showOptions = { store, app: settings.app, connection, cwd: host.cwd };
 			return host.durable.defineExtension({
 				name: "markdown",
 				tools: [
@@ -139,7 +140,9 @@ export function markdownContribution(source: string, bus: SettingsBus, stopFacto
 					createNativeReadTool(host.durable, { store }),
 					createNativeLiveTool(host.durable, findBridge, showOptions),
 				],
-				sections: [host.durable.section("markdown", () => NATIVE_PUBLISH_GUIDANCE)],
+				sections: [
+					host.durable.section("markdown", async () => NATIVE_PUBLISH_GUIDANCE(await documentsFolderFor(host.cwd))),
+				],
 			});
 		},
 	};

@@ -5,10 +5,11 @@ import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil
 import { createBriefTool } from "./brief-tool.ts";
 import { MARKDOWN_USAGE, markdownCompletions, markdownHelp } from "./commands.ts";
 import { toolDisplay } from "./display.ts";
+import { documentsFolderSync, installDocumentsFolder } from "./documents-folder.ts";
 import { markdownContribution } from "./durable.ts";
 import type { Frame } from "./frame.ts";
 import { ordinaryLive } from "./live-host.ts";
-import type { LiveConfig, LivePane } from "./live-protocol.ts";
+import type { LiveConfig } from "./live-protocol.ts";
 import { createLiveTool, createLocalShow } from "./live-tool.ts";
 import type { MarkdownOperations, MarkdownScope, MarkdownViewState } from "./operator-view.ts";
 import { paneInventory } from "./pane-state.ts";
@@ -16,7 +17,7 @@ import { coverageText, createPublishTool, fileSnapshotInput, referenceSummary } 
 import { createReadTool } from "./read.ts";
 import { checkReader, type UpdateReporter, updateNow } from "./reader-update.ts";
 import { type ResponseSnapshot, readOrdinary, recentOrdinary } from "./responses.ts";
-import type { RevealLevel } from "./reveal.ts";
+import type { OperatorPanes, RevealLevel } from "./reveal.ts";
 import { matchesKey, stripTerminalSequences, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { publishSettings, readSettings } from "./settings.ts";
 import { MarkdownStore } from "./store.ts";
@@ -54,11 +55,13 @@ export function ordinaryOperations(
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
 	used?: (document: { id: string; title: string }) => void,
-	findLive?: () => Promise<{ list(): LivePane[] } | undefined>,
+	findLive?: () => Promise<OperatorPanes | undefined>,
 ): MarkdownOperations {
 	const source = ctx.sessionManager;
 	const sessionId = source.getSessionId();
 	const root = localSettings().dir;
+	// Operator commands navigate the pane this conversation already shows; a file show resolves from cwd.
+	const route = { cwd: ctx.cwd, ...(findLive && { panes: findLive }) };
 	let cutoff = source.getLeafId();
 	const check = (signal: AbortSignal) => {
 		signal.throwIfAborted();
@@ -113,10 +116,11 @@ export function ordinaryOperations(
 			const live = await connection?.();
 			check(signal);
 			const result = await (response
-				? reveal.openResponse(response, signal, ctx.mode === "tui", live)
+				? reveal.openResponse(response, signal, ctx.mode === "tui", live, undefined, route)
 				: reveal.openStored(root, id ?? "", signal, {
 						gui: ctx.mode === "tui",
 						live,
+						...route,
 						...(row.kind === "document"
 							? { pin: { revision: row.document.revision, digest: row.document.digest } }
 							: {}),
@@ -133,7 +137,7 @@ export function ordinaryOperations(
 			check(signal);
 			const live = await connection?.();
 			check(signal);
-			const result = await reveal.openResponse(response, signal, ctx.mode === "tui", live, level);
+			const result = await reveal.openResponse(response, signal, ctx.mode === "tui", live, level, route);
 			check(signal);
 			return result;
 		},
@@ -145,7 +149,7 @@ export function ordinaryOperations(
 			check(signal);
 			const live = await connection?.();
 			check(signal);
-			return reveal.openScratchpad(signal, { live, level });
+			return reveal.openScratchpad(signal, { live, level, ...route });
 		},
 		edit: async (row, viewSignal, copy = false) => {
 			const signal = AbortSignal.any([viewSignal, lifecycle()]);
@@ -156,10 +160,11 @@ export function ordinaryOperations(
 			check(signal);
 			const live = await connection?.();
 			check(signal);
-			if (response) return reveal.openEditorResponse(response, signal, { live });
+			if (response) return reveal.openEditorResponse(response, signal, { live, ...route });
 			if (row.kind !== "document") throw new Error("Select a retained response or document.");
 			return reveal.openEditorStored(root, row.document.id, copy ? "copy" : "edit", signal, {
 				live,
+				...route,
 				pin: { revision: row.document.revision, digest: row.document.digest },
 				used,
 			});
@@ -269,6 +274,7 @@ async function openFile(
 	signal: AbortSignal,
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
+	route: { cwd: string; panes?: () => Promise<OperatorPanes | undefined> } = { cwd: ctx.cwd },
 ): Promise<string> {
 	if (!path) throw new Error(markdownHelp("file"));
 	const settings = localSettings();
@@ -299,7 +305,7 @@ async function openFile(
 				};
 			},
 			signal,
-			{ gui: ctx.mode === "tui", live },
+			{ gui: ctx.mode === "tui", live, ...route },
 		),
 		level,
 	);
@@ -313,13 +319,14 @@ async function readSelection(
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
 	used?: (document: { id: string; title: string }) => void,
+	route: { cwd: string; panes?: () => Promise<OperatorPanes | undefined> } = { cwd: ctx.cwd },
 ): Promise<string> {
 	if (!value) return operations.latest(signal);
 	if (value === "new") return operations.newScratchpad(signal);
-	if (value === "library") return openLibraryCommand(ctx, signal, connection, level);
+	if (value === "library") return openLibraryCommand(ctx, signal, connection, level, route);
 	if (value === "edit" || value === "copy" || value.startsWith("edit ") || value.startsWith("copy "))
-		return editSelection(value, ctx, signal, connection, level, used);
-	if (/^(files|changes)(\s|$)/u.test(value)) return openProjectCommand(value, ctx, signal, connection, level);
+		return editSelection(value, ctx, signal, connection, level, used, route);
+	if (/^(files|changes)(\s|$)/u.test(value)) return openProjectCommand(value, ctx, signal, connection, level, route);
 	if (value === "file" || value.startsWith("file "))
 		return openFile(
 			ctx,
@@ -330,6 +337,7 @@ async function readSelection(
 			signal,
 			connection,
 			level,
+			route,
 		);
 	if (!/^md-[0-9a-f]{1,20}$/u.test(value)) throw new Error(MARKDOWN_USAGE);
 	const reveal = await import("./reveal.ts");
@@ -340,6 +348,7 @@ async function readSelection(
 		gui: ctx.mode === "tui",
 		live,
 		level,
+		...route,
 		used,
 	});
 }
@@ -348,12 +357,13 @@ async function openLibraryCommand(
 	signal: AbortSignal,
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
+	route: { cwd: string; panes?: () => Promise<OperatorPanes | undefined> } = { cwd: ctx.cwd },
 ): Promise<string> {
 	if (ctx.mode !== "tui") throw new Error("The Library opens from the interactive terminal. No reader was opened.");
 	const reveal = await import("./reveal.ts");
 	const live = await connection?.();
 	signal.throwIfAborted();
-	return reveal.openLibrary(signal, { live, level });
+	return reveal.openLibrary(signal, { live, level, ...route });
 }
 async function openProjectCommand(
 	value: string,
@@ -361,6 +371,7 @@ async function openProjectCommand(
 	signal: AbortSignal,
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
+	route: { cwd: string; panes?: () => Promise<OperatorPanes | undefined> } = { cwd: ctx.cwd },
 ): Promise<string> {
 	if (ctx.mode !== "tui") throw new Error("Project views open from the interactive terminal. No reader was opened.");
 	const view = value.startsWith("files") ? "files" : "changes";
@@ -370,7 +381,7 @@ async function openProjectCommand(
 	const reveal = await import("./reveal.ts");
 	const live = await connection?.();
 	signal.throwIfAborted();
-	return reveal.openProject(subject, signal, { live, level });
+	return reveal.openProject(subject, signal, { live, level, ...route });
 }
 async function editSelection(
 	value: string,
@@ -379,6 +390,7 @@ async function editSelection(
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
 	used?: (document: { id: string; title: string }) => void,
+	route: { cwd: string; panes?: () => Promise<OperatorPanes | undefined> } = { cwd: ctx.cwd },
 ): Promise<string> {
 	if (ctx.mode !== "tui")
 		throw new Error("Use the Markdown operator view or native app to edit. No editor was opened.");
@@ -393,12 +405,13 @@ async function editSelection(
 			.trim()
 			.replace(/^"(.*)"$/u, "$1");
 		if (!path) throw new Error(markdownHelp("edit"));
-		return reveal.openEditorFile(resolve(ctx.cwd, expandHome(path)), signal, { live, level });
+		return reveal.openEditorFile(resolve(ctx.cwd, expandHome(path)), signal, { live, level, ...route });
 	}
 	if (!/^md-[0-9a-f]{3,20}$/u.test(selected)) throw new Error(markdownHelp(copy ? "copy" : "edit"));
 	return reveal.openEditorStored(localSettings().dir, selected, copy ? "copy" : "edit", signal, {
 		live,
 		level,
+		...route,
 		used,
 	});
 }
@@ -496,7 +509,11 @@ export default function markdown(pi: ExtensionAPI): void {
 			await browse(scope, ctx, operations, signal);
 			return;
 		}
-		const result = await readSelection(value, ctx, signal, operations, connection, observe, used);
+		const route = {
+			cwd: ctx.cwd,
+			...(ctx.mode === "tui" && { panes: () => live.find(ctx) }),
+		};
+		const result = await readSelection(value, ctx, signal, operations, connection, observe, used, route);
 		if (!signal.aborted) notice(ctx, result, level);
 	};
 	const action = async (args: string, ctx: ExtensionContext, directLatest = false) => {
@@ -530,6 +547,7 @@ export default function markdown(pi: ExtensionAPI): void {
 		description: "Read the latest assistant response in Markdown",
 		handler: (ctx) => action("", ctx, true),
 	});
+	installDocumentsFolder(pi);
 	const agentDir = getAgentDir();
 	const snapshot = readSettings({ agentDir });
 	const { dir, app, agentPane } = snapshot.values;
@@ -559,6 +577,8 @@ export default function markdown(pi: ExtensionAPI): void {
 			panes: async (ctx) => paneInventory(await live.find(ctx)),
 			show: createLocalShow(live.find, showOptions),
 			pane: agentPane,
+			// Tools register while the extension loads, in the directory the session starts in.
+			documentsFolder: documentsFolderSync(process.cwd()),
 			workReference,
 		}),
 	);

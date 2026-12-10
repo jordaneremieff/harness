@@ -5,18 +5,19 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { readSettings } from "./settings.ts";
-import { type LiveConfig, PANE_PROTOCOL } from "./live-protocol.ts";
+import { type LiveAction, type LiveConfig, type LivePane, type LiveResult, PANE_PROTOCOL } from "./live-protocol.ts";
 import { liveArguments } from "./live-launch.ts";
 import { MarkdownStore, type StoredDocument } from "./store.ts";
 import { responseSnapshotWrite, type ResponseSnapshot } from "./responses.ts";
 import {
 	editorCommand,
-	libraryCommand,
+	type EditorOpenIntent,
+	PANE_MODE,
+	paneCommand,
 	paneRequestCommand,
 	projectCommand,
-	type EditorOpenIntent,
 } from "./pane-command.ts";
-import { type ProjectSubject, projectArguments } from "./project.ts";
+import { compareWord, defaultProjectRoot, type ProjectSubject, projectArguments } from "./project.ts";
 const PACKAGE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BUILD_REMEDY = "Run node extensions/markdown/native/build.mts with this client's Markdown app setting.";
 /** The reader opens only in a Rex pane; without the invoking Rex terminal it refuses before it writes anything. */
@@ -53,6 +54,7 @@ type RevealOutcome = SavedDocument &
 	(
 		| { state: "saved" }
 		| { state: "accepted" | "not-confirmed"; request: string; pane: PaneDispatch }
+		| { state: "navigated"; handle: string }
 		| { state: "pane-unavailable" | "pane-uncertain"; request?: string; pane: PaneDispatch }
 		| {
 				state: "reveal-failed";
@@ -60,6 +62,32 @@ type RevealOutcome = SavedDocument &
 				remedy: string;
 		  }
 	);
+/** The panes of the live bridge this conversation owns, as far as this module uses them. */
+export interface OperatorPanes {
+	list(): LivePane[];
+	execute(handle: string, action: LiveAction, signal?: AbortSignal): Promise<LiveResult>;
+}
+export type PaneRoute = () => Promise<OperatorPanes | undefined>;
+/**
+ * The connected operator pane of this conversation. An operator command acts on the pane the
+ * person already shows, and only a conversation without one receives a new pane instead.
+ */
+async function operatorPane(route?: PaneRoute): Promise<{ panes: OperatorPanes; handle: string } | undefined> {
+	const panes = await route?.();
+	const operator = panes?.list().filter((pane) => pane.origin === "operator") ?? [];
+	const selected = [...operator].sort((a, b) => b.reportedAt - a.reportedAt)[0];
+	return panes && selected ? { panes, handle: selected.handle } : undefined;
+}
+/** A failed navigation keeps its own message: an operator command never falls back to a second pane. */
+function navigatedOutcome(saved: SavedDocument, result: LiveResult): RevealOutcome {
+	if (result.status === "navigated") return { ...saved, state: "navigated", handle: result.handle };
+	const detail = ("message" in result ? result.message : "The pane did not confirm the tab.").slice(0, 256);
+	return {
+		...saved,
+		state: result.status === "uncertain" ? "pane-uncertain" : "pane-unavailable",
+		pane: { version: 1, outcome: "unavailable", detail },
+	};
+}
 /** Only tests replace the process runner; callers never supply an executable. */
 export interface RevealRuntime {
 	acceptanceMs?: number;
@@ -205,7 +233,7 @@ export async function saveResponse(response: ResponseSnapshot, root: string): Pr
 export async function materializeAndReveal(
 	save: () => Promise<SavedDocument>,
 	signal: AbortSignal,
-	options: { gui: boolean; runtime?: RevealRuntime; live?: LiveConfig },
+	options: { gui: boolean; runtime?: RevealRuntime; live?: LiveConfig; panes?: PaneRoute; cwd?: string },
 ): Promise<RevealOutcome> {
 	signal.throwIfAborted();
 	const processRuntime = options.runtime ?? runtime;
@@ -213,7 +241,7 @@ export async function materializeAndReveal(
 	const [saved, launchOrigin] = await Promise.all([save(), origin]);
 	signal.throwIfAborted();
 	if (!options.gui) return { ...saved, state: "saved" };
-	return revealWithOrigin(saved, signal, processRuntime, launchOrigin, options.live);
+	return revealWithOrigin(saved, signal, processRuntime, launchOrigin, options);
 }
 async function appStatus(app: string, live = false): Promise<"app-missing" | "app-incompatible" | undefined> {
 	try {
@@ -224,7 +252,7 @@ async function appStatus(app: string, live = false): Promise<"app-missing" | "ap
 		if (typeof build !== "object" || build === null || !("contract" in build) || build.contract !== 1)
 			return "app-incompatible";
 		if (live && (!("paneProtocol" in build) || build.paneProtocol !== PANE_PROTOCOL)) return "app-incompatible";
-		if (!("pane" in build) || build.pane !== 1 || !("paneOpenRequest" in build) || build.paneOpenRequest !== 1)
+		if (!("pane" in build) || build.pane !== PANE_MODE || !("paneOpenRequest" in build) || build.paneOpenRequest !== 1)
 			return "app-incompatible";
 		return undefined;
 	} catch (error) {
@@ -233,6 +261,7 @@ async function appStatus(app: string, live = false): Promise<"app-missing" | "ap
 }
 async function dispatchPane(
 	app: string,
+	root: string,
 	request: string,
 	origin: LaunchOrigin | null,
 	signal: AbortSignal,
@@ -240,7 +269,7 @@ async function dispatchPane(
 	live: LiveConfig | undefined,
 	target: StoredTarget,
 ): Promise<PaneDispatch> {
-	const command = paneRequestCommand(app, request);
+	const command = paneRequestCommand(app, root, request);
 	if ("showUnavailable" in command) return { version: 1, outcome: "unavailable", detail: command.showUnavailable };
 	return launchPane(command.show, origin, signal, processRuntime, live, target);
 }
@@ -341,14 +370,13 @@ async function revealWithOrigin(
 	signal: AbortSignal,
 	processRuntime: RevealRuntime,
 	launchOrigin: LaunchOrigin | null,
-	live?: LiveConfig,
+	options: { live?: LiveConfig; panes?: PaneRoute; cwd?: string },
 ): Promise<RevealOutcome> {
 	signal.throwIfAborted();
 	const app = readSettings({ agentDir: getAgentDir() }).values.app;
-	const status = await appStatus(app, live !== undefined);
+	const status = await appStatus(app, options.live !== undefined);
 	signal.throwIfAborted();
 	if (status) return { ...saved, state: "reveal-failed", reason: status, remedy: BUILD_REMEDY };
-	if (!launchOrigin) return { ...saved, state: "pane-unavailable", pane: outsideRex() };
 	const identity = await storeIdentity(saved.root);
 	signal.throwIfAborted();
 	if (identity !== saved.storeId) throw new Error("The local store identity changed. No document was opened.");
@@ -357,34 +385,72 @@ async function revealWithOrigin(
 	signal.throwIfAborted();
 	if (exact.revision.digest !== saved.digest)
 		throw new Error("The saved revision digest changed. No document was opened.");
+	// The person's own pane already shows tabs: the command opens or activates one there.
+	const connected = await operatorPane(options.panes);
+	if (connected) {
+		const result = await connected.panes.execute(
+			connected.handle,
+			{
+				op: "navigate",
+				storeId: saved.storeId,
+				documentId: saved.documentId,
+				revision: saved.revision,
+				digest: saved.digest,
+			},
+			signal,
+		);
+		return navigatedOutcome(saved, result);
+	}
+	if (!launchOrigin) return { ...saved, state: "pane-unavailable", pane: outsideRex() };
+	const root = await defaultProjectRoot(options.cwd ?? process.cwd(), signal);
+	signal.throwIfAborted();
 	const request = await store.writeOpenRequest(saved.documentId, saved.revision, launchOrigin);
-	const pane = await dispatchPane(app, request, launchOrigin, signal, processRuntime, live, storedTarget(saved));
+	const pane = await dispatchPane(
+		app,
+		root,
+		request,
+		launchOrigin,
+		signal,
+		processRuntime,
+		options.live,
+		storedTarget(saved),
+	);
 	if (pane.outcome !== "created")
 		return { ...saved, state: pane.outcome === "uncertain" ? "pane-uncertain" : "pane-unavailable", request, pane };
 	if (signal.aborted) return { ...saved, state: "pane-uncertain", request, pane };
 	return acceptanceOutcome(saved, request, signal, processRuntime, pane);
 }
+export type RevealOptions = {
+	runtime?: RevealRuntime;
+	live?: LiveConfig;
+	level?: (level: RevealLevel) => void;
+	/** The live bridge that owns this conversation's operator pane. */
+	panes?: PaneRoute;
+	/** The session directory: the Explorer root comes from it. */
+	cwd?: string;
+};
 export async function openResponse(
 	response: ResponseSnapshot,
 	signal: AbortSignal,
 	gui = true,
 	live?: LiveConfig,
 	level?: (level: RevealLevel) => void,
+	options: Pick<RevealOptions, "panes" | "cwd"> = {},
 ): Promise<string> {
 	const root = readSettings({ agentDir: getAgentDir() }).values.dir;
-	return revealNotice(await materializeAndReveal(() => saveResponse(response, root), signal, { gui, live }), level);
+	return revealNotice(
+		await materializeAndReveal(() => saveResponse(response, root), signal, { gui, live, ...options }),
+		level,
+	);
 }
 export async function openStored(
 	root: string,
 	id: string,
 	signal: AbortSignal,
-	options: {
+	options: RevealOptions & {
 		gui: boolean;
-		runtime?: RevealRuntime;
 		storeId?: string;
 		pin?: PinnedRevision;
-		live?: LiveConfig;
-		level?: (level: RevealLevel) => void;
 		/** Reports the stored document that this open showed or selected. */
 		used?: (document: { id: string; title: string }) => void;
 	},
@@ -399,11 +465,7 @@ export async function openStored(
 	return revealNotice(outcome, options.level);
 }
 export type RevealLevel = "info" | "warning" | "error";
-type EditorRevealOptions = {
-	runtime?: RevealRuntime;
-	live?: LiveConfig;
-	level?: (level: RevealLevel) => void;
-};
+type EditorRevealOptions = RevealOptions;
 async function launchEditorPane(
 	argv: string[],
 	origin: LaunchOrigin | null,
@@ -435,9 +497,12 @@ async function revealEditor(
 		signal.throwIfAborted();
 		if (status) throw new Error(`The installed app cannot connect to the invoking conversation. ${BUILD_REMEDY}`);
 	}
+	const explorer = await defaultProjectRoot(options.cwd ?? process.cwd(), signal);
+	signal.throwIfAborted();
 	const command = editorCommand(
 		app,
 		root,
+		explorer,
 		intent,
 		input,
 		intent === "scratchpad" || intent === "file" ? origin : undefined,
@@ -472,7 +537,39 @@ async function editorLaunchNotice(
 		notice: "Rex created the editor pane. Editor focus and readiness are not yet confirmed.",
 	};
 }
-/** Shows a folder's files or changes in the reader, in a pane beside the session. */
+/** The connected pane opens or activates the tab for the project, and no second pane is opened. */
+async function navigateProject(
+	connected: { panes: OperatorPanes; handle: string },
+	subject: ProjectSubject,
+	what: string,
+	signal: AbortSignal,
+	level?: (level: RevealLevel) => void,
+): Promise<string> {
+	const result = await connected.panes.execute(
+		connected.handle,
+		{
+			op: "navigate",
+			project: {
+				root: subject.root,
+				view: subject.view,
+				...(subject.path !== undefined && { path: subject.path }),
+				...(subject.line !== undefined && { line: subject.line }),
+				...(subject.compare && { compare: compareWord(subject.compare) }),
+			},
+		},
+		signal,
+	);
+	if (result.status === "navigated") {
+		level?.("info");
+		return `The reader confirmed the ${what} tab in your pane.`;
+	}
+	level?.("warning");
+	return `${"message" in result ? result.message : "The pane did not confirm the tab."} No other pane was opened.`;
+}
+/**
+ * Shows a folder's files or changes in the reader: the person's connected pane opens or activates a
+ * tab for it, and a conversation without one receives a pane in a split beside the session.
+ */
 export async function openProject(
 	subject: ProjectSubject,
 	signal: AbortSignal,
@@ -483,11 +580,13 @@ export async function openProject(
 	const settings = readSettings({ agentDir: getAgentDir() }).values;
 	if (options.live && (await appStatus(settings.app, true)))
 		throw new Error(`The installed app cannot connect to the invoking conversation. ${BUILD_REMEDY}`);
+	const what = subject.view === "changes" ? "changes" : "files";
+	const connected = await operatorPane(options.panes);
+	if (connected) return await navigateProject(connected, subject, what, signal, options.level);
 	const origin = await captureOrigin(signal, processRuntime);
 	if (!origin) return outsideRexNotice(options.level);
 	const command = projectCommand(settings.app, settings.dir, projectArguments(subject), origin);
 	if ("showUnavailable" in command) throw new Error(command.showUnavailable);
-	const what = subject.view === "changes" ? "changes" : "files";
 	const notice = await launchEditorPane(command.show, origin, signal, processRuntime, options.live);
 	if (notice) {
 		options.level?.("warning");
@@ -495,16 +594,37 @@ export async function openProject(
 	}
 	return `Rex created a reader pane for the project ${what}. Readiness is not yet confirmed.`;
 }
-/** Shows the store's Library in a pane beside the session. */
+/**
+ * Shows the Library section of the Explorer: the person's connected pane opens and focuses it in
+ * place, and a conversation without one receives a reader pane on Library in a split beside the session.
+ */
 export async function openLibrary(signal: AbortSignal, options: EditorRevealOptions = {}): Promise<string> {
 	const processRuntime = options.runtime ?? runtime;
 	signal.throwIfAborted();
 	const settings = readSettings({ agentDir: getAgentDir() }).values;
 	if (options.live && (await appStatus(settings.app, true)))
 		throw new Error(`The installed app cannot connect to the invoking conversation. ${BUILD_REMEDY}`);
+	const connected = await operatorPane(options.panes);
+	if (connected) {
+		const root = await defaultProjectRoot(options.cwd ?? process.cwd(), signal);
+		signal.throwIfAborted();
+		const result = await connected.panes.execute(
+			connected.handle,
+			{ op: "navigate", explorer: "library", root },
+			signal,
+		);
+		if (result.status === "navigated") {
+			options.level?.("info");
+			return "The reader confirmed the Library in your pane.";
+		}
+		options.level?.("warning");
+		return `${"message" in result ? result.message : "The pane did not confirm the Library."} No other pane was opened.`;
+	}
 	const origin = await captureOrigin(signal, processRuntime);
 	if (!origin) return outsideRexNotice(options.level);
-	const command = libraryCommand(settings.app, settings.dir, origin);
+	const root = await defaultProjectRoot(options.cwd ?? process.cwd(), signal);
+	signal.throwIfAborted();
+	const command = paneCommand(settings.app, settings.dir, root, { explorer: "library" });
 	if ("showUnavailable" in command) throw new Error(command.showUnavailable);
 	const notice = await launchEditorPane(command.show, origin, signal, processRuntime, options.live);
 	if (notice) {
@@ -587,7 +707,9 @@ export async function openEditorResponse(
 	return (await openEditorSelection(() => saveResponse(response, root), "copy", signal, options)).notice;
 }
 export function revealNotice(outcome: RevealOutcome, level?: (level: RevealLevel) => void): string {
-	level?.(outcome.state === "saved" || outcome.state === "accepted" ? "info" : "warning");
+	level?.(
+		outcome.state === "saved" || outcome.state === "accepted" || outcome.state === "navigated" ? "info" : "warning",
+	);
 	const identity = `${outcome.documentId} revision ${outcome.revision}`;
 	const saved = outcome.newlySaved ? `Saved ${identity}.` : `Selected ${identity}.`;
 	if (outcome.state === "saved") return `${saved} No window was opened.`;
@@ -598,9 +720,11 @@ export function revealNotice(outcome: RevealOutcome, level?: (level: RevealLevel
 		}[outcome.reason];
 		return `${saved} ${reason}. ${outcome.remedy}`;
 	}
+	if (outcome.state === "navigated") return `${saved} The reader confirmed the tab in your pane.`;
 	if (outcome.state === "pane-unavailable") return `${saved} ${outcome.pane.detail}`;
 	if (outcome.state === "pane-uncertain")
 		return `${saved} Pane creation is unconfirmed. Do not retry automatically or close an unconfirmed pane.`;
 	if (outcome.state === "accepted") return `Markdown Reader accepted ${identity}.`;
+
 	return `${saved} Rex confirmed pane creation, but the reader did not confirm acceptance within 5 seconds. Do not retry automatically.`;
 }

@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { LaunchLedger } from "./launch-ledger.ts";
 import { liveArguments, withLiveShow } from "./live-launch.ts";
 import { LiveBridge } from "./live-bridge.ts";
+import { EDITOR_OPEN, PANE_MODE } from "./pane-command.ts";
 import { PANE_PROTOCOL, type LiveConfig } from "./live-protocol.ts";
 import { materializeAndReveal, openScratchpad, selectStored, type RevealRuntime } from "./reveal.ts";
 import { MarkdownStore } from "./store.ts";
@@ -45,7 +46,7 @@ async function fixture(t: TestContext) {
 	const build = async (live?: number, paneProtocol?: number) =>
 		writeFile(
 			join(resources, "build.json"),
-			JSON.stringify({ contract: 1, pane: 1, paneOpenRequest: 1, editorOpen: 1, live, paneProtocol }),
+			JSON.stringify({ contract: 1, pane: PANE_MODE, paneOpenRequest: 1, editorOpen: EDITOR_OPEN, live, paneProtocol }),
 		);
 	await build(undefined, PANE_PROTOCOL);
 	return { root, app, store, build };
@@ -120,6 +121,7 @@ test("a serialised launch route creates a private offer, reports reader startup,
 			kind: "published",
 			title: "Test",
 			mode: "reading",
+			root: "/srv/code",
 			dirty: false,
 			conflict: false,
 			storeId: "a".repeat(32),
@@ -132,7 +134,7 @@ test("a serialised launch route creates a private offer, reports reader startup,
 	assert.equal(
 		await post(live, "/connect", {
 			...binding,
-			view: { kind: "loading", title: "Opening", mode: "reading", dirty: false, conflict: false },
+			view: { kind: "loading", title: "Opening", mode: "reading", root: "/srv/code", dirty: false, conflict: false },
 		}),
 		422,
 	);
@@ -144,12 +146,15 @@ test("a serialised launch route creates a private offer, reports reader startup,
 	assert.equal(host.list()[0]?.origin, "agent");
 	assert.notEqual(await post(live, "/connect", { ...binding, workspace: randomUUID() }), 200);
 
-	const follow = await withLiveShow({ show: ["reader"], documentId }, f.app, route, undefined, true);
-	assert.ok(follow.show);
-	const fresh = { ...binding, workspace: randomUUID(), launchId: await consume(follow.show, live) };
-	assert.equal(await post(live, "/starting", fresh), 200);
-	assert.equal(await post(live, "/connect", fresh), 422, "an unpinned published start follows latest");
-	assert.equal(await post(live, "/connect", { ...fresh, view: { ...fresh.view, revision: 3, follows: true } }), 200);
+	// One agent pane per conversation: a further agent launch is refused while this one is connected.
+	const follow: { show?: string[]; showUnavailable?: string } = await withLiveShow(
+		{ show: ["reader"], documentId },
+		f.app,
+		route,
+	);
+	assert.equal(follow.show, undefined);
+	assert.match(follow.showUnavailable ?? "", /already open|refused/u);
+	assert.equal(host.list().length, 1, "the connected agent pane stays the only one");
 });
 test("a reader reports a bounded boot failure without ever binding a view", { timeout: 10000 }, async (t) => {
 	const f = await fixture(t);

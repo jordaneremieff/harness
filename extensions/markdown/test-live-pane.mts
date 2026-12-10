@@ -63,7 +63,7 @@ export async function connectTestPane(
 		pid: launch.pid,
 		launchId: launch.launchId,
 		serial: next,
-		view: { kind: "scratchpad", title: "Test pane", mode: "writing", dirty: false, conflict: false },
+		view: { kind: "scratchpad", title: "Test pane", mode: "writing", root: "/srv/code", dirty: false, conflict: false },
 		...fields,
 	});
 }

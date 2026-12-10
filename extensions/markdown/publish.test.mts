@@ -1217,6 +1217,7 @@ function reader(storeId: string, documentId: string, mode: "writing" | "reading"
 			kind: "published",
 			title: "Draft",
 			mode,
+			root: "/srv/code",
 			storeId,
 			documentId,
 			revision: 1,
@@ -1674,3 +1675,30 @@ test("publish with show leaves a pane that already reported the saved revision a
 		assert.equal(outcome.shown, undefined);
 		assert.match(result.content[0]?.type === "text" ? result.content[0].text : "", /It reported the saved revision\./u);
 	}));
+
+test("the publish guidance names the documents folder at runtime and its ignore file", async () => {
+	const { documentsGuidance, NATIVE_PUBLISH_GUIDANCE, publishGuideline } = await import("./publish.ts");
+	const folder = "/srv/code/.pi/markdown";
+	const documents = documentsGuidance(folder);
+	assert.match(documents, /working Markdown documents about the repository's work/u);
+	assert.match(documents, /plain files with descriptive kebab-case names, revised in place/u);
+	assert.match(documents, /markdown_live op show and file/u);
+	assert.match(documents, /Explorer > Library > Repository/u);
+	assert.match(documents, /stored revision history or a standing, goes through markdown_publish/u);
+	assert.match(documents, /Inbox/u);
+	assert.ok(documents.includes(folder));
+	const native = NATIVE_PUBLISH_GUIDANCE(folder);
+	assert.ok(native.includes(folder));
+	assert.match(native, /first create its \.gitignore file, containing only \*/u);
+	assert.doesNotMatch(native, /For a new pane|newPane/u);
+	assert.match(native, /When you have no reader pane yet, open one as a split on the left of the inherited pane/u);
+	const split = publishGuideline("split", folder);
+	assert.match(split, /one pane holds every document you show/u);
+	assert.match(split, /When you have no reader pane yet, open one as a split on the left of your pane/u);
+	assert.ok(split.includes(folder));
+	assert.doesNotMatch(split, /newPane|For a new pane/u);
+	// Without a resolved repository, the guidance names the folder relative to it and no absolute path.
+	const unresolved = publishGuideline("float");
+	assert.match(unresolved, /the repository's \.pi\/markdown\/ folder/u);
+	assert.doesNotMatch(unresolved, /\/srv\/|newPane|For a new pane/u);
+});
