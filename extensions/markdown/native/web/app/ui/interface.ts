@@ -22,6 +22,8 @@
 			closeTopLayer,
 			standing,
 			toggleExplorer,
+			keepLibrary,
+			trashLibrary,
 		} = parts;
 		// The history of the document, or the history of a focused text field of the page.
 		function historyStep(kind: "undo" | "redo", whole: boolean) {
@@ -63,8 +65,12 @@
 				// Without an argument the command passes between Read and Source.
 				showSource: () => sourceUI.toggle(typeof args.shown === "boolean" ? args.shown : undefined),
 				save: () => void sourceUI.save(),
-				keep: () => standing.keep(),
-				trash: () => standing.trash(),
+				keep: () => {
+					if (!keepLibrary?.()) standing.keep();
+				},
+				trash: () => {
+					if (!trashLibrary?.()) standing.trash();
+				},
 				inspectImage: view("image"),
 				imageZoom: () => views.imageZoom(String(args.mode ?? "fit")),
 				back: () => navigation.back(),
@@ -327,6 +333,16 @@
 			closeTopLayer,
 			standing: standingUI,
 			toggleExplorer: () => explorer.toggle(),
+			keepLibrary: () => {
+				if (!explorer.library.hasFocus()) return false;
+				explorer.library.keepSelected();
+				return true;
+			},
+			trashLibrary: () => {
+				if (document.activeElement?.id !== "library-list") return false;
+				explorer.library.trashSelected();
+				return true;
+			},
 		});
 		context.command = command;
 		context.reveal = (node) => codeViews.reveal(node);
@@ -825,9 +841,14 @@
 				),
 			);
 		}
+		let activeTab: PaneTabPayload | undefined;
+		context.promotePreview = () => {
+			if (activeTab?.preview) void hostCommand("tabKeep", { id: activeTab.id });
+		};
 		off.push(
 			host.on("pane", (value) => {
 				const pane = value as unknown as PaneMessage;
+				activeTab = pane.tabs.find((tab) => tab.active);
 				tabs?.update(pane.tabs, pane.explorerAvailable);
 			}),
 			host.on("empty", showEmpty),

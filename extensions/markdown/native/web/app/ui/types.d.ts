@@ -336,6 +336,8 @@ declare global {
 		source: ReaderSourceEditor;
 		/** The standing of the shown document in the Library, and Keep and Move to Trash. */
 		standing?: ReaderStandingUI;
+		/** Turns the active preview tab into an ordinary tab when an action originates in the document view. */
+		promotePreview?(): void;
 	}
 	interface ReaderStandingUI {
 		/** The standing of the shown stored document, or null for a draft or a local file. */
@@ -366,6 +368,8 @@ declare global {
 		closeTopLayer(): boolean;
 		standing: ReaderStandingUI;
 		toggleExplorer?(): void;
+		keepLibrary?(): boolean;
+		trashLibrary?(): boolean;
 	};
 	interface ReaderLocationUI {
 		/** True when the shown document reports its place. */

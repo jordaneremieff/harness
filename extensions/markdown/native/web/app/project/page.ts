@@ -466,6 +466,16 @@
 				selectAll,
 				findNext: () => step(1),
 				findPrevious: () => step(-1),
+				keep: () => {
+					if (explorer.library.hasFocus()) explorer.library.keepSelected();
+				},
+				trash: () => {
+					if (document.activeElement?.id === "library-list") explorer.library.trashSelected();
+				},
+				open: () => {
+					explorer.focus("library");
+					explorer.focusFilter();
+				},
 				escape: escapeKey,
 			};
 			actions[name]?.();

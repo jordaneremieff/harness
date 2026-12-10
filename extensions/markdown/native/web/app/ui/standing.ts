@@ -71,6 +71,7 @@
 				if (!next) return;
 				meta.standing = next;
 				show(next);
+				ctx.promotePreview?.();
 				ctx.toast(done[action], action === "trash" ? { label: "Undo", run: () => void set("restore") } : undefined);
 			} finally {
 				busy = false;
