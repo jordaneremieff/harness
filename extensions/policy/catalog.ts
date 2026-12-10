@@ -5,10 +5,10 @@ import { RULES } from "./shell-rules.ts";
 
 /** Conservative intervention bounds, not estimates of an optimal workload. */
 export const DEFAULT_LIMITS = {
-	errorCount: 2,
+	errorCount: 3,
 	errorWindowMs: 30_000,
 	periodMs: 300_000,
-	outputBytes: 196_608,
+	outputBytes: 524_288,
 	outputEvents: 16,
 } as const;
 
@@ -16,7 +16,7 @@ const OUTPUT_GUIDANCE =
 	"Recent executed tool results contain substantial text. Volume alone does not imply excess. Keep required complete reads; narrow optional reads and skip rereads that add no evidence.";
 
 const RECOVERY_GUIDANCE =
-	"Two consecutive completed tool executions failed within 30 seconds. Check the actual failed assumption or tool contract before retrying. If you verify a repeatable recovery, consider a narrow policy_propose draft.";
+	"Three consecutive completed tool executions failed within 30 seconds. Check the actual failed assumption or tool contract before retrying.";
 
 function row(definition: Omit<PackageDefinitionRow, "revision">): PackageDefinitionRow {
 	return { ...definition, revision: packageRowRevision(definition) };

@@ -1106,7 +1106,7 @@ test("distinct tool tasks with one provider call id each receive their own resul
 	}
 });
 
-test("native completion guidance observes the second completed error", async (t) => {
+test("native completion guidance observes the third completed error", async (t) => {
 	const records: PolicyRecord[] = [];
 	const fixture = await openFixture({
 		mode: "annotate",
@@ -1126,7 +1126,7 @@ test("native completion guidance observes the second completed error", async (t)
 		}),
 	});
 	t.after(fixture.close);
-	for (const id of ["error-one", "error-two"]) {
+	for (const id of ["error-one", "error-two", "error-three"]) {
 		await submit(
 			fixture,
 			[
@@ -1141,7 +1141,7 @@ test("native completion guidance observes the second completed error", async (t)
 		records
 			.filter((record) => record.tool === "sample_error")
 			.map((record) => record.classes.includes("recovery.repeated-errors")),
-		[false, true],
+		[false, false, true],
 	);
 });
 

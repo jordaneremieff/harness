@@ -260,9 +260,9 @@ back the rule and verify the intended effect in the effective mode.
 | --- | --- |
 | `routing.*`, `form.*`, `bounds.*` | Guide tool choice, command form and scope; deny selected costly traversal and uncapped search forms before execution. Reader guidance requires an active `read` tool. These rules do not guarantee command bounds or set deadlines. |
 | `arguments.schema` | Deny known-invalid final arguments. Unavailable validation does not trigger the rule. |
-| `recovery.repeated-errors` | Retain guidance after two consecutive execution errors within 30 seconds. Success resets the streak; denials and unexecuted calls do not count. |
+| `recovery.repeated-errors` | Retain guidance after three consecutive execution errors within 30 seconds. Success resets the streak; denials and unexecuted calls do not count. |
 | `recovery.pillars-application` | Guide after a successful draftless entry read; a successful draft before projection clears it. See the [recovery convention](../../docs/conventions/policy-recovery.md). |
-| `resources.output-volume` | Guide once per period after 196,608 UTF-8 text bytes before policy guidance, over up to 16 executed results in five minutes. Volume does not establish excess. |
+| `resources.output-volume` | Guide once per period after 524,288 UTF-8 text bytes before policy guidance, over up to 16 executed results in five minutes. Volume does not establish excess. |
 
 ### Observations and model guidance
 

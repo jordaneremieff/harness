@@ -665,11 +665,15 @@ describe(`ordinary Pi ${version} policy hooks`, () => {
 	});
 	it("retains final chained failures through later same-batch success before the next real model request", async () => {
 		let releaseSecond = () => {};
+		let releaseThird = () => {};
 		let releaseSuccess = () => {};
 		const firstEnded = new Promise<void>((resolve) => {
 			releaseSecond = resolve;
 		});
 		const secondEnded = new Promise<void>((resolve) => {
+			releaseThird = resolve;
+		});
+		const thirdEnded = new Promise<void>((resolve) => {
 			releaseSuccess = resolve;
 		});
 		const f = await setup([], "enforce", (pi: unknown) => {
@@ -677,7 +681,8 @@ describe(`ordinary Pi ${version} policy hooks`, () => {
 			api.on("tool_result", (event) => ({ isError: event.toolCallId !== "success" }));
 			api.on("tool_execution_end", (event) => {
 				if (event.toolCallId === "first") releaseSecond();
-				if (event.toolCallId === "second") releaseSuccess();
+				if (event.toolCallId === "second") releaseThird();
+				if (event.toolCallId === "third") releaseSuccess();
 			});
 		});
 		try {
@@ -688,17 +693,19 @@ describe(`ordinary Pi ${version} policy hooks`, () => {
 					parameters: inputSchema,
 					execute: async (id: string) => {
 						if (id === "second") await firstEnded;
-						if (id === "success") await secondEnded;
+						if (id === "third") await secondEnded;
+						if (id === "success") await thirdEnded;
 						return { content: [{ type: "text" as const, text: "body" }], details: {} };
 					},
 				})),
 			);
 			await f.run([
 				{ id: "success", arguments: {} },
+				{ id: "third", name: "other", arguments: {} },
 				{ id: "second", name: "other", arguments: {} },
 				{ id: "first", arguments: {} },
 			]);
-			assert.deepEqual(f.endings, ["first", "second", "success"]);
+			assert.deepEqual(f.endings, ["first", "second", "third", "success"]);
 			assert.equal(f.requests(), 2);
 			assert.match(JSON.stringify(f.requestContexts[1]), /actual failed assumption or tool contract/);
 			const state = (await f.states()).observationPeriods.find(
@@ -731,6 +738,7 @@ describe(`ordinary Pi ${version} policy hooks`, () => {
 				[
 					{ id: "first", arguments: {} },
 					{ id: "second", arguments: {} },
+					{ id: "third", arguments: {} },
 				],
 				{ endAfterTurn: true },
 			);

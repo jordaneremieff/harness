@@ -1068,11 +1068,15 @@ describe("completion-triggered recovery guidance", () => {
 	it("counts final failures across tools and retains a triggered notice through same-batch success", async () => {
 		const f = fixture([recoveryRule()]);
 		await f.call("first", {});
+		await f.call("second-a", {});
 		await f.runtime.toolStart({ toolName: "other", toolCallId: "second", args: {} }, f.ctx);
 		await f.runtime.toolCall({ type: "tool_call", toolName: "other", toolCallId: "second", input: {} }, f.ctx);
 		await f.call("success", {});
 		await f.result("first", true);
 		await f.finish("first", true);
+		assert.equal(await f.contextEmitted(), undefined);
+		await f.result("second-a", true);
+		await f.finish("second-a", true);
 		assert.equal(await f.contextEmitted(), undefined);
 		await f.runtime.toolResult(
 			{
@@ -1095,10 +1099,12 @@ describe("completion-triggered recovery guidance", () => {
 		await completed(f, "third", true);
 		assert.equal(await f.contextEmitted(), undefined);
 		await completed(f, "fourth", true);
-		assert.match((await f.contextText()) ?? "", /\bpolicy_propose\b/);
+		assert.equal(await f.contextEmitted(), undefined);
 		await completed(f, "fifth", true);
-		assert.match((await f.contextText()) ?? "", /repeatable/);
-		await f.finish("fifth", true);
+		assert.match((await f.contextText()) ?? "", /Three consecutive/);
+		await completed(f, "sixth", true);
+		assert.match((await f.contextText()) ?? "", /tool contract/);
+		await f.finish("sixth", true);
 		assert.equal(await f.contextEmitted(), undefined);
 	});
 
@@ -1109,7 +1115,7 @@ describe("completion-triggered recovery guidance", () => {
 		assert.equal(before.retainedGuidance.length, 1);
 		await f.handlers.get("session_compact")?.({}, f.ctx);
 		await f.handlers.get("turn_start")?.({}, f.ctx);
-		assert.match((await f.contextText()) ?? "", /Two consecutive/);
+		assert.match((await f.contextText()) ?? "", /Three consecutive/);
 		assert.equal(await f.contextEmitted(), undefined);
 	});
 
@@ -1126,6 +1132,7 @@ describe("completion-triggered recovery guidance", () => {
 		const f = fixture([a, b]);
 		await completed(f, "first", true);
 		await completed(f, "second", true);
+		await completed(f, "third", true);
 		assert.match((await f.contextText()) ?? "", /a{1500}/);
 		assert.match((await f.contextText()) ?? "", /b{1500}/);
 		assert.equal(await f.contextEmitted(), undefined);
@@ -1152,10 +1159,13 @@ describe("completion-triggered recovery guidance", () => {
 		now += DEFAULT_LIMITS.errorWindowMs;
 		await completed(f, "new", true);
 		assert.equal(await f.contextEmitted(), undefined);
-		now += DEFAULT_LIMITS.errorWindowMs - 1;
+		now += Math.floor(DEFAULT_LIMITS.errorWindowMs / 2) - 1;
 		await completed(f, "pair", true);
+		assert.equal(await f.contextEmitted(), undefined);
+		now += Math.floor(DEFAULT_LIMITS.errorWindowMs / 2);
+		await completed(f, "triple", true);
 		now += DEFAULT_LIMITS.errorWindowMs * 2;
-		assert.match((await f.contextText()) ?? "", /Two consecutive/);
+		assert.match((await f.contextText()) ?? "", /Three consecutive/);
 		await completed(f, "fresh", true);
 		assert.equal(await f.contextEmitted(), undefined);
 	});
@@ -1191,6 +1201,7 @@ describe("completion-triggered recovery guidance", () => {
 			const f = fixture([recoveryRule()], mode);
 			await completed(f, "first", true);
 			await completed(f, "second", true);
+			await completed(f, "third", true);
 			const output = await f.project();
 			assert.equal(output?.emitted !== undefined, mode === "annotate" || mode === "enforce");
 		});
