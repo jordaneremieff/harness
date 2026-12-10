@@ -887,6 +887,23 @@ export class MarkdownStore {
 			return planned.map(({ id, from, next }) => ({ id, standing: next, changed: next !== from }));
 		});
 	}
+	/**
+	 * Moves published documents that stayed in the Inbox without a new revision for `days` days to
+	 * Trash, where Restore returns them. Kept documents and drafts stay. Returns the moved IDs.
+	 */
+	async expireInbox(days: number, now = Date.now()): Promise<string[]> {
+		const cutoff = new Date(now - days * 86_400_000).toISOString();
+		const { documents } = await this.list({
+			kind: "published",
+			limit: LIMITS.listing,
+			standing: ["inbox"],
+			match: (record) => record.updatedAt < cutoff,
+		});
+		const ids = documents.map((document) => document.id);
+		for (let start = 0; start < ids.length; start += 500)
+			await this.setStanding(ids.slice(start, start + 500), "trash");
+		return ids;
+	}
 	async resolve(prefix: string): Promise<string> {
 		if (!/^md-[0-9a-f]{3,20}$/.test(prefix))
 			throw new StoreError("invalid", "Use an identity prefix of at least six characters.");

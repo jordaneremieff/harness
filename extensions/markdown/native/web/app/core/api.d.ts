@@ -1,4 +1,5 @@
 export {};
+
 declare global {
 	interface ReaderRange {
 		start: number;

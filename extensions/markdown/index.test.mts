@@ -1,152 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { createEventBus, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { Frame } from "./frame.ts";
-import markdown, { ordinaryLifecycle, ordinaryOperations, readerUpdates } from "./index.ts";
+import markdown, { readerUpdates } from "./index.ts";
 import type { checkReader } from "./reader-update.ts";
 
 type CheckReader = typeof checkReader;
 
 import { MarkdownStore } from "./store.ts";
-
-for (const event of ["session_before_switch", "session_before_fork", "session_before_tree", "session_shutdown"]) {
-	test(`${event} withdraws an ordinary read during acquisition; a later read succeeds`, async (t) => {
-		const root = await mkdtemp(join(tmpdir(), "markdown-lifecycle-"));
-		const environment = { PI_MARKDOWN_DIR: process.env.PI_MARKDOWN_DIR, PI_HARNESS_FILE: process.env.PI_HARNESS_FILE };
-		process.env.PI_MARKDOWN_DIR = join(root, "store");
-		process.env.PI_HARNESS_FILE = join(root, "harness.json");
-		try {
-			const handlers = new Map<string, () => void>();
-			const lifecycle = ordinaryLifecycle({
-				on: (name: string, handler: () => void) => {
-					handlers.set(name, handler);
-				},
-			} as unknown as Pick<ExtensionAPI, "on">);
-			const source = {
-				getLeafId: () => "response",
-				getSessionId: () => "session",
-				getCwd: () => root,
-				getEntry: () => ({
-					type: "message",
-					id: "response",
-					parentId: null,
-					timestamp: new Date().toISOString(),
-					message: fauxAssistantMessage("Exact retained response"),
-				}),
-			};
-			const operations = ordinaryOperations(
-				{ mode: "print", sessionManager: source } as unknown as ExtensionContext,
-				lifecycle,
-			);
-			const signal = new AbortController().signal;
-			const list = await operations.load("recent", signal);
-			const store = new MarkdownStore(process.env.PI_MARKDOWN_DIR);
-			await store.initialise();
-			const snapshot = t.mock.method(MarkdownStore.prototype, "snapshot");
-			const request = t.mock.method(MarkdownStore.prototype, "writeOpenRequest");
-			const pending = operations.read(list.rows[0], signal);
-			const withdraw = handlers.get(event);
-			assert.ok(withdraw);
-			withdraw();
-			await assert.rejects(pending, /abort/iu);
-			assert.equal(signal.aborted, false, "the view signal stays live");
-			assert.equal(snapshot.mock.callCount(), 0);
-			assert.equal(request.mock.callCount(), 0);
-			assert.deepEqual(await readdir(join(store.root, "snapshots")), []);
-			assert.deepEqual(await readdir(join(store.root, "opens")), []);
-			assert.match(await operations.read(list.rows[0], signal), /^Saved .*No window was opened\.$/u);
-			assert.equal(snapshot.mock.callCount(), 1);
-			assert.equal(request.mock.callCount(), 0);
-		} finally {
-			for (const [key, value] of Object.entries(environment)) {
-				if (value === undefined) delete process.env[key];
-				else process.env[key] = value;
-			}
-			await rm(root, { recursive: true, force: true });
-		}
-	});
-}
-
-test("ordinary Read here uses retained branch entries and pinned revisions without writes or live access", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "markdown-read-here-"));
-	const environment = { PI_MARKDOWN_DIR: process.env.PI_MARKDOWN_DIR, PI_HARNESS_FILE: process.env.PI_HARNESS_FILE };
-	process.env.PI_MARKDOWN_DIR = join(root, "store");
-	process.env.PI_HARNESS_FILE = join(root, "harness.json");
-	try {
-		const response = (id: string, parentId: string | null, text: string) => ({
-			type: "message",
-			id,
-			parentId,
-			timestamp: new Date().toISOString(),
-			message: fauxAssistantMessage(text, { stopReason: "length" }),
-		});
-		const exact = "Original assistant text\n\nLast line after the preview";
-		const entries = new Map([
-			["old", response("old", null, exact)],
-			["listed", response("listed", "old", "Most recent listed")],
-			["sibling", response("sibling", "old", "Unlisted sibling")],
-		]);
-		let leaf = "listed";
-		const sessionManager = {
-			getLeafId: () => leaf,
-			getSessionId: () => "session",
-			getCwd: () => root,
-			getEntry: (id: string) => entries.get(id),
-		};
-		const lifecycle = new AbortController();
-		const operations = ordinaryOperations(
-			{ mode: "tui", sessionManager } as unknown as ExtensionContext,
-			() => lifecycle.signal,
-			async () => assert.fail("Read here must not acquire a live connection"),
-		);
-		const signal = new AbortController().signal;
-		const rows = (await operations.load("recent", signal)).rows;
-		assert.equal(rows.length, 2);
-		leaf = "sibling";
-		assert.deepEqual(await operations.readHere(rows[1], signal), {
-			text: exact,
-			completeness: { state: "partial", reason: "length" },
-		});
-		assert.equal(rows[0].kind, "response");
-		await assert.rejects(
-			operations.readHere({ kind: "response", response: { ...rows[0].response, entryId: "sibling" } }, signal),
-			/not visible.*captured branch/u,
-		);
-		assert.deepEqual(await readdir(root), [], "reading a retained answer does not create a store");
-		const store = new MarkdownStore(process.env.PI_MARKDOWN_DIR);
-		const input = (title: string, source: string) => ({
-			title,
-			source,
-			contentOrigin: { kind: "tool" as const, capturedAt: new Date().toISOString() },
-		});
-		const first = await store.create(input("First", "# First\n\nOnly revision one"));
-		const [published] = (await operations.load("published", signal)).rows;
-		await store.update(first.document.id, 1, input("Second", "Only revision two"));
-		assert.deepEqual(await operations.readHere(published, signal), {
-			text: first.source,
-			completeness: { state: "complete" },
-		});
-		const getter = t.mock.method(MarkdownStore.prototype, "get", async () => {
-			lifecycle.abort();
-			return first;
-		});
-		await assert.rejects(operations.readHere(published, signal), /abort/iu);
-		assert.equal(getter.mock.callCount(), 1);
-		assert.equal(signal.aborted, false);
-		assert.deepEqual(await readdir(join(store.root, "snapshots")), []);
-		assert.deepEqual(await readdir(join(store.root, "opens")), []);
-	} finally {
-		for (const [key, value] of Object.entries(environment)) {
-			if (value === undefined) delete process.env[key];
-			else process.env[key] = value;
-		}
-		await rm(root, { recursive: true, force: true });
-	}
-});
 
 test("headless commands notify without session messages or stdout and resolve both stored collections", async (t) => {
 	const root = await mkdtemp(join(tmpdir(), "markdown-command-"));
@@ -194,8 +58,13 @@ test("headless commands notify without session messages or stdout and resolve bo
 		};
 		const context = (mode: string) =>
 			({ mode, cwd: root, sessionManager: source, ui: { notify } }) as unknown as ExtensionContext;
+		await handler("", context("json"));
+		assert.deepEqual(notify.mock.calls.at(-1)?.arguments, [
+			"The Library opens from the interactive terminal. No reader was opened.",
+			"error",
+		]);
 		for (const mode of ["print", "json", "rpc"]) {
-			await handler("", context(mode));
+			await handler("latest", context(mode));
 			assert.match(
 				notify.mock.calls.at(-1)?.arguments[0] ?? "",
 				{
@@ -227,41 +96,23 @@ test("headless commands notify without session messages or stdout and resolve bo
 		for (const word of ["Recent", "md-xyz"]) {
 			await handler(word, context("json"));
 			assert.deepEqual(notify.mock.calls.at(-1)?.arguments, [
-				"Usage: /markdown new | recent | published | edit <id> | edit file <path> | copy <id> | <id> | file <path> | files [folder] | changes [folder] [comparison] | library | update | help [command]",
+				"Usage: /markdown [library] | latest | new | edit <id> | edit file <path> | copy <id> | <id> | file <path> | files [folder] | changes [folder] [comparison] | update | help [command]",
 				"error",
 			]);
 		}
 		assert.ok(shortcut);
 		await shortcut(context("json"));
 		assert.equal(notify.mock.calls.at(-1)?.arguments[0], `Selected ${snapshot.id} revision 1. No window was opened.`);
-		assert.equal(notify.mock.callCount(), 11);
+		assert.equal(notify.mock.callCount(), 12);
 		for (const argument of ["new", `edit ${published.document.id}`, `copy ${snapshot.id}`, "edit file notes.md"]) {
 			await handler(argument, context("json"));
 			assert.equal(notify.mock.calls.at(-1)?.arguments[1], "error");
-			assert.match(notify.mock.calls.at(-1)?.arguments[0] ?? "", /operator view or native app/u);
+			assert.match(notify.mock.calls.at(-1)?.arguments[0] ?? "", /opens from the interactive terminal/u);
 		}
 		assert.equal((await store.list()).documents.length, 1);
 		assert.equal((await store.get(snapshot.id)).source, "Exact retained response");
-		const notificationCount = notify.mock.callCount();
-		const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
-		const custom = (factory: (tui: unknown, theme: unknown, keys: unknown, done: () => void) => Frame) => {
-			const frame = factory(
-				{ terminal: { rows: 21 }, requestRender() {} },
-				theme,
-				{ getKeys: () => ["ctrl+o"] },
-				() => {},
-			);
-			assert.match(frame.render(100).join("\n"), /Markdown help/u);
-			assert.match(frame.render(100).join("\n"), /opens the document browser/u);
-			for (let index = 0; index < 8; index++) {
-				frame.handleInput("\x1b[6~");
-				frame.render(100);
-			}
-			// The last help line wraps at the frame width; read the rows as one run of words.
-			assert.match(frame.render(100).join(" ").replace(/\s+/gu, " "), /shows one command's usage/u);
-		};
-		await handler("help", { ...context("tui"), ui: { notify, custom } } as unknown as ExtensionContext);
-		assert.equal(notify.mock.callCount(), notificationCount);
+		await handler("help", context("tui"));
+		assert.match(notify.mock.calls.at(-1)?.arguments[0] ?? "", /opens the Library in the reader/u);
 		assert.equal(messages.mock.callCount(), 0);
 		assert.equal(stdout.mock.callCount(), 0);
 	} finally {
@@ -271,66 +122,6 @@ test("headless commands notify without session messages or stdout and resolve bo
 		}
 		await rm(root, { recursive: true, force: true });
 	}
-});
-
-test("bare Markdown opens one browser while the shortcut still goes straight to latest", async (t) => {
-	let handler: ((args: string, ctx: ExtensionContext) => Promise<void>) | undefined;
-	let shortcut: ((ctx: ExtensionContext) => Promise<void>) | undefined;
-	const pi = {
-		events: createEventBus(),
-		on: () => {},
-		registerTool: () => {},
-		registerCommand: (_name: string, command: { handler: typeof handler }) => {
-			handler = command.handler;
-		},
-		registerShortcut: (key: string, action: { handler: typeof shortcut }) => {
-			assert.equal(key, "ctrl+alt+r");
-			shortcut = action.handler;
-		},
-	} as unknown as ExtensionAPI;
-	markdown(pi);
-	assert.ok(handler && shortcut);
-	const notify = t.mock.fn();
-	let opened: Frame | undefined;
-	let ready!: () => void;
-	const readyToRender = new Promise<void>((resolve) => {
-		ready = resolve;
-	});
-	const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
-	const custom = t.mock.fn(
-		(factory: (tui: unknown, theme: unknown, keys: unknown, done: () => void) => Frame) =>
-			new Promise<void>((resolve) => {
-				opened = factory({ terminal: { rows: 24 }, requestRender() {} }, theme, { getKeys: () => ["ctrl+o"] }, resolve);
-				ready();
-			}),
-	);
-	const source = { getSessionId: () => "session", getLeafId: () => null };
-	const ctx = {
-		mode: "tui",
-		cwd: process.cwd(),
-		sessionManager: source,
-		ui: { notify, custom },
-	} as unknown as ExtensionContext;
-	const browsing = handler("", ctx);
-	await readyToRender;
-	try {
-		assert.ok(opened);
-		const screen = opened.render(100).join("\n");
-		assert.match(screen, /Recent +Published +Live panes/u);
-		assert.match(screen, /l latest/u);
-		assert.equal(notify.mock.callCount(), 0);
-		await handler("published", ctx);
-		assert.equal(custom.mock.callCount(), 1);
-	} finally {
-		opened?.close();
-		await browsing;
-	}
-	const checkDirectRead = () => {
-		assert.match(notify.mock.calls.at(-1)?.arguments[0] ?? "", /No retained assistant response/u);
-		assert.equal(custom.mock.callCount(), 1);
-	};
-	await shortcut(ctx);
-	checkDirectRead();
 });
 
 test("the file command reads a path under the home directory written with a leading tilde", async (t) => {

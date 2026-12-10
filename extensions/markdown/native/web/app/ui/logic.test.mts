@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
-import { scripts } from "../../test/load.mts";
 import { runInNewContext } from "node:vm";
+import { scripts } from "../../test/load.mts";
 
 const reader = {} as ReaderCoreAPI;
 runInNewContext(stripTypeScriptTypes(readFileSync(new URL("./logic.ts", import.meta.url), "utf8")), { reader });

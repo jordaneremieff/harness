@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { isRecord, liveId, livePid, readLiveConfig, type LiveConfig } from "./live-protocol.ts";
+import { isRecord, type LiveConfig, liveId, livePid, readLiveConfig } from "./live-protocol.ts";
 
 export interface LiveLaunch {
 	launchId: string;

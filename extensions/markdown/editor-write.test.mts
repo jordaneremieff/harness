@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { editorWrite, parseEditorRequest, type EditorSave, type EditorWriteOptions } from "./editor-write.ts";
 import { runEditorHelper } from "./editor-helper.ts";
+import { type EditorSave, type EditorWriteOptions, editorWrite, parseEditorRequest } from "./editor-write.ts";
 import { readStored } from "./read.ts";
 import { digest, MarkdownStore, type WriteInput } from "./store.ts";
 

@@ -1,4 +1,4 @@
-import { arr, int, lit, obj, opt, str, union, type Static } from "@earendil-works/pi-schema";
+import { arr, int, lit, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import type { MarkdownStore } from "./store.ts";
 
 const MAX_LINES = 16_000;

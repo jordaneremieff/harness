@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 import ReaderFeature
 
@@ -109,3 +110,4 @@ extension Context {
         return [rect[1], rect[3], rect[0], rect[2], scroll, paragraph]
     }
 }
+#endif

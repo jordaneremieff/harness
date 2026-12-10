@@ -1,4 +1,5 @@
 export {};
+
 declare global {
 	type ProjectCompare =
 		| { kind: "uncommitted" }

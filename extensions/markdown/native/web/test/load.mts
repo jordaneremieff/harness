@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { createContext, runInContext } from "node:vm";
+
 const base = new URL("../", import.meta.url);
 export function scripts(files: string[], globals: Record<string, unknown> = {}) {
 	const context = createContext({ console, TextEncoder, structuredClone, setTimeout, clearTimeout, ...globals });

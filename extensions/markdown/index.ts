@@ -2,31 +2,30 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { createBriefTool } from "./brief-tool.ts";
 import { MARKDOWN_USAGE, markdownCompletions, markdownHelp } from "./commands.ts";
 import { toolDisplay } from "./display.ts";
 import { documentsFolderSync, installDocumentsFolder } from "./documents-folder.ts";
 import { markdownContribution } from "./durable.ts";
-import type { Frame } from "./frame.ts";
 import { ordinaryLive } from "./live-host.ts";
 import type { LiveConfig } from "./live-protocol.ts";
 import { createLiveTool, createLocalShow } from "./live-tool.ts";
-import type { MarkdownOperations, MarkdownScope, MarkdownViewState } from "./operator-view.ts";
 import { paneInventory } from "./pane-state.ts";
 import { coverageText, createPublishTool, fileSnapshotInput, referenceSummary } from "./publish.ts";
 import { createReadTool } from "./read.ts";
 import { checkReader, type UpdateReporter, updateNow } from "./reader-update.ts";
 import { type ResponseSnapshot, readOrdinary, recentOrdinary } from "./responses.ts";
 import type { OperatorPanes, RevealLevel } from "./reveal.ts";
-import { matchesKey, stripTerminalSequences, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { publishSettings, readSettings } from "./settings.ts";
 import { MarkdownStore } from "./store.ts";
-import { terminalResponse, terminalRevision } from "./terminal-source.ts";
 import { writingOptions } from "./writing-config.ts";
 
 type Connection = () => Promise<LiveConfig | undefined>;
 
 const OWNER = fileURLToPath(import.meta.url);
+/** Published documents that stay in the Inbox this long without a new revision move to Trash. */
+const INBOX_DAYS = 14;
 const localSettings = () => readSettings({ agentDir: getAgentDir() }).values;
 const clean = (error: unknown) =>
 	(error instanceof Error ? error.message : String(error)).replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, 500);
@@ -48,186 +47,42 @@ export function ordinaryLifecycle(pi: Pick<ExtensionAPI, "on">): () => AbortSign
 	pi.on("session_shutdown", withdraw);
 	return () => controller.signal;
 }
-/** Every ordinary entry point uses the same action functions as the view. */
-export function ordinaryOperations(
+type Route = { cwd: string; panes?: () => Promise<OperatorPanes | undefined> };
+async function readLatest(
 	ctx: ExtensionContext,
-	lifecycle: () => AbortSignal,
+	signal: AbortSignal,
+	route: Route,
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
-	used?: (document: { id: string; title: string }) => void,
-	findLive?: () => Promise<OperatorPanes | undefined>,
-): MarkdownOperations {
-	const source = ctx.sessionManager;
-	const sessionId = source.getSessionId();
-	const root = localSettings().dir;
-	// Operator commands navigate the pane this conversation already shows; a file show resolves from cwd.
-	const route = { cwd: ctx.cwd, ...(findLive && { panes: findLive }) };
-	let cutoff = source.getLeafId();
-	const check = (signal: AbortSignal) => {
-		signal.throwIfAborted();
-		if (source.getSessionId() !== sessionId) throw new Error("The current session changed.");
-	};
-	return {
-		...(findLive && {
-			listLive: async (viewSignal: AbortSignal) => {
-				const signal = AbortSignal.any([viewSignal, lifecycle()]);
-				check(signal);
-				const bridge = await findLive();
-				check(signal);
-				return bridge?.list() ?? [];
-			},
-		}),
-		load: async (scope, viewSignal) => {
-			const signal = AbortSignal.any([viewSignal, lifecycle()]);
-			check(signal);
-			if (scope === "recent") {
-				const recent = recentOrdinary(source);
-				cutoff = recent.cutoff;
-				return {
-					rows: recent.rows.map((response) => ({ kind: "response", response })),
-					coverage: `${recent.rows.length} response${recent.rows.length === 1 ? "" : "s"} · ${recent.visited} entries visited · stop: ${recent.stop} · previews only`,
-				};
-			}
-			const page = await new MarkdownStore(root).list({ kind: "published" });
-			check(signal);
-			const rows = page.documents;
-			return {
-				rows: rows.map((document) => ({ kind: "document", document, root })),
-				coverage: `${rows.length} document${rows.length === 1 ? "" : "s"} · ${page.scanned} scanned${page.bounded ? " · scan limit reached" : ""}${page.unreadable ? ` · ${page.unreadable} unreadable, not listed` : ""}`,
-			};
-		},
-		readHere: async (row, viewSignal) => {
-			const signal = AbortSignal.any([viewSignal, lifecycle()]);
-			check(signal);
-			const result =
-				row.kind === "response"
-					? terminalResponse(readOrdinary(source, row.response.entryId, cutoff))
-					: await terminalRevision(root, row.document, signal);
-			check(signal);
-			return result;
-		},
-		read: async (row, viewSignal) => {
-			const signal = AbortSignal.any([viewSignal, lifecycle()]);
-			check(signal);
-			const response = row.kind === "response" ? readOrdinary(source, row.response.entryId, cutoff) : undefined;
-			const id = row.kind === "document" ? row.document.id : undefined;
-			const reveal = await import("./reveal.ts");
-			check(signal);
-			const live = await connection?.();
-			check(signal);
-			const result = await (response
-				? reveal.openResponse(response, signal, ctx.mode === "tui", live, undefined, route)
-				: reveal.openStored(root, id ?? "", signal, {
-						gui: ctx.mode === "tui",
-						live,
-						...route,
-						...(row.kind === "document"
-							? { pin: { revision: row.document.revision, digest: row.document.digest } }
-							: {}),
-						used,
-					}));
-			check(signal);
-			return result;
-		},
-		latest: async (viewSignal) => {
-			const signal = AbortSignal.any([viewSignal, lifecycle()]);
-			check(signal);
-			const response = latest(ctx);
-			const reveal = await import("./reveal.ts");
-			check(signal);
-			const live = await connection?.();
-			check(signal);
-			const result = await reveal.openResponse(response, signal, ctx.mode === "tui", live, level, route);
-			check(signal);
-			return result;
-		},
-		newScratchpad: async (viewSignal) => {
-			const signal = AbortSignal.any([viewSignal, lifecycle()]);
-			check(signal);
-			if (ctx.mode !== "tui") throw new Error("Open New scratchpad in the Markdown operator view or native app.");
-			const reveal = await import("./reveal.ts");
-			check(signal);
-			const live = await connection?.();
-			check(signal);
-			return reveal.openScratchpad(signal, { live, level, ...route });
-		},
-		edit: async (row, viewSignal, copy = false) => {
-			const signal = AbortSignal.any([viewSignal, lifecycle()]);
-			check(signal);
-			if (ctx.mode !== "tui") throw new Error("Open Edit in the Markdown operator view or native app.");
-			const response = row.kind === "response" ? readOrdinary(source, row.response.entryId, cutoff) : undefined;
-			const reveal = await import("./reveal.ts");
-			check(signal);
-			const live = await connection?.();
-			check(signal);
-			if (response) return reveal.openEditorResponse(response, signal, { live, ...route });
-			if (row.kind !== "document") throw new Error("Select a retained response or document.");
-			return reveal.openEditorStored(root, row.document.id, copy ? "copy" : "edit", signal, {
-				live,
-				...route,
-				pin: { revision: row.document.revision, digest: row.document.digest },
-				used,
-			});
-		},
-	};
+): Promise<string> {
+	const response = latest(ctx);
+	const reveal = await import("./reveal.ts");
+	signal.throwIfAborted();
+	const live = await connection?.();
+	signal.throwIfAborted();
+	return reveal.openResponse(response, signal, ctx.mode === "tui", live, level, route);
 }
-function notice(ctx: ExtensionContext, text: string, level: RevealLevel = "info"): void {
-	ctx.ui.notify(ctx.mode === "tui" ? reportText(text).replace(/\s+/gu, " ").trim() : text, level);
-}
-async function noticeError(ctx: ExtensionContext, error: unknown, track: (frame: Frame | undefined) => void) {
-	if (ctx.mode !== "tui") return notice(ctx, clean(error), "error");
-	const cause = error instanceof Error ? error.message : String(error);
-	if (cause.includes("\n")) await showReport(ctx, "Markdown command", cause, track);
-	else notice(ctx, `Markdown: ${cause}`, "error");
+async function openScratchpad(
+	ctx: ExtensionContext,
+	signal: AbortSignal,
+	route: Route,
+	connection?: Connection,
+	level?: (level: RevealLevel) => void,
+): Promise<string> {
+	if (ctx.mode !== "tui") throw new Error("A scratchpad opens from the interactive terminal. No reader was opened.");
+	const reveal = await import("./reveal.ts");
+	signal.throwIfAborted();
+	const live = await connection?.();
+	signal.throwIfAborted();
+	return reveal.openScratchpad(signal, { live, level, ...route });
 }
 function reportText(text: string): string {
 	return stripTerminalSequences(text)
 		.replace(/\r\n/g, "\n")
 		.replace(/[\p{Cc}\p{Cf}]/gu, (char) => (char === "\n" ? char : char === "\t" ? "   " : ""));
 }
-async function showReport(
-	ctx: ExtensionContext,
-	title: string,
-	text: string,
-	track: (frame: Frame | undefined) => void,
-) {
-	if (ctx.mode !== "tui") return notice(ctx, text);
-	const { openFrame } = await import("./frame.ts");
-	const report = reportText(text);
-	await openFrame(
-		ctx,
-		(host) => {
-			let offset = 0;
-			let height = 1;
-			return {
-				title,
-				render(width, rows) {
-					height = Math.max(1, rows);
-					const lines = report.split("\n").flatMap((row) => wrapTextWithAnsi(row, Math.max(1, width)));
-					offset = Math.min(offset, Math.max(0, lines.length - height));
-					return lines.slice(offset, offset + height);
-				},
-				handleInput(input) {
-					const keys = [
-						["up", -1],
-						["down", 1],
-						["pageUp", -height],
-						["pageDown", height],
-					] as const;
-					const step = keys.find(([key]) => matchesKey(input, key))?.[1];
-					if (!step) return false;
-					offset = Math.max(0, offset + step);
-					host.requestRender();
-					return true;
-				},
-				keys: () => [
-					{ keys: ["up", "down"], label: "scroll" },
-					{ keys: ["pageUp", "pageDown"], label: "page" },
-				],
-			};
-		},
-		track,
-	);
+function notice(ctx: ExtensionContext, text: string, level: RevealLevel = "info"): void {
+	ctx.ui.notify(ctx.mode === "tui" ? reportText(text).replace(/\s+/gu, " ").trim() : text, level);
 }
 /**
  * Keeps the reader app in step with the loaded harness. Each interactive start or reload on macOS
@@ -315,15 +170,14 @@ async function readSelection(
 	value: string,
 	ctx: ExtensionContext,
 	signal: AbortSignal,
-	operations: MarkdownOperations,
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
 	used?: (document: { id: string; title: string }) => void,
-	route: { cwd: string; panes?: () => Promise<OperatorPanes | undefined> } = { cwd: ctx.cwd },
+	route: Route = { cwd: ctx.cwd },
 ): Promise<string> {
-	if (!value) return operations.latest(signal);
-	if (value === "new") return operations.newScratchpad(signal);
-	if (value === "library") return openLibraryCommand(ctx, signal, connection, level, route);
+	if (value === "latest") return readLatest(ctx, signal, route, connection, level);
+	if (value === "new") return openScratchpad(ctx, signal, route, connection, level);
+	if (!value || value === "library") return openLibraryCommand(ctx, signal, connection, level, route);
 	if (value === "edit" || value === "copy" || value.startsWith("edit ") || value.startsWith("copy "))
 		return editSelection(value, ctx, signal, connection, level, used, route);
 	if (/^(files|changes)(\s|$)/u.test(value)) return openProjectCommand(value, ctx, signal, connection, level, route);
@@ -392,8 +246,7 @@ async function editSelection(
 	used?: (document: { id: string; title: string }) => void,
 	route: { cwd: string; panes?: () => Promise<OperatorPanes | undefined> } = { cwd: ctx.cwd },
 ): Promise<string> {
-	if (ctx.mode !== "tui")
-		throw new Error("Use the Markdown operator view or native app to edit. No editor was opened.");
+	if (ctx.mode !== "tui") throw new Error("The editor opens from the interactive terminal. No editor was opened.");
 	const copy = value === "copy" || value.startsWith("copy ");
 	const selected = value.slice(4).trim();
 	const reveal = await import("./reveal.ts");
@@ -416,78 +269,21 @@ async function editSelection(
 	});
 }
 export default function markdown(pi: ExtensionAPI): void {
-	const states = new Map<string, MarkdownViewState>();
 	const lifecycle = ordinaryLifecycle(pi);
 	const updateReader = readerUpdates(pi);
 	const live = ordinaryLive(pi);
 	const connectionFor = (ctx: ExtensionContext): Connection | undefined =>
 		ctx.mode === "tui" ? () => live.connection(ctx) : undefined;
 	const stopSettings = publishSettings(pi.events, { agentDir: getAgentDir() });
-	let frame: Frame | undefined;
-	let opening = false;
-	pi.on("session_shutdown", () => {
-		frame?.close();
-		stopSettings();
+	pi.on("session_shutdown", () => stopSettings());
+	pi.on("session_start", (event) => {
+		if (event.reason !== "startup") return;
+		void new MarkdownStore(localSettings().dir).expireInbox(INBOX_DAYS).catch(() => {
+			// Expiry runs again at the next start; a failed move leaves the document in the Inbox.
+		});
 	});
 	pi.events.emit("durable:contribution", markdownContribution(OWNER, pi.events, stopSettings));
-	const stateFor = (ctx: ExtensionContext): MarkdownViewState => {
-		const id = ctx.sessionManager.getSessionId();
-		let state = states.get(id);
-		if (!state) {
-			state = { scope: "recent", query: "" };
-			states.set(id, state);
-		}
-		return state;
-	};
-	const browse = async (
-		scope: MarkdownScope | undefined,
-		ctx: ExtensionContext,
-		operations: MarkdownOperations,
-		signal: AbortSignal,
-	) => {
-		if (ctx.mode !== "tui" && scope) {
-			stateFor(ctx).scope = scope;
-			const list = await operations.load(scope, signal);
-			notice(
-				ctx,
-				[
-					list.coverage,
-					...list.rows.map((row) =>
-						row.kind === "response"
-							? `${row.response.entryId}: ${clean(row.response.preview)}`
-							: `${row.document.id}: ${clean(row.document.title)}`,
-					),
-				].join("\n"),
-			);
-			return;
-		}
-		if (opening || signal.aborted) return;
-		opening = true;
-		let browser: Frame | undefined;
-		const close = () => browser?.close();
-		signal.addEventListener("abort", close, { once: true });
-		try {
-			const [{ openFrame }, module] = await Promise.all([import("./frame.ts"), import("./operator-view.ts")]);
-			if (signal.aborted) return;
-			const state = stateFor(ctx);
-			if (scope && state.scope !== scope) {
-				state.scope = scope;
-				state.selected = undefined;
-			}
-			await openFrame(
-				ctx,
-				(host) => module.markdownView(host, operations, state),
-				(current) => {
-					browser = current;
-					frame = current;
-				},
-			);
-		} finally {
-			signal.removeEventListener("abort", close);
-			opening = false;
-		}
-	};
-	const runSelection = async (value: string, ctx: ExtensionContext, signal: AbortSignal, directLatest: boolean) => {
+	const runSelection = async (value: string, ctx: ExtensionContext, signal: AbortSignal) => {
 		const connection = connectionFor(ctx);
 		let level: RevealLevel = "info";
 		const observe = (value: RevealLevel) => {
@@ -496,56 +292,38 @@ export default function markdown(pi: ExtensionAPI): void {
 		// Other extensions learn which stored documents this session opened.
 		const sessionId = ctx.sessionManager.getSessionId();
 		const used = (document: { id: string; title: string }) => workReference(sessionId, document);
-		const operations = ordinaryOperations(
-			ctx,
-			lifecycle,
-			connection,
-			observe,
-			used,
-			ctx.mode === "tui" ? () => live.find(ctx) : undefined,
-		);
-		const scope = value === "recent" || value === "published" ? value : undefined;
-		if (scope || (!value && ctx.mode === "tui" && !directLatest)) {
-			await browse(scope, ctx, operations, signal);
-			return;
-		}
 		const route = {
 			cwd: ctx.cwd,
 			...(ctx.mode === "tui" && { panes: () => live.find(ctx) }),
 		};
-		const result = await readSelection(value, ctx, signal, operations, connection, observe, used, route);
+		const result = await readSelection(value, ctx, signal, connection, observe, used, route);
 		if (!signal.aborted) notice(ctx, result, level);
 	};
-	const action = async (args: string, ctx: ExtensionContext, directLatest = false) => {
+	const action = async (args: string, ctx: ExtensionContext) => {
 		const signal = lifecycle();
 		try {
 			const input = args.trim();
 			if (input === "help" || input.startsWith("help ")) {
-				await showReport(ctx, "Markdown help", markdownHelp(input.slice(4).trim()), (current) => {
-					frame = current;
-				});
+				ctx.ui.notify(markdownHelp(input.slice(4).trim()), "info");
 				return;
 			}
 			if (input === "update") {
 				await updateReader(ctx);
 				return;
 			}
-			await runSelection(input, ctx, signal, directLatest);
+			await runSelection(input, ctx, signal);
 		} catch (error) {
-			if (signal.aborted) return;
-			await noticeError(ctx, error, (current) => {
-				frame = current;
-			});
+			if (!signal.aborted) notice(ctx, clean(error), "error");
 		}
 	};
 	pi.registerCommand("markdown", {
-		description: "Browse responses, publications and live panes; use new, edit, copy, file, library, update or help",
+		description: "Open the Library, the latest response, a document, a file or a project in the reader; see help",
 		getArgumentCompletions: markdownCompletions,
 		handler: action,
 	});
 	pi.registerShortcut("ctrl+alt+r", {
 		description: "Read the latest assistant response in Markdown",
-		handler: (ctx) => action("", ctx, true),
+		handler: (ctx) => action("latest", ctx),
 	});
 	installDocumentsFolder(pi);
 	const agentDir = getAgentDir();

@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 import MarkdownCore
 import NativePane
@@ -396,3 +397,4 @@ extension ProjectCheckSession {
         }
     }
 }
+#endif

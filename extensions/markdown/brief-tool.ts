@@ -1,17 +1,17 @@
+import type { Context } from "@earendil-works/chord/context";
 import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
-import type { Context } from "@earendil-works/chord/context";
-import { toolDisplay } from "./display.ts";
 import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import {
 	BRIEF_SCAN_BYTES,
-	MAX_REQUEST_CHARS,
+	type BriefMessage,
 	buildBrief,
 	formatBrief,
-	type BriefMessage,
+	MAX_REQUEST_CHARS,
 	type WritingBrief,
 } from "./brief.ts";
 import { describeRules } from "./check-rules.ts";
+import { toolDisplay } from "./display.ts";
 import { loadLexicon, loadReader, WritingConfigError, type WritingOptions } from "./writing-config.ts";
 
 const description = `Call markdown_brief before drafting a document for the operator. It supplies the reader profile, recent requests, technical terms to explain or omit, and the checks that apply at publication.`;

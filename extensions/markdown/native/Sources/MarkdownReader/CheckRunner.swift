@@ -36,6 +36,7 @@ struct CheckRunner {
         case .exportImage(let input, let output, let width, let maxHeight, let appearance, let review, let darkTheme, let click, let answer):
             if let darkTheme { windows.state.setPresentation(darkTheme: darkTheme) }
             status = await exportImage(input: input, output: output, width: width, maxHeight: maxHeight, appearance: appearance, review: review, click: click, answer: answer)
+        #if READER_CHECKS
         case .verify(let output, let only, let images):
             status = await Verification(windows: windows, only: only, images: images.map { URL(fileURLWithPath: $0) }).run(output: output)
         case .sourceCheck(let output, let images):
@@ -52,6 +53,11 @@ struct CheckRunner {
             status = await codeAskCheck(check)
         case .askCheck(let store, let document, let text, let seconds, let output):
             status = await askCheck(store: store, document: document, text: text, seconds: seconds, output: output)
+        #else
+        case .verify, .sourceCheck, .projectCheck, .libraryCheck, .codeAskCheck, .askCheck:
+            FileHandle.standardError.write(Data(TerminalText.line("This reader build has no checks; install a check build with node build.mts --checks.").utf8))
+            status = 2
+        #endif
         case .usage(let text):
             FileHandle.standardError.write(Data(TerminalText.line("usage: MarkdownReader \(text)").utf8))
             status = 2
@@ -83,7 +89,9 @@ struct CheckRunner {
         page.webView.autoresizingMask = [.width, .height]
         page.webView.isInspectable = true
         window.orderFrontRegardless()
+        #if READER_CHECKS
         OverflowProbe.register(page.webView)
+        #endif
         return window
     }
 

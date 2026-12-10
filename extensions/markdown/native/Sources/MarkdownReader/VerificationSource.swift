@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 import CryptoKit
 import EditorFeature
@@ -914,3 +915,4 @@ enum PlaceLineProbe {
                         + samples.joined(separator: " | "))
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 import Foundation
 import MarkdownCore
@@ -104,3 +105,4 @@ extension CheckRunner {
         return finish(pass, pass ? "The question reached the conversation and its answer shows in the card." : "The card ended as: \(final.prefix(400))")
     }
 }
+#endif

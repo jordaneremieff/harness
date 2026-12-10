@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import Foundation
 
 /// A check deadline does not await or cancel the work it bounds. A stuck native operation must
@@ -23,3 +24,4 @@ final class VerificationDeadline {
         task = nil
     }
 }
+#endif

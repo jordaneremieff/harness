@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { scripts, plain } from "../../test/load.mts";
+import { plain, scripts } from "../../test/load.mts";
+
 const { reader } = scripts(["app/core/source-model.ts"]);
 for (const source of [
 	"**bold and *nested italic***",

@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 import NativePane
 import MarkdownCore
@@ -2587,3 +2588,4 @@ struct ProjectLaunchVerification {
         return (.init(name: item.name, pass: pass, detail: detail), actual)
     }
 }
+#endif

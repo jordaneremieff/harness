@@ -239,6 +239,13 @@ sentence of a version refusal.
 Check modes use the bundled page, a private pasteboard and in-memory reading state.
 A missing bundled page is a failure, not a substitute interface.
 
+The installed app carries no check code: the check sources compile only under
+`READER_CHECKS`, which debug builds (`swift build`, `swift test`) define. To run the check
+modes against an app bundle, install a check build to its own path with
+`PI_MARKDOWN_APP=<check app path> node build.mts --checks`, and name that path in
+`PI_MARKDOWN_CHECK_APP` for the extension's launch tests. The installed app refuses every
+check mode except `--export-image` with exit status 2.
+
 ```text
 MarkdownReader --verify [--out report.json] [--only <check name>] [--images <directory>]
 MarkdownReader --source-check [--out report.json] [--images <directory>]

@@ -1,4 +1,4 @@
-import { effectiveRules, RULE_IDS, type CheckOverrides, type Rule } from "./check-rules.ts";
+import { type CheckOverrides, effectiveRules, RULE_IDS, type Rule } from "./check-rules.ts";
 import { proseBlocks } from "./prose-source.ts";
 
 export type CheckExample = { line: number; text: string };

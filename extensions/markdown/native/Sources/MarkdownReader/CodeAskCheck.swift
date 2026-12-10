@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 import Foundation
 import MarkdownCore
@@ -141,3 +142,4 @@ extension ProjectCheckSession {
             : "Ask \(ask["state"] ?? "none"); batch delivered \(delivered), answered \(answered).")
     }
 }
+#endif

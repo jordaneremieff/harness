@@ -1,4 +1,5 @@
 export {};
+
 declare global {
 	type ExplorerSection = "files" | "changes" | "library" | "contents";
 	type PaneTabKind = "published" | "response" | "file" | "scratchpad" | "copy" | "local-file" | "code" | "comparison";

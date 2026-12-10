@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 import MarkdownCore
 import ReaderFeature
@@ -485,3 +486,4 @@ extension ProjectCheckSession {
             detail: "quote \(wrongQuote.reply); changed \(changed.reply); question \(question.reply); nothing sent \(received.messages.count == sentBefore)")
     }
 }
+#endif

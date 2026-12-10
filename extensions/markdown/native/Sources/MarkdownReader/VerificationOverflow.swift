@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 import WebKit
 
@@ -343,3 +344,4 @@ enum OverflowProbe {
     return { surface, failures, viewport: [vw, vh] };
     """
 }
+#endif

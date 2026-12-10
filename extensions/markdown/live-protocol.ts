@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { type CommentAction, type CommentResult, readCommentAction, readCommentResult } from "./comment-protocol.ts";
 import { PANE_PROTOCOL } from "./pane-command.ts";
 import { markdownFile } from "./project.ts";
-import { SOURCE_BYTES, responseDigest, validUnicode } from "./responses.ts";
+import { responseDigest, SOURCE_BYTES, validUnicode } from "./responses.ts";
 import type { Standing, StoredRevisionRef } from "./store.ts";
 
 export const LIVE_WIRE_BYTES = 32 * 1024 * 1024;

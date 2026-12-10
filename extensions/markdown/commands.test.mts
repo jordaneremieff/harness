@@ -8,13 +8,13 @@ test("every option has individual help in the supported completion description f
 	assert.ok(items);
 	assert.deepEqual(
 		items.map((item) => item.value.trim()),
-		["new", "recent", "published", "edit", "copy", "file", "files", "changes", "library", "update", "help"],
+		["library", "latest", "new", "edit", "copy", "file", "files", "changes", "update", "help"],
 	);
 	assert.equal(new Set(items.map((item) => item.description)).size, items.length);
 	for (const item of items) assert.ok(item.description && item.description.length > 20);
 	assert.deepEqual(
-		markdownCompletions("pub")?.map((item) => item.value),
-		["published"],
+		markdownCompletions("lat")?.map((item) => item.value),
+		["latest"],
 	);
 	assert.equal(markdownCompletions("unknown"), null);
 });
@@ -33,12 +33,12 @@ test("file and ID usage preserve the complete typed argument", () => {
 		assert.equal(item.value, prefix);
 		assert.ok(item.description);
 	}
-	assert.match(markdownHelp(), /opens the document browser.*Live panes.*Press l.*ctrl\+alt\+r/u);
-	assert.throws(() => markdownHelp("window"), /help new \| recent/u);
+	assert.match(markdownHelp(), /opens the Library in the reader.*ctrl\+alt\+r/u);
+	assert.throws(() => markdownHelp("window"), /help new \| latest/u);
 	assert.equal(markdownCompletions("window"), null);
 	assert.match(markdownHelp("file"), /session directory; expand a leading ~/u);
 	assert.match(markdownHelp("id"), /unique prefix needs at least six characters/u);
-	assert.throws(() => markdownHelp("missing"), /help new \| recent/u);
+	assert.throws(() => markdownHelp("missing"), /help new \| latest/u);
 });
 
 test("Pi applies only the completion value and retains its individual description", async () => {

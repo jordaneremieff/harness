@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 import MarkdownCore
 import ReaderFeature
@@ -991,3 +992,4 @@ extension ProjectCheckSession {
         return .init(name: "code-comments-same-look", pass: pass, detail: results.joined(separator: "; "))
     }
 }
+#endif

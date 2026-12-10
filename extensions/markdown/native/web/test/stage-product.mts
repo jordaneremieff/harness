@@ -1,7 +1,8 @@
-import { readFileSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
 const [uiRootArg, destinationArg] = process.argv.slice(2);
 if (!uiRootArg || !destinationArg)
 	throw new Error("usage: node stage-product.mts <UI web directory> <output directory>");

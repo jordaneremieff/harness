@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 import EditorFeature
 import MarkdownCore
@@ -505,3 +506,4 @@ final class LibraryCheckSession {
         return checks
     }
 }
+#endif

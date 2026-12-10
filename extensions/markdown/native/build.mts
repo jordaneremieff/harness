@@ -604,8 +604,9 @@ async function main(): Promise<void> {
 		test();
 		return;
 	}
-	if (process.argv[2] !== undefined) {
-		console.error("usage: node build.mts [test]");
+	const checks = process.argv[2] === "--checks";
+	if (process.argv[2] !== undefined && !checks) {
+		console.error("usage: node build.mts [test | --checks]");
 		process.exit(2);
 	}
 	const { app: destination, dir: store, paneAppearance } = settingValues();
@@ -624,7 +625,7 @@ async function main(): Promise<void> {
 	try {
 		for (const name of removeAbandoned(parent, destination))
 			console.log(`Removed ${name}, left by an interrupted install.`);
-		await install(destination, store, paneAppearance, webSourceDir);
+		await install(destination, store, paneAppearance, webSourceDir, checks);
 	} finally {
 		release();
 	}
@@ -635,6 +636,7 @@ async function install(
 	store: string,
 	paneAppearance: string,
 	webSourceDir: string,
+	checks: boolean,
 ): Promise<void> {
 	const digest = sourceDigest();
 	const source = sourceRecord();
@@ -644,13 +646,14 @@ async function install(
 			.split("\n")
 			.find((line) => line.includes("Swift version"))
 			?.trim() ?? "unknown";
-	const cache = buildCache(destination);
+	const cache = `${buildCache(destination)}${checks ? "-checks" : ""}`;
+	const flags = checks ? ["-Xswiftc", "-DREADER_CHECKS"] : [];
 	if (prepareBuildCache(cache)) console.log(`Build cache ${cache} now serves ${packageDir}.`);
 	const described = source
 		? `, commit ${source.commit.slice(0, 12)}${source.modified ? " with local changes" : ""}`
 		: "";
 	console.log(`Building Markdown Reader (${digest.slice(0, 19)}${described}) with ${swiftVersion}`);
-	await execute("swift", ["build", "-c", "release", "--product", "MarkdownReader", "--scratch-path", cache]);
+	await execute("swift", ["build", "-c", "release", ...flags, "--product", "MarkdownReader", "--scratch-path", cache]);
 	await execute("swift", ["build", "-c", "release", "--product", "markdown-core", "--scratch-path", cache]);
 	const binPath = (
 		await execute("swift", ["build", "-c", "release", "--show-bin-path", "--scratch-path", cache])
@@ -687,6 +690,7 @@ async function install(
 			...(source ? { source } : {}),
 			builtAt: new Date().toISOString(),
 			swift: swiftVersion,
+			...(checks ? { checks: true } : {}),
 			store,
 			paneAppearance,
 			editorWriter,

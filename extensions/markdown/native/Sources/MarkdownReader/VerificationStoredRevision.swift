@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 import EditorFeature
 import MarkdownCore
@@ -74,3 +75,4 @@ extension Context {
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 }
+#endif

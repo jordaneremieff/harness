@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { type TestContext, test } from "node:test";
 import { LaunchLedger } from "./launch-ledger.ts";
-import { liveArguments, withLiveShow } from "./live-launch.ts";
 import { LiveBridge } from "./live-bridge.ts";
+import { liveArguments, withLiveShow } from "./live-launch.ts";
+import { type LiveConfig, PANE_PROTOCOL } from "./live-protocol.ts";
 import { EDITOR_OPEN, PANE_MODE } from "./pane-command.ts";
-import { PANE_PROTOCOL, type LiveConfig } from "./live-protocol.ts";
-import { materializeAndReveal, openScratchpad, selectStored, type RevealRuntime } from "./reveal.ts";
+import { materializeAndReveal, openScratchpad, type RevealRuntime, selectStored } from "./reveal.ts";
 import { MarkdownStore } from "./store.ts";
 
 const documentId = `md-${"a".repeat(20)}`;

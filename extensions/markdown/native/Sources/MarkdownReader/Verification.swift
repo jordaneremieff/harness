@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 import CryptoKit
 import EditorFeature
@@ -3991,3 +3992,4 @@ extension Context {
         }
     }
 }
+#endif

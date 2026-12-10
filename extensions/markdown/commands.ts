@@ -6,15 +6,9 @@ const notes = {
 		description:
 			"Open a blank private scratchpad beside this conversation. No title, file destination or model turn is required.",
 	},
-	recent: {
-		usage: "/markdown recent",
-		description:
-			"Browse recent response previews. Read preserves the response; Edit a Copy creates a private editing session.",
-	},
-	published: {
-		usage: "/markdown published",
-		description:
-			"Browse published documents. Read opens the selected revision; Edit prepares an explicit revision save.",
+	latest: {
+		usage: "/markdown latest",
+		description: "Read the latest assistant response in a reader split on the left. ctrl+alt+r does the same.",
 	},
 	edit: {
 		usage: "/markdown edit <id or unique prefix> | edit file <path>",
@@ -48,7 +42,7 @@ const notes = {
 	id: {
 		usage: "/markdown <id or unique prefix>",
 		description:
-			"Read a stored document by ID. Copy an ID from Published; a unique prefix needs at least six characters, including md-.",
+			"Read a stored document by ID. Copy an ID from the Library; a unique prefix needs at least six characters, including md-.",
 	},
 	update: {
 		usage: "/markdown update",
@@ -59,12 +53,12 @@ const notes = {
 type Topic = keyof typeof notes;
 const topics = Object.keys(notes) as Topic[];
 export const MARKDOWN_USAGE =
-	"Usage: /markdown new | recent | published | edit <id> | edit file <path> | copy <id> | <id> | file <path> | files [folder] | changes [folder] [comparison] | library | update | help [command]";
+	"Usage: /markdown [library] | latest | new | edit <id> | edit file <path> | copy <id> | <id> | file <path> | files [folder] | changes [folder] [comparison] | update | help [command]";
 
 export function markdownHelp(topic = ""): string {
 	if (!topic)
 		return [
-			"/markdown opens the document browser: Recent, Published, and Live panes. Press l to read the latest response, or use ctrl+alt+r to open it directly in a split on the left.",
+			"/markdown opens the Library in the reader. ctrl+alt+r reads the latest response in a split on the left.",
 			...topics.map((key) => `${notes[key].usage}\n  ${notes[key].description}`),
 			`/markdown help <${topics.join("|")}> shows one command's usage.`,
 		].join("\n");
@@ -111,13 +105,11 @@ export function markdownCompletions(prefix: string): AutocompleteItem[] | null {
 	const inputs = inputCompletions(prefix);
 	if (inputs) return inputs;
 	const options: AutocompleteItem[] = [
-		...(["new", "recent", "published", "edit", "copy", "file", "files", "changes", "library", "update"] as const).map(
-			(name) => ({
-				value: `${name}${["edit", "copy", "file"].includes(name) ? " " : ""}`,
-				label: optionLabel(name),
-				description: notes[name].description,
-			}),
-		),
+		...(["library", "latest", "new", "edit", "copy", "file", "files", "changes", "update"] as const).map((name) => ({
+			value: `${name}${["edit", "copy", "file"].includes(name) ? " " : ""}`,
+			label: optionLabel(name),
+			description: notes[name].description,
+		})),
 		{ value: "help", label: "help [command]", description: "Show complete usage or one command's notes." },
 	];
 	const items = options.filter((item) => item.value.startsWith(prefix));

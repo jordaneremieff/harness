@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { hostname } from "node:os";
+import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import * as Durable from "@earendil-works/pi-durable";
-import { previousNative, readNative, recentNative, type NativeSource } from "./native-responses.ts";
+import { type NativeSource, previousNative, readNative, recentNative } from "./native-responses.ts";
 import { responseText, SOURCE_BYTES } from "./responses.ts";
 
 test("native extraction uses real fork-aware pages, a captured cutoff and exact visible identity", {

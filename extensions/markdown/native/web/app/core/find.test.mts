@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { scripts, plain } from "../../test/load.mts";
+import { plain, scripts } from "../../test/load.mts";
+
 const { reader } = scripts(["app/core/find.ts"]);
 const matches = (text: string, query: string) => reader.find.literal(query)(text);
 const ranges = (text: string, query: string) => plain(matches(text, query));

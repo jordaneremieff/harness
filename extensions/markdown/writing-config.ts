@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
+import type { CheckOverrides } from "./check-rules.ts";
 import { boundedFile } from "./reference-capture.ts";
 import type { CheckMode, Snapshot } from "./settings.ts";
-import type { CheckOverrides } from "./check-rules.ts";
 
 export type WritingOptions = {
 	mode: CheckMode;

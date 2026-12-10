@@ -1,8 +1,9 @@
 import { arr, int, lit, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-schema";
-import type { LiveAction, LiveConfig } from "./live-protocol.ts";
 import type { LiveBridge } from "./live-bridge.ts";
 import { withLiveShow } from "./live-launch.ts";
+import type { LiveAction, LiveConfig } from "./live-protocol.ts";
 import { paneCommand, projectCommand } from "./pane-command.ts";
+import { LaunchSchema, PaneViewSchema, paneInventory } from "./pane-state.ts";
 import {
 	compareWord,
 	defaultProjectRoot,
@@ -12,7 +13,6 @@ import {
 	projectSubject,
 	resolveMarkdownFile,
 } from "./project.ts";
-import { LaunchSchema, PaneViewSchema, paneInventory } from "./pane-state.ts";
 import type { MarkdownStore } from "./store.ts";
 
 export const ShowOutcomes = [

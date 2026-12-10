@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { digest, LIMITS, MarkdownStore, planPublication, StoreError, type WriteInput } from "./store.ts";
+
 const scratch = tmpdir();
 function input(source = "# Exact 🦘\né\n"): WriteInput {
 	return { title: "Unicode 🦘", source, contentOrigin: { kind: "tool", capturedAt: "2026-01-02T00:00:00Z" } };
@@ -588,3 +589,29 @@ test("standing is the person's own record: it moves by transition, refuses a who
 		await store.setStanding([snapshot.document.id], "keep");
 		assert.equal(JSON.parse(await readFile(file(snapshot.document.id, "snapshots"), "utf8")).standing, "kept");
 	}));
+
+test("Inbox expiry moves stale Inbox publications to Trash and leaves Kept ones", async () => {
+	const root = await mkdtemp(join(tmpdir(), "markdown-expiry-"));
+	try {
+		const store = new MarkdownStore(root);
+		const input = (title: string) => ({
+			title,
+			source: `# ${title}`,
+			contentOrigin: { kind: "tool" as const, capturedAt: new Date().toISOString() },
+		});
+		const stale = await store.create(input("Stale"));
+		const kept = await store.create(input("Kept"));
+		await store.setStanding([kept.document.id], "keep");
+		assert.deepEqual(await store.expireInbox(14), [], "a recent document stays in the Inbox");
+		const moved = await store.expireInbox(14, Date.now() + 15 * 86_400_000);
+		assert.deepEqual(moved, [stale.document.id]);
+		const trash = await store.list({ standing: ["trash"] });
+		assert.deepEqual(
+			trash.documents.map((document) => document.id),
+			[stale.document.id],
+		);
+		assert.equal((await store.list({ standing: ["kept"] })).documents[0].id, kept.document.id);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 
-import { invalidCheckField, RULE_IDS, type CheckOverrides, type Rule } from "./check-rules.ts";
+import { type CheckOverrides, invalidCheckField, RULE_IDS, type Rule } from "./check-rules.ts";
 
 const ruleTitles: Record<Rule, string> = {
 	dashes: "Dashes",

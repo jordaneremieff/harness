@@ -1,8 +1,8 @@
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { basename } from "node:path";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { WriteInput } from "./store.ts";
 
 export const SOURCE_BYTES = 2 * 1024 * 1024;

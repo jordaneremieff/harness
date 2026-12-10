@@ -3,7 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type * as Durable from "@earendil-works/pi-durable";
 import { CODE_ASK_GUIDANCE, MARKDOWN_ASK_GUIDANCE } from "./application-message-content.ts";
 import { markdownMessages, type SuspendedAsk } from "./application-messages.ts";
-import type { MarkdownCommandCall, MarkdownHost } from "./durable.ts";
+import type { MarkdownHost } from "./durable.ts";
 import {
 	discardLiveHandoff,
 	type LiveBridgeHandoff,
@@ -233,10 +233,6 @@ export function nativeLive(host: MarkdownHost): HostLive {
 		});
 	}
 	return state;
-}
-export async function nativeConnection(call: MarkdownCommandCall): Promise<LiveConfig> {
-	if (call.origin !== "operator") throw new Error("Only a local operator view acquires a live Markdown connection.");
-	return nativeConversationConnection(call.host, call.conversation);
 }
 export async function nativeConversationConnection(
 	host: MarkdownHost,

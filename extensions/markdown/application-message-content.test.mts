@@ -4,8 +4,8 @@ import type { ContextWithSystemEvent } from "@earendil-works/pi-coding-agent";
 import {
 	applicationKey,
 	CODE_ASK_GUIDANCE,
-	makeAskMessage,
 	MARKDOWN_ASK_GUIDANCE,
+	makeAskMessage,
 	projectAskContext,
 } from "./application-message-content.ts";
 import type { LivePrompt } from "./live-bridge.ts";

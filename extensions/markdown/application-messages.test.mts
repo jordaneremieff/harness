@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import {
-	SessionManager,
 	type BoundaryResult,
 	type ContextWithSystemEvent,
 	type CustomMessageEntryDraft,
 	type ExtensionAPI,
 	type ExtensionContext,
 	type MessageStartEvent,
+	SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { markdownMessages } from "./application-messages.ts";
 import type { PromptReply } from "./live-bridge.ts";

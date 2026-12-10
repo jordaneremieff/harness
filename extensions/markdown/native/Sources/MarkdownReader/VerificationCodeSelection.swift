@@ -1,3 +1,4 @@
+#if READER_CHECKS
 import AppKit
 
 /// Right-click behaviour of the project page: a code selection survives a secondary click on any
@@ -83,3 +84,4 @@ extension ProjectCheckSession {
             detail: "typed \(typed); prevented \(prevented); menu \(items); paste chosen \(chose) → [\(value)]")
     }
 }
+#endif

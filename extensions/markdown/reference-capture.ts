@@ -3,13 +3,13 @@ import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import {
-	digest,
-	LIMITS,
-	StoreError,
 	type AssetRecord,
 	type CapturedAsset,
+	digest,
 	type InspectionFailure,
+	LIMITS,
 	type ReferenceInventory,
+	StoreError,
 } from "./store.ts";
 
 export type ReferenceRunner = (tool: string, source: string) => Promise<string>;

@@ -1,4 +1,5 @@
 export {};
+
 declare global {
 	type LibraryStanding = "inbox" | "kept" | "trash";
 	type LibraryScope = "inbox" | "kept" | "drafts" | "repository" | "trash";

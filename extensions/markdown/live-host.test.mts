@@ -22,8 +22,8 @@ import {
 import * as Durable from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import { CODE_ASK_GUIDANCE, MARKDOWN_ASK_GUIDANCE } from "./application-message-content.ts";
-import { type MarkdownCommandCall, type MarkdownHost, markdownContribution } from "./durable.ts";
-import { ordinaryLive, PANE_NOTICE_TYPE, paneClosedNotice } from "./live-host.ts";
+import { type MarkdownHost, markdownContribution } from "./durable.ts";
+import { nativeConversationConnection, ordinaryLive, PANE_NOTICE_TYPE, paneClosedNotice } from "./live-host.ts";
 import {
 	type LiveBinding,
 	type LiveCommand,
@@ -31,7 +31,6 @@ import {
 	type LivePane,
 	type LiveState,
 	PANE_PROTOCOL,
-	readLiveConfig,
 } from "./live-protocol.ts";
 import { responseDigest } from "./responses.ts";
 import { connectTestPane } from "./test-live-pane.mts";
@@ -1054,21 +1053,7 @@ test("the real Durable contribution reconciles lost admission and edits only its
 		await (await conversation.submit({ type: "input", content: "An earlier unrelated request." }, context)).wait(
 			context,
 		);
-		const call: MarkdownCommandCall = {
-			args: "",
-			data: { op: "live" },
-			origin: "operator",
-			conversation,
-			context,
-			host,
-			invocationId: "live",
-		};
-		await assert.rejects(contribution.commands[0].run({ ...call, origin: "model" }), /Only a local operator/u);
-		const answer = await contribution.commands[0].run(call);
-		assert.notEqual(typeof answer, "string");
-		if (typeof answer === "string") throw new Error("No connection data");
-		const config = readLiveConfig((answer.data as { connection: unknown }).connection);
-		assert.equal(config.conversation, `durable:${host.storageId}:${conversation.id}`);
+		const config = await nativeConversationConnection(host, conversation);
 		const binding = pane();
 		const handle = (await post(config, "/connect", binding)).handle;
 		const untouched = pane();

@@ -1,6 +1,6 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { EDITOR_REQUEST_BYTES, editorWrite, type EditorOutcome } from "./editor-write.ts";
+import { EDITOR_REQUEST_BYTES, type EditorOutcome, editorWrite } from "./editor-write.ts";
 
 function invalid(message: string): EditorOutcome {
 	return { version: 1, ok: false, outcome: "not-committed", error: { code: "invalid", message } };

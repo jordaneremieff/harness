@@ -1,4 +1,5 @@
 export {};
+
 declare global {
 	interface ReaderBlock extends ReaderMappedBlock {}
 	interface ReaderDocument extends ReaderCoreDocument {}

@@ -2,23 +2,23 @@ import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import {
 	captureReferences,
-	inspectReferences,
 	type InspectionOptions,
 	type InspectionResult,
+	inspectReferences,
 	type KeptImages,
 } from "./reference-capture.ts";
 import {
+	type CapturedAsset,
 	digest,
+	type ErrorCode,
 	LIMITS,
 	MarkdownStore,
-	StoreError,
-	validateInput,
-	type CapturedAsset,
-	type ErrorCode,
 	type ReferenceInventory,
 	type Standing,
 	type StandingAction,
 	type StoredDocument,
+	StoreError,
+	validateInput,
 	type WriteInput,
 	type WriteResult,
 } from "./store.ts";

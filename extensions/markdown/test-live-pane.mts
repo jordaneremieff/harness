@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before } from "node:test";
-import { PANE_PROTOCOL, type LiveBinding, type LiveConfig } from "./live-protocol.ts";
+import { type LiveBinding, type LiveConfig, PANE_PROTOCOL } from "./live-protocol.ts";
 
 let home: string;
 const previous = process.env.PI_CODING_AGENT_DIR;

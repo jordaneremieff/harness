@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { scripts } from "./load.mts";
+
 test("product fixtures expose safe link/code markup with exact visible-text maps", () => {
 	let host: ReaderMemoryHost | undefined;
 	const context = scripts(

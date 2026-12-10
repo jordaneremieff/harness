@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
-import { ShowRequestSchema, type ShowRequest } from "./pane-state.ts";
 import {
 	arr,
 	bool,
@@ -10,15 +9,16 @@ import {
 	lit,
 	obj,
 	opt,
+	type Schema,
+	type Static,
 	str,
 	union,
 	unknown,
-	type Schema,
-	type Static,
 } from "@earendil-works/pi-schema";
 import { toolDisplay } from "./display.ts";
-import { coverageText, referenceSummary, ReferenceSummarySchema, type ReferenceSummary } from "./publish.ts";
-import { compareRevisions, ComparisonSchema, comparisonText } from "./revision-comparison.ts";
+import { type ShowRequest, ShowRequestSchema } from "./pane-state.ts";
+import { coverageText, type ReferenceSummary, ReferenceSummarySchema, referenceSummary } from "./publish.ts";
+import { ComparisonSchema, compareRevisions, comparisonText } from "./revision-comparison.ts";
 import {
 	type AssetRecord,
 	type Completeness,

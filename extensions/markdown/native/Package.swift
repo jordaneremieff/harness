@@ -24,7 +24,14 @@ let package = Package(
         .target(name: "EditorFeature", dependencies: ["MarkdownCore"]),
         .target(name: "MacPlatform", dependencies: ["MarkdownCore", "ReaderFeature"]),
         .executableTarget(name: "markdown-core", dependencies: ["MarkdownCore"]),
-        .executableTarget(name: "MarkdownReader", dependencies: ["MarkdownCore", "ReaderFeature", "EditorFeature", "MacPlatform", .product(name: "NativePane", package: "native-pane")]),
+        // The offscreen checks (Verification*.swift, AskCheck.swift, CodeAskCheck.swift) compile only
+        // under READER_CHECKS: in debug builds and in `node build.mts --checks`, never in the
+        // installed release build.
+        .executableTarget(
+            name: "MarkdownReader",
+            dependencies: ["MarkdownCore", "ReaderFeature", "EditorFeature", "MacPlatform", .product(name: "NativePane", package: "native-pane")],
+            swiftSettings: [.define("READER_CHECKS", .when(configuration: .debug))]
+        ),
         .testTarget(name: "EditorFeatureTests", dependencies: ["EditorFeature", "MarkdownCore"]),
         .testTarget(name: "MarkdownCoreTests", dependencies: ["MarkdownCore"]),
         .testTarget(name: "MacPlatformTests", dependencies: ["MacPlatform", "MarkdownCore"]),

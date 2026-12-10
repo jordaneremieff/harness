@@ -4,20 +4,21 @@ import { lstat, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { readSettings } from "./settings.ts";
-import { type LiveAction, type LiveConfig, type LivePane, type LiveResult, PANE_PROTOCOL } from "./live-protocol.ts";
 import { liveArguments } from "./live-launch.ts";
-import { MarkdownStore, type StoredDocument } from "./store.ts";
-import { responseSnapshotWrite, type ResponseSnapshot } from "./responses.ts";
+import { type LiveAction, type LiveConfig, type LivePane, type LiveResult, PANE_PROTOCOL } from "./live-protocol.ts";
 import {
-	editorCommand,
 	type EditorOpenIntent,
+	editorCommand,
 	PANE_MODE,
 	paneCommand,
 	paneRequestCommand,
 	projectCommand,
 } from "./pane-command.ts";
 import { compareWord, defaultProjectRoot, type ProjectSubject, projectArguments } from "./project.ts";
+import { type ResponseSnapshot, responseSnapshotWrite } from "./responses.ts";
+import { readSettings } from "./settings.ts";
+import { MarkdownStore, type StoredDocument } from "./store.ts";
+
 const PACKAGE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BUILD_REMEDY = "Run node extensions/markdown/native/build.mts with this client's Markdown app setting.";
 /** The reader opens only in a Rex pane; without the invoking Rex terminal it refuses before it writes anything. */
