@@ -115,6 +115,15 @@ import Testing
         }
     }
 
+    @Test func headingsFindTheirBlocksFromOnePassOverTheHTML() {
+        let blocks = [
+            WebBlock(key: "a", start: 0, end: 5, type: "heading1", html: "<h1 id=\"intro\">Intro</h1>"),
+            WebBlock(key: "b", start: 6, end: 20, type: "paragraph", html: "<p>See <a href=\"#intro\">it</a></p>"),
+            WebBlock(key: "c", start: 21, end: 40, type: "quote", html: "<blockquote><h2 id=\"inner\">In</h2><h3 id=\"intro\">Again</h3></blockquote>"),
+        ]
+        #expect(ReaderModel.anchorStarts(blocks) == ["intro": 0, "inner": 21])
+    }
+
     @Test func nativeDocumentBudgetsAreIndependentAtTheirExactLimits() throws {
         let emptyBlock: [String: Any] = ["key": "b", "start": 0, "end": 0, "type": "paragraph", "html": "", "map": [[0, 0, 0, 0]]]
         let overhead = try JSONSerialization.data(withJSONObject: [emptyBlock], options: [.withoutEscapingSlashes]).count
@@ -127,7 +136,15 @@ import Testing
         // JSON escapes each null, but the exact source has only two MiB of UTF-8 bytes.
         document["source"] = String(repeating: "\u{0}", count: ReaderBridgeCodec.sourceLimit)
         document["blocks"] = [block]
+        document["headings"] = [[String: Any]]()
         try ReaderBridgeCodec.validateNativeEnvelope(document)
+        // The outline takes the rendered bound of its own: thousands of headings exceed a message's.
+        let heading: [String: Any] = ["level": 2, "text": "Section 1000 with a title", "anchor": "section-1000-with-a-title", "start": 0]
+        var outlined = document
+        outlined["headings"] = Array(repeating: heading, count: 9_000)
+        try ReaderBridgeCodec.validateNativeEnvelope(outlined)
+        outlined["headings"] = [heading.merging(["text": String(repeating: "h", count: ReaderBridgeCodec.renderedLimit)]) { _, new in new }]
+        #expect(throws: ReaderBridgeError.oversized) { try ReaderBridgeCodec.validateNativeEnvelope(outlined) }
 
         var invalid = document
         invalid["source"] = String(repeating: "a", count: ReaderBridgeCodec.sourceLimit + 1)
@@ -284,7 +301,8 @@ import Testing
     @Test func scrollAndRestorePositionShareOneExactShape() throws {
         var state: [String: Any] = ["lock": "reading", "canUndo": false, "canRedo": false,
             "canBack": false, "canForward": false, "hasSelection": false, "findOpen": false]
-        var document: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "document", "source": "", "blocks": [[String: Any]]()]
+        var document: [String: Any] = ["v": ReaderBridgeCodec.envelopeVersion, "type": "document", "source": "", "blocks": [[String: Any]](),
+                                       "headings": [[String: Any]]()]
         try ReaderBridgeCodec.validateNativeEnvelope(document)
         let positions: [(Int, Double)] = [(0, 0), (27, -12.5), (ReaderBridgeCodec.sourceLimit + 1, 1e10),
             (ReaderBridgeCodec.maxInteger, Double.greatestFiniteMagnitude), (0, -Double.greatestFiniteMagnitude)]

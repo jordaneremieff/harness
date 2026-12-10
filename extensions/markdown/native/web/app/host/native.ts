@@ -190,6 +190,9 @@
 			ensure(typeof message.source === "string");
 			ensure(encoder.encode(message.source).length <= SOURCE, "Reader source exceeds its byte limit.");
 			delete metadata.source;
+			// The outline comes from the rendering, as the blocks do, and takes the same bound.
+			ensure(bytes(message.headings) <= BODY, "Reader outline exceeds its byte limit.");
+			delete metadata.headings;
 		}
 		if (bodyField && message[bodyField] !== undefined) {
 			const value = message[bodyField];

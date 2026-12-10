@@ -22,8 +22,16 @@
 			target.addEventListener(type, fn);
 			off.push(() => target.removeEventListener(type, fn));
 		}
+		// The blocks by key, made again when the controller's blocks change: Find and a selection look
+		// a block up for each element, and a long document has tens of thousands of them.
+		let keyed: { of: ReaderMappedBlock[]; map: Map<string, ReaderMappedBlock> } | null = null;
 		function blockFor(el: HTMLElement) {
-			return controller.blocks.find((b) => b.key === el.dataset.block);
+			if (keyed?.of !== controller.blocks) {
+				const map = new Map<string, ReaderMappedBlock>();
+				for (const block of controller.blocks) if (!map.has(block.key)) map.set(block.key, block);
+				keyed = { of: controller.blocks, map };
+			}
+			return keyed.map.get(el.dataset.block ?? "");
 		}
 		// The first block in view keeps its place on screen while the blocks change around it.
 		function holdStart() {

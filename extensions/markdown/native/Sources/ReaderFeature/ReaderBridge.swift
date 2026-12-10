@@ -424,9 +424,13 @@ public enum ReaderBridgeCodec {
                     throw ReaderBridgeError.invalid("base generation")
                 }
             }
-            var withoutSource = fields
-            withoutSource.removeValue(forKey: "source")
-            try validateArrayGroup(withoutSource, key: "blocks", limit: renderedLimit)
+            // The blocks and the outline come from the rendering, so each takes the rendered bound;
+            // a document with thousands of headings has an outline far above a message's bound.
+            var rendered = fields
+            rendered.removeValue(forKey: "source")
+            guard let headings = rendered.removeValue(forKey: "headings") as? [[String: Any]] else { throw ReaderBridgeError.invalid("headings") }
+            try validateJSONSize(headings, limit: renderedLimit)
+            try validateArrayGroup(rendered, key: "blocks", limit: renderedLimit)
         case "agentApply":
             try validateArrayGroup(fields, key: "edits", limit: editListLimit)
         case "reviewChanged":

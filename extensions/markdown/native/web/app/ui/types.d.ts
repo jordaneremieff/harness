@@ -257,7 +257,8 @@ declare global {
 		): { left: number; top: number; maxHeight: number; side: "below" | "above" | "over" };
 		keyCommand(key: ReaderKey, context: { input: boolean }): ReaderUICommand | null;
 		findStatus(count: number, index: number): string;
-		currentHeading(rows: { start: number; top: number }[], threshold: number): number;
+		/** The heading at a reading line: the last whose top is at or above it, else the first; -1 without any. */
+		currentHeading(count: number, top: (index: number) => number, threshold: number): number;
 		promptTransition(old: ReaderAskState, next: ReaderAskState): ReaderAskState;
 		promptLabel(state: ReaderAskState): string;
 		capturePassage(

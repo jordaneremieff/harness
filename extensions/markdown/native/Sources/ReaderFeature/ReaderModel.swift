@@ -508,6 +508,26 @@ public final class ReaderModel {
         base.merging(override) { _, value in value }
     }
 
+    /// The source start of the first block that holds each element ID, from one pass over the
+    /// blocks' HTML, so a document with thousands of headings finds each heading's block at once.
+    nonisolated static func anchorStarts(_ blocks: [WebBlock]) -> [String: Int] {
+        var starts: [String: Int] = [:]
+        let marker = Array(" id=\"".utf8)
+        for block in blocks {
+            let html = Array(block.html.utf8)
+            var at = 0
+            while at + marker.count <= html.count {
+                guard html[at..<(at + marker.count)].elementsEqual(marker) else { at += 1; continue }
+                let open = at + marker.count
+                guard let close = html[open...].firstIndex(of: UInt8(ascii: "\"")) else { break }
+                let id = String(decoding: html[open..<close], as: UTF8.self)
+                if starts[id] == nil { starts[id] = block.start }
+                at = close + 1
+            }
+        }
+        return starts
+    }
+
     func documentPayload(snapshot: DocumentSnapshot, rendered: RenderedDocument, generation: UInt64,
                          position: ReadingPosition?, includeOverride: Bool = true) -> [String: Any] {
         documentPayload(snapshot: snapshot, rendered: rendered, generation: generation, position: position,
@@ -540,9 +560,9 @@ public final class ReaderModel {
         } else { standing = nil }
         meta = mergedMetadata(meta, override: metadata)
         if let backLabel { meta["back"] = ["label": backLabel] } else { meta.removeValue(forKey: "back") }
+        let starts = Self.anchorStarts(rendered.blocks)
         let headings: [[String: Any]] = rendered.outline.map { heading in
-            ["level": heading.level, "text": heading.title, "anchor": heading.id,
-             "start": rendered.blocks.first(where: { $0.html.contains("id=\"" + heading.id + "\"") })?.start ?? 0]
+            ["level": heading.level, "text": heading.title, "anchor": heading.id, "start": starts[heading.id] ?? 0]
         }
         var result: [String: Any] = [
             "v": ReaderBridgeCodec.envelopeVersion, "type": "document", "presentation": UUID().uuidString, "meta": meta,

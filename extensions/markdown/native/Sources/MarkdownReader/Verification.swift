@@ -28,7 +28,7 @@ struct Verification {
     }
 
     static let pageCheckNames = [
-        "latest-explicit-open-wins", "find-across-inline-formatting", "code-copy-crlf", "long-path-opens", "table-column-geometry", "wide-code-and-tables", "layout-fits-every-pane-size",
+        "latest-explicit-open-wins", "find-across-inline-formatting", "code-copy-crlf", "long-path-opens", "large-document-opens-fast", "table-column-geometry", "wide-code-and-tables", "layout-fits-every-pane-size",
         "document-script-inert-under-csp", "read-takes-no-edit", "other-envelope-version-refused", "read-edit-opens-source",
         "document-shortcuts-copy-and-refresh", "palette-and-menu-keys", "bridge-typing-exact-line-endings",
         "published-writing-undo-matches-source", "escape-layers-notices-and-focus", "agent-hold-change-panel-find-and-code", "ask-card-keeps-newest-exchange-in-view", "ask-card-and-tray-fit-together", "ask-batch-sends-one-prompt", "ask-marks-reopen-cards-and-command-d", "text-fields-keep-editing-keys", "ask-from-open-block-and-let-it", "ask-sends-from-stored-live-pane", "narrow-writing-bar-keeps-save-icon", "agent-change-keeps-reading-position", "context-menu-ask-floats-beside-selection", "page-context-menu-replaces-system-menu", "real-keys-and-clicks-reach-find-and-menu", "selection-strip-clears-selection-under-bar", "triple-click-selection-before-heading-and-earlier-ask", "find-close-clears-highlights",
@@ -81,6 +81,7 @@ struct Verification {
                 await run("find-across-inline-formatting") { await context.inlineFind(keep: &keep) }
                 await run("code-copy-crlf") { await context.codeLineEndings(keep: &keep) }
                 await run("long-path-opens") { await context.longPath(keep: &keep) }
+                await run("large-document-opens-fast") { await context.largeDocument(keep: &keep) }
                 await run("table-column-geometry") { await context.tableColumnWidths(keep: &keep) }
                 await run("wide-code-and-tables") { await context.wideBlocks(keep: &keep) }
                 await run("layout-fits-every-pane-size") { await context.layoutAcrossPaneSizes(keep: &keep) }
@@ -2707,6 +2708,62 @@ struct Context {
             let pass = ready && shown["title"] as? String == file.lastPathComponent && copied.contains("Source: file:\(path),")
             return .init(name: name, pass: pass,
                          detail: "path \(path.utf8.count) bytes; document ready \(ready); title \(shown["title"] ?? "?"); place \((shown["place"] as? String ?? "").suffix(60)); copied reference \(copied.contains("Source: file:\(path),"))")
+        } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
+    }
+
+    /// A Markdown file of about 1.4 MB: 9,000 sections, each a heading, a paragraph and a code
+    /// block, 27,000 blocks in all. It opens, and stays usable: the time of each stage, then
+    /// jumps through it, a style change and a Find, each within a bound.
+    func largeDocument(keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "large-document-opens-fast"
+        do {
+            var source = "# Big document\n\n"
+            for n in 1...9_000 {
+                source += "## Section \(n)\n\nParagraph \(n) with some text to fill the line and make the source long enough for the timing probe. It repeats.\n\n```ts\nconst a\(n) = \(n);\n```\n\n"
+            }
+            let url = workspace.appendingPathComponent("large.md")
+            try Data(source.utf8).write(to: url)
+            // Opened as a pane opens it, without the check mode, which restyles the whole page.
+            let model = ReaderModel(reference: .file(path: FileAccess.canonicalPath(url.path)), platform: CheckRunner.platform(), state: windows.state)
+            // The window closes with the check: the overflow grid probes small pages, not this one.
+            let window = CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700)
+            defer { window.close() }
+            let started = Date()
+            await model.open(revision: nil, digest: nil, origin: nil)
+            let opened = Date().timeIntervalSince(started) * 1000
+            let t = model.timings
+            // Each jump sets the scroll, sends its event and lays the page out; a style change on a
+            // block lays it out again.
+            let page = await js(model, """
+            const s = document.querySelector('[data-role="scroller"]'), out = { blocks: document.querySelectorAll('#doc > *').length, rows: document.querySelectorAll('.toc a').length };
+            // The layout the page owes once the document is in: the rest of its first screen.
+            const t0 = performance.now(); document.body.offsetHeight; out.settle = Math.round(performance.now() - t0);
+            const steps = [];
+            for (const f of [0.5, 0.9, 0.1, 0.7]) {
+              const t = performance.now(); s.scrollTop = (s.scrollHeight - s.clientHeight) * f; s.dispatchEvent(new Event('scroll')); document.body.offsetHeight;
+              steps.push(Math.round(performance.now() - t));
+            }
+            out.steps = steps;
+            const b = document.querySelector('#doc > :nth-child(900)'), t = performance.now(); b.style.fontWeight = '600'; b.getBoundingClientRect(); b.style.fontWeight = ''; b.getBoundingClientRect();
+            out.style = Math.round(performance.now() - t);
+            return out;
+            """) as? [String: Any] ?? [:]
+            let steps = (page["steps"] as? [NSNumber] ?? []).map(\.doubleValue)
+            let style = (page["style"] as? NSNumber)?.doubleValue ?? 9_999
+            let settle = (page["settle"] as? NSNumber)?.doubleValue ?? 9_999
+            let findStart = Date()
+            let found = await findState(model, query: "Section 8999")
+            let findMs = Date().timeIntervalSince(findStart) * 1000
+            // With the Find bar open, another query searches again.
+            let againStart = Date()
+            let again = await findState(model, query: "Section 4500")
+            let againMs = Date().timeIntervalSince(againStart) * 1000
+            let read = t?.readMilliseconds ?? -1, render = t?.renderMilliseconds ?? -1, display = t?.displayMilliseconds ?? -1
+            let pass = model.page.documentReady && page["blocks"] as? Int == 27_001 && page["rows"] as? Int == 9_001
+                && opened + settle < 12_000 && steps.count == 4 && steps.allSatisfy { $0 < 250 } && style < 250 && findMs < 3_000 && found?.count == 1 && againMs < 1_000 && again?.count == 1
+            return .init(name: name, pass: pass, detail: String(format: "%d bytes, %@ blocks, %@ outline rows; read %.0f ms, render %.0f ms, display %.0f ms, open %.0f ms, then layout %.0f ms; jumps %@ ms; style change %.0f ms; Find %.0f ms as it opens (%d match), %.0f ms for the next query (%d match)",
+                source.utf8.count, "\(page["blocks"] ?? "?")", "\(page["rows"] ?? "?")", read, render, display, opened, settle,
+                steps.map { String(format: "%.0f", $0) }.joined(separator: "/"), style, findMs, found?.count ?? -1, againMs, again?.count ?? -1))
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 

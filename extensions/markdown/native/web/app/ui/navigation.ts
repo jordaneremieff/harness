@@ -95,7 +95,8 @@
 		function narrow() {
 			return getComputedStyle(toc).position === "absolute";
 		}
-		let blockElements = new Map<number, HTMLElement>();
+		let blockElements = new Map<number, HTMLElement>(),
+			currentRow: HTMLElement | null = null;
 		function block(start: number) {
 			return blockElements.get(start) ?? [...blockElements.values()].find((node) => Number(node.dataset.end) >= start);
 		}
@@ -151,9 +152,21 @@
 		function readingTop() {
 			return Math.max(page.getBoundingClientRect().top, api.uiDOM.chromeBottom());
 		}
+		/** The first block whose bottom is below a line: blocks stand in order, so a binary search finds it. */
+		function blockAt(top: number) {
+			const blocks = doc.children;
+			let low = 0,
+				high = blocks.length;
+			while (low < high) {
+				const mid = (low + high) >> 1;
+				if (blocks[mid].getBoundingClientRect().bottom > top) high = mid;
+				else low = mid + 1;
+			}
+			return blocks[low] as HTMLElement | undefined;
+		}
 		function position() {
 			const top = readingTop();
-			const node = [...doc.children].find((n) => n.getBoundingClientRect().bottom > top) as HTMLElement | undefined;
+			const node = blockAt(top);
 			return {
 				blockStart: Number(node?.dataset.start ?? 0),
 				offsetY: (node?.getBoundingClientRect().top ?? top) - top,
@@ -190,6 +203,17 @@
 			if (cursor >= 0 && cursor < history.length - 1)
 				root.append(button("Forward", "forward", () => nav.back(true), { className: "back" }));
 		}
+		/** The last heading that starts at or before a point; headings stand in order of their starts. */
+		function lastAtOrBefore(hs: ReaderHeading[], start: number) {
+			let low = 0,
+				high = hs.length;
+			while (low < high) {
+				const mid = (low + high) >> 1;
+				if (hs[mid].start <= start) low = mid + 1;
+				else high = mid;
+			}
+			return low - 1;
+		}
 		function sectionHits() {
 			const counts = new Map<number, number>(),
 				hs = ctx.headings(),
@@ -197,7 +221,7 @@
 			for (const match of matches) {
 				const b = byKey.get(match.key);
 				if (!b) continue;
-				const h = hs.findLast((h) => h.start <= b.start);
+				const h = hs[lastAtOrBefore(hs, b.start)];
 				if (h) counts.set(h.start, (counts.get(h.start) ?? 0) + 1);
 			}
 			return counts;
@@ -334,10 +358,11 @@
 				const headings = ctx.headings(),
 					minimum = Math.min(6, ...headings.map((h) => h.level)),
 					query = filter.value.trim().toLocaleLowerCase();
-				rows.replaceChildren();
+				currentRow = null;
 				count.textContent = headings.length ? String(headings.length) : "";
-				for (const h of headings.filter((h) => h.text.toLocaleLowerCase().includes(query)))
-					rows.append(outlineLink(h, minimum));
+				rows.replaceChildren(
+					...headings.filter((h) => h.text.toLocaleLowerCase().includes(query)).map((h) => outlineLink(h, minimum)),
+				);
 				if (!rows.children.length)
 					rows.append(
 						el("div", { class: "empty" }, headings.length ? "No matching headings" : "This document has no headings"),
@@ -349,20 +374,21 @@
 				// In Source, a heading has the position of its first character in the field.
 				const inSource = ctx.source.shown,
 					headings = ctx.headings(),
-					positions = headings.map((h) => ({
-						start: h.start,
-						top: inSource
-							? (ctx.source.bounds({ start: h.start, end: h.start })?.top ?? Infinity)
-							: (block(h.start)?.getBoundingClientRect().top ?? Infinity),
-					}));
+					top = (i: number) =>
+						inSource
+							? (ctx.source.bounds({ start: headings[i].start, end: headings[i].start })?.top ?? Infinity)
+							: (block(headings[i].start)?.getBoundingClientRect().top ?? Infinity);
 				const at = api.uiLogic.currentHeading(
-						positions,
+						headings.length,
+						top,
 						inSource ? (ctx.source.viewTop() ?? 0) : page.getBoundingClientRect().top + 74,
 					),
 					start = headings[at]?.start;
-				for (const row of rows.querySelectorAll<HTMLElement>("[data-heading-start]")) {
-					setCurrentRow(row, Number(row.dataset.headingStart) === start);
-				}
+				// Only the row that stops being current and the row that becomes current change.
+				const row = start === undefined ? null : rows.querySelector<HTMLElement>(`[data-heading-start="${start}"]`);
+				if (currentRow && currentRow !== row) setCurrentRow(currentRow, false);
+				currentRow = row;
+				if (row) setCurrentRow(row, true);
 			},
 			toggleOutline() {
 				if (narrow()) toggleSheet();

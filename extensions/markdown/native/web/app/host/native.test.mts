@@ -560,16 +560,29 @@ test("edits use their exact compact JSON bound independently of metadata", () =>
 	edits[1].text += "x";
 	assert.throws(() => api.bridge.page(page), /byte limit/);
 });
-test("large document groups do not enlarge the remaining metadata allowance", () => {
+test("large document groups, the outline among them, do not enlarge the remaining metadata allowance", () => {
 	const api = bridge(),
 		message = { ...documentMessage("é".repeat(1024 * 1024)), padding: "" };
 	const rest: Record<string, unknown> = { ...message };
 	delete rest.source;
 	delete rest.blocks;
+	delete rest.headings;
 	message.padding = "a".repeat(256 * 1024 - Buffer.byteLength(JSON.stringify(rest)));
 	assert.equal(api.bridge.native(message).type, "document");
 	message.padding += "a";
 	assert.throws(() => api.bridge.native(message), /byte limit/);
+});
+test("an outline of thousands of headings takes the rendered bound, not the metadata bound", () => {
+	const api = bridge(),
+		message: Record<string, unknown> = documentMessage("# a\n".repeat(9000));
+	message.headings = Array.from({ length: 9000 }, (_, i) => ({
+		level: 1,
+		text: `Section ${i} with a title`,
+		anchor: `section-${i}`,
+		start: i * 4,
+	}));
+	assert.ok(Buffer.byteLength(JSON.stringify(message.headings)) > 256 * 1024);
+	assert.equal(api.bridge.native(message).type, "document");
 });
 test("the zoom state is a positive level with both step flags, and a document carries it", () => {
 	const api = bridge();

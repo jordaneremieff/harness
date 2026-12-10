@@ -109,7 +109,8 @@
     &[data-level="1"] { font-weight: 650; color: var(--heading); }
     &[data-level="2"] { font-weight: 550; }
     &[data-level="3"], &[data-level="4"], &[data-level="5"], &[data-level="6"] { color: var(--ink-2); font-size: 12.5px; }
-    &[aria-current="true"] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+    /* The current heading changes colour only, so following it never lays the outline out again. */
+    &[aria-current="true"] { background: var(--accent-soft); color: var(--accent-text); }
     &[data-hits] .n { color: var(--warn); font-weight: 650; }
   }
   .toc .empty { padding: 10px 12px; font-size: 13px; color: var(--ink-3); }

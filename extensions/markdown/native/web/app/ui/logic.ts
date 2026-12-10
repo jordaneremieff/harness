@@ -443,13 +443,16 @@
 		promptTransition,
 		diffWords,
 		findStatus: (count, index) => (count ? `${Math.min(count, Math.max(1, index + 1))} of ${count}` : "No matches"),
-		currentHeading: (rows, threshold) => {
-			let index = rows.length ? 0 : -1;
-			for (let i = 0; i < rows.length; i++) {
-				if (rows[i].top > threshold) break;
-				index = i;
+		currentHeading: (count, top, threshold) => {
+			// Headings stand in document order, so their tops rise: a binary search reads few of them.
+			let low = 0,
+				high = count;
+			while (low < high) {
+				const mid = (low + high) >> 1;
+				if (top(mid) > threshold) high = mid;
+				else low = mid + 1;
 			}
-			return index;
+			return count ? Math.max(0, low - 1) : -1;
 		},
 		capturePassage,
 		reanchorPassage,

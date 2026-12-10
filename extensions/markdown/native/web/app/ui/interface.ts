@@ -187,11 +187,10 @@
 		function sourceHeadingText(block: ReaderMappedBlock) {
 			return controller.doc?.source.slice(block.start, block.end).replace(/^#{1,6}\s+|\s+#+$/gu, "") ?? "";
 		}
-		function headingRow(block: ReaderMappedBlock): ReaderHeading[] {
+		function headingRow(block: ReaderMappedBlock, nodes: Map<string, HTMLElement>): ReaderHeading[] {
 			const matches = /^heading([1-6])$/.exec(block.type);
 			if (!matches) return [];
-			const node = doc.querySelector<HTMLElement>(`[data-block="${CSS.escape(block.key)}"]`);
-			const heading = node?.querySelector("h1,h2,h3,h4,h5,h6");
+			const heading = nodes.get(block.key)?.querySelector("h1,h2,h3,h4,h5,h6");
 			return [
 				{
 					level: Number(matches[1]),
@@ -204,7 +203,13 @@
 		function headings(): ReaderHeading[] {
 			if (headingBlocks === controller.blocks) return headingRows;
 			headingBlocks = controller.blocks;
-			headingRows = controller.blocks.flatMap(headingRow);
+			// The page's blocks by key, from one pass: a document with thousands of headings finds each at once.
+			const nodes = new Map<string, HTMLElement>();
+			for (const node of doc.querySelectorAll<HTMLElement>("[data-block]")) {
+				const key = node.dataset.block;
+				if (key !== undefined && !nodes.has(key)) nodes.set(key, node);
+			}
+			headingRows = controller.blocks.flatMap((block) => headingRow(block, nodes));
 			return headingRows;
 		}
 		async function hostCommand(name: string, args: Record<string, unknown> = {}) {

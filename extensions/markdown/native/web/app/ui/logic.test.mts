@@ -534,3 +534,31 @@ test("the selection strip never covers the selected lines", () => {
 	const tallLow = logic.stripPlacement({ top: 300, bottom: 2000, left: 100, right: 600 }, strip, pane);
 	assert.deepEqual([tallLow.side, tallLow.top], ["above", 300 - 8 - 30]);
 });
+
+test("the current heading is the last at or above the reading line, found from few tops", () => {
+	const tops = [-900, -300, 40, 75, 400, 1200];
+	const read: number[] = [];
+	const top = (i: number) => {
+		read.push(i);
+		return tops[i];
+	};
+	assert.equal(logic.currentHeading(tops.length, top, 74), 2);
+	assert.ok(read.length <= 4, `read ${read.length} tops`);
+	assert.equal(
+		logic.currentHeading(tops.length, (i) => tops[i], 75),
+		3,
+	);
+	assert.equal(
+		logic.currentHeading(tops.length, (i) => tops[i] + 2000, 74),
+		0,
+		"above every heading the first is current",
+	);
+	assert.equal(
+		logic.currentHeading(tops.length, (i) => tops[i] - 5000, 74),
+		5,
+	);
+	assert.equal(
+		logic.currentHeading(0, () => 0, 74),
+		-1,
+	);
+});
