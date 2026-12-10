@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import fsPromises, { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it, test, type TestContext } from "node:test";
+import { describe, it, type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { NamedData } from "./data.ts";
 import { namedDataRevision, PolicyMutationCancelledError, type RuleEvent, RuleRegistry } from "./local-rules.ts";
 import { preparedPolicyFor } from "./prepared.ts";
-import { constants } from "node:fs";
 import { type PackageDefinitionRow, packageRowRevision } from "./rule.ts";
 
 const audit = { surface: "command" as const, at: "2026-09-12T00:00:00.000Z", session: "synthetic", model: null };

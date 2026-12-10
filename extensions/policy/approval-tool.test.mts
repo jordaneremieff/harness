@@ -1,7 +1,7 @@
 /** Deterministic approval contracts, not a natural-language intent classifier. */
 import assert from "node:assert/strict";
-import fsPromises, { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
+import fsPromises, { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,13 +12,13 @@ import {
 	PolicyMutationCancelledError,
 	type ProposalEvent,
 	proposalRevision,
-	reduceRuleEvents,
 	RULES_FILE,
 	RuleRegistry,
+	reduceRuleEvents,
 	validateRuleEvent,
 } from "./local-rules.ts";
 import type { PolicyMode } from "./mode.ts";
-import { type OperatorRuleAudit, effectiveState } from "./rule.ts";
+import { effectiveState, type OperatorRuleAudit } from "./rule.ts";
 import { PolicyApproveParams, registerRuleTools } from "./tools.ts";
 
 type Tool = Parameters<ExtensionAPI["registerTool"]>[0];

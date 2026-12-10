@@ -5,9 +5,9 @@
 
 import { compileRule } from "./compiler.ts";
 import { type NamedData, type PreparedNamedData, prepareNamedData } from "./data.ts";
+import type { RuleSnapshot } from "./local-rules.ts";
 import { PROGRAM_PHASES, type ProgramPhase, type ProgramRule, programSteps } from "./program.ts";
 import { contentRevision, effectiveState, type RuleRecord } from "./rule.ts";
-import type { RuleSnapshot } from "./local-rules.ts";
 
 export interface PreparedPolicy {
 	/** Identity of the authoritative bytes this generation was prepared from. */

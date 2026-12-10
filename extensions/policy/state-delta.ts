@@ -1,5 +1,5 @@
-import type { JsonValue } from "@earendil-works/chord/json";
 import { isDeepStrictEqual } from "node:util";
+import type { JsonValue } from "@earendil-works/chord/json";
 
 function isObject(value: JsonValue | undefined): value is { [key: string]: JsonValue } {
 	return value !== null && typeof value === "object" && !Array.isArray(value);

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { RuleSnapshot } from "./local-rules.ts";
 import type { PolicyMode } from "./mode.ts";
-import { validateFactsProgram, type FactsProgram, type InputPlan, type ProgramEvaluation } from "./program.ts";
+import { type FactsProgram, type InputPlan, type ProgramEvaluation, validateFactsProgram } from "./program.ts";
 import type { PolicyRecord } from "./record.ts";
 import type { RuleRecord } from "./rule.ts";
 import { PolicyRuntime } from "./runtime.ts";

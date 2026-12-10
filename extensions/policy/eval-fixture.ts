@@ -1,9 +1,9 @@
-import { type Static, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { int, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 
 import type { NamedData } from "./data.ts";
 import registerPolicy from "./index.ts";

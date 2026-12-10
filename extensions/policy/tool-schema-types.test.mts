@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { Schema } from "@earendil-works/pi-schema";
-import { PolicyApproveParams, PolicyProposeParams, PolicyRulesParams } from "./tools.ts";
 import { PolicyControlParams } from "./control.ts";
+import { PolicyApproveParams, PolicyProposeParams, PolicyRulesParams } from "./tools.ts";
 
 /**
  * Some providers reject a tool schema whose parameters root is not `type: "object"`

@@ -5,9 +5,9 @@ import { snapshotData } from "./data.ts";
 import {
 	captureProgramEvidence,
 	evaluatePrograms,
+	type FactsProgram,
 	observationSelected,
 	planInput,
-	type FactsProgram,
 } from "./program.ts";
 import type { RuleRecord } from "./rule.ts";
 

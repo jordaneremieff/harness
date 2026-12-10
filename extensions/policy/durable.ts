@@ -41,22 +41,23 @@
  * at-most-once: a newly applied completion writes one record after its state
  * commit.
  */
-import { bool, lit, num, obj, opt, type Schema, str, type Static } from "@earendil-works/pi-schema";
+
 import { randomUUID } from "node:crypto";
-import { validateToolArguments } from "@earendil-works/pi-ai";
-import {
-	ActionApprovals,
-	actionAuthority,
-	actionRegistryAuthority,
-	type ActionBinding,
-	type ActionControl,
-	sameActionInput,
-} from "./action-approval.ts";
 import type { Context } from "@earendil-works/chord/context";
 import { copyJson, type JsonValue } from "@earendil-works/chord/json";
+import type { Message, ToolCall } from "@earendil-works/pi-ai";
+import { validateToolArguments } from "@earendil-works/pi-ai";
 import type { AgentSessionServices } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
-import type { Message, ToolCall } from "@earendil-works/pi-ai";
+import { bool, lit, num, obj, opt, type Schema, type Static, str } from "@earendil-works/pi-schema";
+import {
+	ActionApprovals,
+	type ActionBinding,
+	type ActionControl,
+	actionAuthority,
+	actionRegistryAuthority,
+	sameActionInput,
+} from "./action-approval.ts";
 
 import { authoringGuide, checkDraft, type DraftCheckContext } from "./authoring.ts";
 import { captureFor, ruleScopeMatches } from "./classify.ts";
@@ -68,42 +69,6 @@ import {
 	validateControl,
 } from "./control.ts";
 import { isOwnedInput, ownInput, prepareSchema, snapshotData, UNKNOWN } from "./data.ts";
-import { makeRuleAudit, PolicyMutationCancelledError, RuleRegistry, type RuleSnapshot } from "./local-rules.ts";
-import type { PolicyMode } from "./mode.ts";
-import { type PreparedPolicy, preparedPolicyFor } from "./prepared.ts";
-import { inspectionFacts } from "./presentation.ts";
-import { readSettings } from "./settings.ts";
-import { readFireSummary, readRecentActivity, terminalSafe } from "./panel.ts";
-import {
-	readViewRequest,
-	serializeFireSummary,
-	serializeSnapshot,
-	type PolicyViewAnswer,
-	type PolicyViewRequest,
-} from "./view-protocol.ts";
-import {
-	type EvaluationContext,
-	createEvaluationFrame,
-	evaluatePrograms,
-	type InputPlan,
-	observationSelected,
-	planInput,
-	PROGRAM_ACTIONS,
-	PROGRAM_PHASES,
-	type ProgramEvaluation,
-	type ProgramRule,
-	programSteps,
-	captureProgramEvidence,
-} from "./program.ts";
-import {
-	boundedRows,
-	metadata,
-	publicState,
-	relevantEvaluations,
-	refusalText,
-	samePin,
-	telemetryDecisionRows,
-} from "./runtime.ts";
 import {
 	GUIDANCE_HISTORY_LIMITS,
 	type GuidanceRecord,
@@ -111,11 +76,31 @@ import {
 	type GuidanceStatus,
 	guidanceHistory,
 	guidanceText,
+	type PreparedGuidanceSelection,
 	parseGuidanceRecord,
 	planGuidance,
-	type PreparedGuidanceSelection,
 	prepareGuidanceSelection,
 } from "./guidance-history.ts";
+import { makeRuleAudit, PolicyMutationCancelledError, RuleRegistry, type RuleSnapshot } from "./local-rules.ts";
+import type { PolicyMode } from "./mode.ts";
+import { createObservationClock } from "./observation-clock.ts";
+import { readFireSummary, readRecentActivity, terminalSafe } from "./panel.ts";
+import { type PreparedPolicy, preparedPolicyFor } from "./prepared.ts";
+import { inspectionFacts } from "./presentation.ts";
+import {
+	captureProgramEvidence,
+	createEvaluationFrame,
+	type EvaluationContext,
+	evaluatePrograms,
+	type InputPlan,
+	observationSelected,
+	PROGRAM_ACTIONS,
+	PROGRAM_PHASES,
+	type ProgramEvaluation,
+	type ProgramRule,
+	planInput,
+	programSteps,
+} from "./program.ts";
 import {
 	type CallEffects,
 	type CallOutcome,
@@ -133,30 +118,38 @@ import {
 	type OperatorRuleAudit,
 	type RuleMatchContext,
 } from "./rule.ts";
-import { SHELL_CARD_BYTES, shellContractCard } from "./shell-card.ts";
-import { writeContents } from "./state-delta.ts";
+import {
+	boundedRows,
+	metadata,
+	publicState,
+	refusalText,
+	relevantEvaluations,
+	samePin,
+	telemetryDecisionRows,
+} from "./runtime.ts";
+import { readSettings } from "./settings.ts";
 import { ObservationState, type StatePin, type StateView } from "./state.ts";
-import { createObservationClock } from "./observation-clock.ts";
+import { writeContents } from "./state-delta.ts";
 import { PolicyWriter, TelemetryNotices } from "./store.ts";
-import type { AppendTelemetry, TelemetryHealth, TelemetryRetention } from "./telemetry-files.ts";
 import { readTelemetryPage } from "./telemetry.ts";
+import type { AppendTelemetry, TelemetryHealth, TelemetryRetention } from "./telemetry-files.ts";
 import {
 	approvalReadback,
 	boundedInspection,
 	capabilitiesPage,
 	dataPage,
 	formatCatalog,
-	type PolicyCapabilities,
-	type PolicyInspectionView,
 	POLICY_APPROVE_DESCRIPTION,
 	POLICY_PROPOSE_DESCRIPTION,
 	POLICY_RULES_DESCRIPTION,
+	PolicyApproveParams,
+	type PolicyCapabilities,
+	type PolicyInspectionView,
+	PolicyProposeParams,
+	PolicyRulesParams,
 	type PolicyToolContext,
 	type PolicyToolScope,
 	parseAuthoringDraft,
-	PolicyApproveParams,
-	PolicyProposeParams,
-	PolicyRulesParams,
 	policyDataInspection,
 	proposalReceipt,
 	rulesDetails,
@@ -168,6 +161,13 @@ import {
 	validateInspectionParams,
 	validateProposal,
 } from "./tools.ts";
+import {
+	type PolicyViewAnswer,
+	type PolicyViewRequest,
+	readViewRequest,
+	serializeFireSummary,
+	serializeSnapshot,
+} from "./view-protocol.ts";
 
 const MAX_CATALOG_TOOLS = 1024;
 const MAX_MEMO_INPUT_BYTES = 16 * 1024;
@@ -303,7 +303,6 @@ type PolicyStateValue = Durable.JsonObject & {
 	completedCalls: JsonValue[];
 	incomplete: number;
 	stale: number;
-	shellCard: string | null;
 };
 
 /** Conversation-scoped guidance ledger. Latest history, current fork, no automatic checkpoints. */
@@ -590,7 +589,6 @@ export async function createPolicyDurableExtension(
 				() =>
 					"Find policy_rules to inspect rules, guidance and mode. Carry operator decisions through the policy tools.",
 			),
-			section("policy_shell", (input, context) => runtime.shellCard(input, context)),
 		],
 		hooks: [
 			hook(ToolTask, {
@@ -639,7 +637,6 @@ function initialPolicyStateValue(): PolicyStateValue {
 		completedCalls: [],
 		incomplete: 0,
 		stale: 0,
-		shellCard: null,
 	};
 }
 
@@ -677,10 +674,6 @@ function normalizePolicyState(raw: Readonly<PolicyStateValue> | undefined): Poli
 			: [],
 		incomplete: safeInteger(value.incomplete) ?? 0,
 		stale: safeInteger(value.stale) ?? 0,
-		shellCard:
-			typeof value.shellCard === "string" && Buffer.byteLength(value.shellCard, "utf8") <= SHELL_CARD_BYTES
-				? value.shellCard
-				: null,
 	};
 }
 
@@ -1880,27 +1873,6 @@ class DurablePolicyRuntime {
 			...(update.correction ? { isError: true } : {}),
 			...(output !== undefined ? { output } : {}),
 		};
-	}
-
-	/** Freeze the initial shell snapshot so every request retains the same system section. */
-	async shellCard(input: Durable.PromptInput, context: Context): Promise<string | undefined> {
-		const surface: PolicySurface = {
-			conversationId: input.conversationId,
-			agent: async () => input.agent,
-			snapshot: (token, conversationId, ctx) => input.read.snapshot(token, conversationId, ctx),
-			commit: (change, ctx) => this.harness.commit(change, ctx),
-		};
-		return this.withState(surface, context, async (state) => {
-			if (state.shellCard !== null) return state.shellCard || undefined;
-			const { snapshot, agent, scope, installed } = await this.activeRules(surface, context);
-			state.shellCard =
-				PROJECTION_MODES.includes(this.effectiveMode(snapshot)) &&
-				[...agent.tools, ...agent.callable].some((tool) => tool.name === "bash")
-					? (shellContractCard(snapshot.records.values(), scope, this.publicContext(snapshot, agent, 1, installed)) ??
-						"")
-					: "";
-			return state.shellCard || undefined;
-		});
 	}
 
 	async beforeRequest(

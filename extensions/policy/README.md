@@ -243,26 +243,20 @@ bound upstream traversal or sorting.
 
 ### Starter catalogue
 
-The [bundled catalogue](catalog.ts) seeds a missing registry once. A package update makes
-new definitions available in `policy_rules` with `view:"catalog"`, but never installs
-those definitions over an existing store. An intentionally empty store stays empty;
-local replacements, overrides and retired rules stay as they are.
-
-Use the packaged guidance as advice when it is enough for the task. For a requested
-stored update, use `import-preview` for the one rule, inspect its current and resulting
-state and effect, then use `import` with that revision under exact authority. Do not import
-the whole catalogue to obtain one guidance update. The import preserves overrides, but
-replaces the selected definition and can restore a retired rule. Treat a resulting denial,
-exact approval gate or correction as a control, not a guidance update. After import, read
-back the rule and verify the intended effect in the effective mode.
+The [bundled catalogue](catalog.ts) seeds a missing registry once. Rows that the store holds
+from the seed or an exact import follow the installed package on every read: a changed
+bundled definition replaces the stored one with its override kept, and a definition the
+package no longer ships leaves the store. Rows that an approved local proposal defined stay
+as the operator left them, and so do retired rules. A new bundled definition joins only
+through `import-preview` and `import` with its revision under exact authority; an
+intentionally empty store stays empty.
 
 | Built-in rules | Initial behaviour |
 | --- | --- |
-| `routing.*`, `form.*`, `bounds.*` | Guide tool choice, command form and scope; deny selected costly traversal and uncapped search forms before execution. Reader guidance requires an active `read` tool. These rules do not guarantee command bounds or set deadlines. |
+| `form.*`, `bounds.*` | Guide command form and scope; deny selected costly traversal and uncapped search forms before execution. A downstream `wc` counts the output, so it bounds the output. These rules do not guarantee command bounds or set deadlines. |
 | `arguments.schema` | Deny known-invalid final arguments. Unavailable validation does not trigger the rule. |
 | `recovery.repeated-errors` | Retain guidance after three consecutive execution errors within 30 seconds. Success resets the streak; denials and unexecuted calls do not count. |
 | `recovery.pillars-application` | Guide after a successful draftless entry read; a successful draft before projection clears it. See the [recovery convention](../../docs/conventions/policy-recovery.md). |
-| `resources.output-volume` | Guide once per period after 524,288 UTF-8 text bytes before policy guidance, over up to 16 executed results in five minutes. Volume does not establish excess. |
 
 ### Observations and model guidance
 

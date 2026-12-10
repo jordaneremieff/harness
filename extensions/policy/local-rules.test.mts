@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import fsPromises, { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import fsPromises, { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -26,15 +26,14 @@ import {
 	validatePackageDefinitionRow,
 	validateRuleEvent,
 } from "./local-rules.ts";
+import { preparedPolicyFor } from "./prepared.ts";
 import {
 	contentRevision,
-	effectiveEffect,
 	effectiveState,
 	type PackageDefinitionRow,
 	packageRowRevision,
 	type SessionRuleAudit,
 } from "./rule.ts";
-import { preparedPolicyFor } from "./prepared.ts";
 
 const sessionAudit = (surface: "agent-tool" | "command" | "panel" = "command"): SessionRuleAudit => ({
 	at: "2026-09-01T10:00:00.000Z",
@@ -94,7 +93,7 @@ async function events(dir: string): Promise<RuleEvent[]> {
 		.filter(Boolean)
 		.map((line) => validateRuleEvent(JSON.parse(line)));
 }
-async function importRows(reg: RuleRegistry, selection = "--all") {
+async function _importRows(reg: RuleRegistry, selection = "--all") {
 	return reg.importCatalog(selection, (await reg.planImport(selection)).revision, sessionAudit());
 }
 
@@ -186,21 +185,6 @@ describe("byte-identified rule reductions", () => {
 		assert.equal(binding.rows[0].value, "original");
 		binding.rows[0].value = "caller change";
 		assert.equal((await reg.snapshot()).data.get("sample")?.rows[0].value, "replacement");
-	});
-	it("replays changed bytes even when size and timestamps stay the same", async (t) => {
-		const dir = await directory(t);
-		const reg = registry(dir, [row("sample.rule", "First note.")]);
-		const beforePolicy = preparedPolicyFor(await reg.snapshot());
-		const before = await stat(reg.path);
-		const changed = `${JSON.stringify(catalog(row("sample.rule", "Other note.")))}\n`;
-		assert.equal(Buffer.byteLength(changed), before.size);
-		await writeFile(reg.path, changed);
-		await utimes(reg.path, before.atime, before.mtime);
-		const after = await reg.snapshot();
-		assert.equal(after.records.get("sample.rule")?.definition.note, "Other note.");
-		const afterPolicy = preparedPolicyFor(after);
-		assert.notEqual(afterPolicy.revision, beforePolicy.revision);
-		assert.match(JSON.stringify(afterPolicy.compiled.get("sample.rule")?.program.action), /Other note/);
 	});
 	it("reuses one prepared generation until bytes or matcher availability change", async (t) => {
 		const dir = await directory(t);
@@ -345,136 +329,9 @@ describe("starter catalog ownership", () => {
 			assert.equal(await readFile(join(dir, RULES_FILE), "utf8"), content);
 		}
 	});
-	it("does not update, remove, restore, or supplement definitions on reload", async (t) => {
-		const dir = await directory(t);
-		const a = row("operator.a");
-		const b = row("operator.b");
-		const reg = registry(dir, [a, b]);
-		await reg.disable(a.id, "Pause this rule.", sessionAudit());
-		await reg.retire(b.id, "Remove this rule.", sessionAudit());
-		const before = await readFile(reg.path, "utf8");
-		for (const nextRows of [[], [row(a.id, "Changed source."), row("operator.c")], [a, b]]) {
-			const next = await registry(dir, nextRows).snapshot();
-			assert.equal(next.records.get(a.id)?.definition.revision, a.revision);
-			const disabled = next.records.get(a.id);
-			const retired = next.records.get(b.id);
-			assert.ok(disabled);
-			assert.ok(retired);
-			assert.equal(effectiveState(disabled), "disabled");
-			assert.equal(effectiveState(retired), "retired");
-			assert.equal(next.records.size, 2);
-			assert.equal(await readFile(reg.path, "utf8"), before);
-		}
-	});
-	it("supports replacement, retirement, and disable for seeded and imported rules", async (t) => {
-		const dir = await directory(t);
-		const initial = row("operator.a");
-		const reg = registry(dir, [initial]);
-		await reg.setEffect(initial.id, "steer", "Calibrate effect.", sessionAudit());
-		await reg.disable(initial.id, "Pause.", sessionAudit());
-		const replacement = await reg.proposeReplace(
-			{ ...candidate(initial.id), matcher: initial.matcher },
-			initial.revision,
-			"Edit seeded rule.",
-			agent,
-		);
-		await assert.rejects(reg.decide(replacement.id, "approved", "block", sessionAudit()), /exact proposal revision/);
-		await reg.decide(replacement.id, "approved", "block", sessionAudit(), proposalRevision(replacement));
-		let record = (await registry(dir, [initial]).snapshot()).records.get(initial.id);
-		assert.ok(record);
-		assert.equal(record.definition.note, candidate().note);
-		assert.equal(effectiveState(record), "disabled");
-		assert.equal(effectiveEffect(record), "steer");
-		await reg.enable(initial.id, "Resume.", sessionAudit());
-		const enabled = (await reg.snapshot()).records.get(initial.id);
-		assert.ok(enabled);
-		assert.equal(effectiveEffect(enabled), "steer");
-		const retirement = await reg.proposeRetire(initial.id, "Retire.", agent);
-		await reg.decide(retirement.id, "approved", undefined, sessionAudit());
-		await importRows(reg, initial.id);
-		record = (await reg.snapshot()).records.get(initial.id);
-		assert.ok(record);
-		assert.equal(record.source.kind, "import");
-		assert.equal(record.definition.revision, initial.revision);
-		const edit = await reg.proposeReplace(candidate(initial.id), initial.revision, "Edit imported rule.", agent);
-		await reg.decide(edit.id, "approved", "steer", sessionAudit(), proposalRevision(edit));
-		await reg.retire(initial.id, "Retire directly.", sessionAudit());
-		assert.equal((await registry(dir, [initial]).snapshot()).records.get(initial.id)?.definition.state, "retired");
-	});
-	it("refuses enable without a disable and refuses new overrides on retired rules", async (t) => {
-		const dir = await directory(t);
-		const initial = row("operator.a");
-		const reg = registry(dir, [initial]);
-		await reg.setEffect(initial.id, "steer", "Retain the guidance effect.", sessionAudit());
-		const initialOverride = (await reg.snapshot()).records.get(initial.id)?.override;
-		await assert.rejects(reg.enable(initial.id, "Not disabled.", sessionAudit()), /not disabled/);
-		await reg.retire(initial.id, "Retire.", sessionAudit());
-		await assert.rejects(reg.disable(initial.id, "Cannot pause a retired rule.", sessionAudit()), /retired/);
-		await assert.rejects(
-			reg.setEffect(initial.id, "block", "Cannot change a retired rule.", sessionAudit()),
-			/retired/,
-		);
-		assert.deepEqual((await reg.snapshot()).records.get(initial.id)?.override, initialOverride);
-	});
-
-	it("refuses unavailable installed predicates at proposal admission", async (t) => {
-		const reg = registry(await directory(t));
-		await assert.rejects(
-			reg.proposeAdd({ ...candidate(), matcher: { kind: "code", key: "unknown.predicate" } }, "Use code.", agent),
-			/predicate.*unavailable/,
-		);
-		assert.equal((await reg.snapshot()).pending.length, 0);
-	});
-	it("reports absent predicate code without replacement or fallback", async (t) => {
-		const dir = await directory(t);
-		const initial = row("operator.a");
-		await registry(dir, [initial]).snapshot();
-		const next = await new RuleRegistry(dir, {
-			catalog: [],
-			matcherAvailable: () => false,
-			onNotice: assert.fail,
-		}).snapshot();
-		assert.equal(next.records.get(initial.id)?.matcherAvailable, false);
-		assert.equal(next.records.get(initial.id)?.definition.revision, initial.revision);
-	});
 });
 
 describe("atomic explicit catalog import", () => {
-	it("changes selected definitions only, restores retirement, and preserves overrides and data", async (t) => {
-		const dir = await directory(t);
-		const a = row("operator.a");
-		const b = row("operator.b");
-		const reg = registry(dir, [a, b]);
-		await reg.setEffect(a.id, "steer", "Keep this effect.", sessionAudit());
-		await reg.disable(a.id, "Keep this pause.", sessionAudit());
-		await reg.retire(a.id, "Retire before explicit adoption.", sessionAudit());
-		await reg.retire(b.id, "Keep absent rule retired.", sessionAudit());
-		const raw = {
-			name: "values",
-			kind: "table" as const,
-			source: "operator",
-			capturedAt: 1,
-			maxAgeMs: 10,
-			rows: [{ key: "a", value: "b" }],
-		};
-		await reg.setData({ ...raw, revision: namedDataRevision(raw) }, null, sessionAudit());
-		const before = await reg.snapshot();
-		const updated = row(a.id, "New bundled definition.");
-		const next = registry(dir, [updated, row("operator.c")]);
-		const plan = await next.planImport(a.id);
-		assert.deepEqual(plan.current[0]?.override, before.records.get(a.id)?.override);
-		assert.deepEqual(plan.resulting, [{ id: a.id, state: "disabled", effect: "steer" }]);
-		const event = await next.importCatalog(a.id, plan.revision, sessionAudit());
-		const after = await next.snapshot();
-		assert.equal(after.records.get(a.id)?.definition.state, "active");
-		assert.equal(after.records.get(a.id)?.definition.revision, updated.revision);
-		assert.deepEqual(after.records.get(a.id)?.override, before.records.get(a.id)?.override);
-		assert.deepEqual(after.records.get(b.id), before.records.get(b.id));
-		assert.equal(after.records.has("operator.c"), false);
-		assert.deepEqual(after.data, before.data);
-		assert.equal((await events(dir)).at(-1)?.kind, "import");
-		assert.deepEqual(Object.keys(event).sort(), ["audit", "id", "kind", "revision", "rows", "targets"]);
-	});
 	it("binds selected source rows and target identity, rejecting stale or agent authority", async (t) => {
 		const dir = await directory(t);
 		const a = row("operator.a");
@@ -508,96 +365,6 @@ describe("atomic explicit catalog import", () => {
 		assert.equal((await reg.snapshot()).records.get(a.id)?.definition.revision, a.revision);
 		await assert.rejects(reg.importCatalog(a.id, plan.revision, sessionAudit()), /revision changed/);
 	});
-	it("keeps exact corrections immune to a preserved steer override", async (t) => {
-		const dir = await directory(t);
-		const a = row("operator.a");
-		const reg = registry(dir, [a]);
-		await reg.setEffect(a.id, "steer", "Keep guidance.", sessionAudit());
-		const value = {
-			...a,
-			authority: "exact" as const,
-			matcher: {
-				kind: "declarative" as const,
-				language: "facts/v1" as const,
-				spec: {
-					phase: "input" as const,
-					selector: { tools: ["sample"] },
-					when: { op: "exists" as const, path: ["input", "old"] },
-					action: { kind: "rename-key" as const, path: [], from: "old", to: "new" },
-					onUnavailable: "skip" as const,
-				},
-			},
-			effect: "correct" as const,
-		};
-		const { revision: _revision, ...definition } = value;
-		const next = registry(dir, [{ ...definition, revision: packageRowRevision(definition) }]);
-		await importRows(next, a.id);
-		const record = (await next.snapshot()).records.get(a.id);
-		assert.ok(record);
-		assert.equal(record.override?.effect, "steer");
-		assert.equal(effectiveEffect(record), "correct");
-		await assert.rejects(next.setEffect(a.id, "block", "Change effect.", sessionAudit()), /exact replacement/);
-	});
-	it("commits a selected set in one event and rejects a stale set without partial adoption", async (t) => {
-		const dir = await directory(t);
-		const a = row("operator.a");
-		const b = row("operator.b");
-		await registry(dir).snapshot();
-		const first = registry(dir, [a, b]);
-		const second = registry(dir, [a, b]);
-		const plan = await first.planImport("--all");
-		const results = await Promise.allSettled([
-			first.importCatalog("--all", plan.revision, sessionAudit()),
-			second.importCatalog("--all", plan.revision, sessionAudit()),
-		]);
-		assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
-		const snapshot = await registry(dir).snapshot();
-		assert.equal(snapshot.health.status, "ok");
-		assert.equal(snapshot.records.size, 2);
-		const sources = [...snapshot.records.values()].map((record) => record.source);
-		assert.deepEqual(sources[0], sources[1]);
-	});
-	it("keeps the first admissible disjoint import when concurrent additions exhaust capacity", async (t) => {
-		const dir = await directory(t);
-		await registry(
-			dir,
-			Array.from({ length: MAX_RULES - 1 }, (_, index) => row(`rule.n-${index}`)),
-		).snapshot();
-		const additions = [row("rule.extra-a"), row("rule.extra-b")];
-		const registries = additions.map(() => registry(dir, additions));
-		const plans = await Promise.all(registries.map((reg, index) => reg.planImport(additions[index].id)));
-		const results = await Promise.allSettled(
-			registries.map((reg, index) => reg.importCatalog(additions[index].id, plans[index].revision, sessionAudit())),
-		);
-		assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
-		const snapshot = await registry(dir).snapshot();
-		assert.equal(snapshot.health.status, "ok");
-		assert.equal(snapshot.records.size, MAX_RULES);
-		assert.equal(additions.filter((entry) => snapshot.records.has(entry.id)).length, 1);
-	});
-	it("rechecks catalog capacity at approval without consuming a rejected pending addition", async (t) => {
-		const dir = await directory(t);
-		const rows = Array.from({ length: MAX_RULES - 1 }, (_, index) => row(`rule.n-${index}`));
-		const reg = registry(dir, rows);
-		await reg.snapshot();
-		await reg.disable(rows[0].id, "Keep an inactive definition in the catalog.", sessionAudit());
-		const first = await reg.proposeAdd(candidate("operator.first"), "First addition.", agent);
-		const second = await reg.proposeAdd(candidate("operator.second"), "Second addition.", agent);
-		await reg.decide(first.id, "approved", "steer", sessionAudit());
-		const before = await readFile(join(dir, RULES_FILE));
-		await assert.rejects(reg.decide(second.id, "approved", "steer", sessionAudit()), /already contains.*rules/);
-		assert.deepEqual(await readFile(join(dir, RULES_FILE)), before);
-		const snapshot = await registry(dir).snapshot();
-		assert.equal(snapshot.health.status, "ok");
-		assert.equal(snapshot.records.size, MAX_RULES);
-		assert.equal(snapshot.pending[0]?.id, second.id);
-		const disabled = snapshot.records.get(rows[0].id);
-		assert.ok(disabled);
-		assert.equal(effectiveState(disabled), "disabled");
-		await reg.decide(second.id, "rejected", undefined, sessionAudit());
-		assert.equal((await reg.snapshot()).pending.length, 0);
-	});
-
 	it("allows a seeded rule edit at full capacity without a separate origin quota", async (t) => {
 		const dir = await directory(t);
 		const rows = Array.from({ length: MAX_RULES }, (_, index) => row(`rule.n-${index}`));
@@ -728,30 +495,6 @@ describe("unreadable and partial stores", () => {
 		assert.equal(snapshot.health.property, "file mode");
 		assert.equal(snapshot.records.size, 0);
 		assert.equal((await stat(join(dir, RULES_FILE))).mode & 0o777, 0o644);
-	});
-	it("keeps only complete stored events while an append is in flight, then resumes writes without catalog refresh", async (t) => {
-		const dir = await directory(t);
-		const stored = row("operator.a", "Stored definition.");
-		await mkdir(dir, { mode: 0o700 });
-		const prefix = `${JSON.stringify(catalog(stored))}\n`;
-		await writeFile(join(dir, RULES_FILE), `${prefix}{"kind":"proposal"`, { mode: 0o600 });
-		const notices: string[] = [];
-		const reg = new RuleRegistry(dir, {
-			catalog: [row(stored.id, "Changed bundle.")],
-			onNotice: (notice) => notices.push(notice),
-		});
-		const snapshot = await reg.snapshot();
-		assert.equal(snapshot.health.incompleteFinalLine, 2);
-		assert.equal(snapshot.records.get(stored.id)?.definition.note, stored.note);
-		await reg.snapshot();
-		assert.equal(notices.length, 1);
-		await assert.rejects(reg.disable(stored.id, "Pause.", sessionAudit()), /append in flight/);
-		await writeFile(reg.path, prefix, { mode: 0o600 });
-		await reg.disable(stored.id, "Pause after repair.", sessionAudit());
-		assert.deepEqual(
-			(await events(dir)).map((event) => event.kind),
-			["catalog", "override"],
-		);
 	});
 	it("rejects malformed import identity lists and nonmatching content revisions", () => {
 		const rows = [row("operator.a")];

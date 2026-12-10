@@ -1,9 +1,9 @@
-import { type Static, bool, int, obj, opt, str, type Schema } from "@earendil-works/pi-schema";
 import { randomUUID } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { bool, int, obj, opt, type Schema, type Static, str } from "@earendil-works/pi-schema";
 
 import { DEFAULT_LIMITS } from "./catalog.ts";
 import registerPolicy from "./index.ts";

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { constants } from "node:fs";
-import { chmod, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { constants } from "node:fs";
+import { chmod, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
-import { finishCall, startCall, type PolicyRecord } from "./record.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import { finishCall, type PolicyRecord, startCall } from "./record.ts";
 import {
 	appendRecord,
 	PolicyWriter,
@@ -16,18 +16,18 @@ import {
 	TELEMETRY_STOP_NOTICE_INTERVAL_MS,
 	TelemetryNotices,
 } from "./store.ts";
+import { readTelemetry } from "./telemetry.ts";
 import {
 	appendSerializedTelemetryRecords,
 	localDate,
 	serializeTelemetryRecord,
-	TelemetryLockBusyError,
-	TELEMETRY_LOCK_FILE,
 	TELEMETRY_BATCH_BYTES,
 	TELEMETRY_BATCH_RECORDS,
+	TELEMETRY_LOCK_FILE,
 	TELEMETRY_QUEUE_BYTES,
 	TELEMETRY_QUEUE_RECORDS,
+	TelemetryLockBusyError,
 } from "./telemetry-files.ts";
-import { readTelemetry } from "./telemetry.ts";
 
 const record = (at: string): PolicyRecord => ({
 	session: "s1",

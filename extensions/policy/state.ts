@@ -2,8 +2,8 @@
 import { createHash } from "node:crypto";
 import type { JsonRepresentation } from "@earendil-works/chord/json";
 import { cloneJson, readPath, UNKNOWN } from "./data.ts";
-import { evaluateCondition, PROGRAM_LIMITS, type ProgramRule, type StateSpec } from "./program.ts";
 import type { ObservationClock } from "./observation-clock.ts";
+import { evaluateCondition, PROGRAM_LIMITS, type ProgramRule, type StateSpec } from "./program.ts";
 
 export const STATE_LIMITS = {
 	turns: 1024,

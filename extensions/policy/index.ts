@@ -1,6 +1,5 @@
 /** Policy registration and operator controls over the shared event interpreter. */
 import { fileURLToPath } from "node:url";
-import { publishSettings, readSettings } from "./settings.ts";
 import {
 	type ExtensionAPI,
 	type ExtensionCommandContext,
@@ -8,9 +7,11 @@ import {
 	getAgentDir,
 } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
-import { createPolicyDurableExtension, policyPanelCommand, type PolicyDurableContribution } from "./durable.ts";
-import { RuleRegistry, ruleAbsenceMessage, type RuleSnapshot } from "./local-rules.ts";
+import { createPolicyDurableExtension, type PolicyDurableContribution, policyPanelCommand } from "./durable.ts";
+import type { Frame, View, ViewHost } from "./frame.ts";
+import { RuleRegistry, type RuleSnapshot, ruleAbsenceMessage } from "./local-rules.ts";
 import { POLICY_MODES, type PolicyMode, resolvePolicyModeValue } from "./mode.ts";
+import type { PolicyOperations, PolicyViewState } from "./operator-view.ts";
 import {
 	capText,
 	formatPolicyList,
@@ -19,9 +20,8 @@ import {
 	readRecentActivity,
 	terminalSafe,
 } from "./panel.ts";
-import type { PolicyOperations, PolicyViewState } from "./operator-view.ts";
-import type { Frame, View, ViewHost } from "./frame.ts";
 import { PolicyRuntime } from "./runtime.ts";
+import { publishSettings, readSettings } from "./settings.ts";
 import { formatTelemetry, readTelemetryPage } from "./telemetry.ts";
 import {
 	boundedInspection,

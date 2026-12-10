@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { UNKNOWN } from "./data.ts";
-import { ObservationState, STATE_LIMITS, type StatePin, type StateView } from "./state.ts";
 import { evaluatePrograms, PROGRAM_LIMITS, type ProgramRule, type StateSpec } from "./program.ts";
+import { ObservationState, STATE_LIMITS, type StatePin, type StateView } from "./state.ts";
 
 const rule = (state: Partial<StateSpec> = {}): ProgramRule => ({
 	id: "failures",

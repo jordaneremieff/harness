@@ -20,21 +20,21 @@ import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import type { PolicyRecord } from "./record.ts";
+import { readTelemetry } from "./telemetry.ts";
 import {
 	appendSerializedTelemetryRecords,
 	appendTelemetryRecords,
-	serializeTelemetryRecord,
 	readTelemetryInventory,
+	serializeTelemetryRecord,
 	TELEMETRY_INVENTORY_ENTRIES,
-	TelemetryAcquisitionExpiredError,
 	TELEMETRY_LOCK_FILE,
-	TelemetryLockBusyError,
 	TELEMETRY_SEGMENT_BYTES,
-	TelemetryUncertainAppendError,
+	TelemetryAcquisitionExpiredError,
+	TelemetryLockBusyError,
 	type TelemetryRetention,
+	TelemetryUncertainAppendError,
 	validateTelemetryRetention,
 } from "./telemetry-files.ts";
-import { readTelemetry } from "./telemetry.ts";
 
 const execute = promisify(execFile);
 const MIB = 1024 * 1024;

@@ -3,7 +3,6 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { Browser } from "./browser.ts";
 import { type Action, plainLine, type View, type ViewHost } from "./frame.ts";
-import { clip, ReaderView } from "./reader.ts";
 import { type PendingProposal, type RuleSnapshot, ruleStoreHealthLine } from "./local-rules.ts";
 import {
 	type ActivityReadResult,
@@ -17,6 +16,7 @@ import {
 	ruleDetailLines,
 	terminalSafe,
 } from "./panel.ts";
+import { clip, ReaderView } from "./reader.ts";
 import { effectiveEffect, effectiveState, type RuleMatchContext, type RuleRecord } from "./rule.ts";
 
 interface PolicyLoad {

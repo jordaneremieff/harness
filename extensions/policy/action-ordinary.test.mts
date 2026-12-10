@@ -1,15 +1,16 @@
 /** Actual SDK sessions with a synthetic provider and local, observable write tools. */
-import { obj, opt, str, type Schema } from "@earendil-works/pi-schema";
+
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import * as sdk from "@earendil-works/pi-coding-agent";
 import * as ai from "@earendil-works/pi-ai";
+import * as sdk from "@earendil-works/pi-coding-agent";
+import { obj, opt, type Schema, str } from "@earendil-works/pi-schema";
 
 import policy from "./index.ts";
-import { RuleRegistry, proposalRevision } from "./local-rules.ts";
+import { proposalRevision, RuleRegistry } from "./local-rules.ts";
 import type { FactsProgram } from "./program.ts";
 
 const SEND = "mcp__messaging__send_message";

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { stripVTControlCharacters } from "node:util";
 import { describe, it } from "node:test";
-import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+import { stripVTControlCharacters } from "node:util";
 import { initTheme } from "@earendil-works/pi-coding-agent";
+import { KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+import { Frame } from "./frame.ts";
 import type { RuleSnapshot } from "./local-rules.ts";
 import { type PolicyOperations, policyView } from "./operator-view.ts";
 import {
@@ -15,7 +16,6 @@ import {
 	viewStack as stack,
 	viewTheme,
 } from "./view-fixture.mts";
-import { Frame } from "./frame.ts";
 
 initTheme("dark");
 setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS));

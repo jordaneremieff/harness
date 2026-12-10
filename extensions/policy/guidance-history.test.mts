@@ -4,18 +4,18 @@ import { test } from "node:test";
 import {
 	appendGuidance,
 	GUIDANCE_HISTORY_LIMITS,
+	type GuidanceAnchor,
+	type GuidanceEpochs,
+	type GuidanceRecord,
+	type GuidanceSource,
 	guidanceHistory,
 	guidanceMessage,
 	guidanceRecord,
 	messageDigest,
 	parseGuidanceRecord,
 	parseGuidanceRetirement,
-	projectGuidance,
 	planGuidance,
-	type GuidanceAnchor,
-	type GuidanceEpochs,
-	type GuidanceRecord,
-	type GuidanceSource,
+	projectGuidance,
 } from "./guidance-history.ts";
 
 type Draft = { role: string } & Record<string, unknown>;

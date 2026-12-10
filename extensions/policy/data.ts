@@ -1,19 +1,20 @@
 /** Approved structured data and bounded, noncoercing JSON operations. */
+
+import { createHash } from "node:crypto";
 import {
 	arr,
 	compile,
 	int,
+	type JsonSchema,
 	lit,
 	num,
 	obj,
 	oneOf,
 	opt,
-	str,
-	type JsonSchema,
 	type Schema,
 	type Static,
+	str,
 } from "@earendil-works/pi-schema";
-import { createHash } from "node:crypto";
 
 export type Scalar = string | number | boolean | null;
 export type Truth = true | false | "unknown";

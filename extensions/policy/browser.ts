@@ -1,12 +1,11 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, type TuiMouseEvent, type TuiMouseEventResult, visibleWidth } from "@earendil-works/pi-tui";
 import { TextField } from "./fields.ts";
-import { HitMap } from "./hits.ts";
-import { keyMatches } from "./frame.ts";
-import { ListView } from "./record-list.ts";
-import { Reader } from "./reader.ts";
-import { fitLine, plainLine } from "./frame.ts";
 import type { Action, KeyHint, View, ViewHost } from "./frame.ts";
+import { fitLine, keyMatches, plainLine } from "./frame.ts";
+import { HitMap } from "./hits.ts";
+import { Reader } from "./reader.ts";
+import { ListView } from "./record-list.ts";
 
 /** Below this width the detail moves to its own view, opened with Enter or Right. */
 const SPLIT_MIN_WIDTH = 90;

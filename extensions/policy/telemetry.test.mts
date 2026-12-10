@@ -4,11 +4,10 @@ import { chmod, lstat, mkdir, mkdtemp, rename, rm, symlink, unlink, utimes, writ
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
-import type { PolicyRecord } from "./record.ts";
-import { appendRecord } from "./store.ts";
-import { localDate, TELEMETRY_INVENTORY_ENTRIES } from "./telemetry-files.ts";
 import { PROGRAM_ACTIONS, type ProgramAction, type ProgramEvaluation } from "./program.ts";
+import type { PolicyRecord } from "./record.ts";
 import { metadata, telemetryDecisionRows } from "./runtime.ts";
+import { appendRecord } from "./store.ts";
 import {
 	formatTelemetry,
 	readTelemetry,
@@ -18,6 +17,7 @@ import {
 	type TelemetrySummary,
 	telemetryInstant,
 } from "./telemetry.ts";
+import { localDate, TELEMETRY_INVENTORY_ENTRIES } from "./telemetry-files.ts";
 
 const DAY = "2026-09-03";
 function fixture(overrides: Partial<PolicyRecord> = {}): PolicyRecord {

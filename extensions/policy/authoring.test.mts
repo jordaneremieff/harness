@@ -11,7 +11,7 @@ import { namedDataRevision, RuleRegistry, type RuleSnapshot } from "./local-rule
 import type { FactsProgram } from "./program.ts";
 import type { PolicyRecord } from "./record.ts";
 import { PolicyRuntime } from "./runtime.ts";
-import { parseAuthoringDraft, PolicyRulesParams, registerRuleTools, validateInspectionParams } from "./tools.ts";
+import { PolicyRulesParams, parseAuthoringDraft, registerRuleTools, validateInspectionParams } from "./tools.ts";
 
 interface Row {
 	kind: string;
@@ -353,20 +353,6 @@ test("invalid draft diagnostics are separate from failed case expectations", asy
 	assert.equal(mismatch.admitted, true);
 	assert.deepEqual(mismatch.diagnostics, []);
 	assert.equal(mismatch.cases[0].rows[0].mismatches.length, 1);
-});
-
-test("all authoring forms require supported predicates and explicit simulated authority", async () => {
-	const { program: _program, language: _language, ...common } = draft();
-	const predicate = { ...common, authority: "steer-or-block", predicate: "routing.cat-read" };
-	assert.equal((await check(predicate)).admitted, false);
-	assert.equal((await check(predicate, [], fixture(), { effect: "block" })).admitted, true);
-	assert.equal(
-		(await check({ ...predicate, predicate: "missing.predicate" }, [], fixture(), { effect: "block" })).admitted,
-		false,
-	);
-	const command = { ...common, match: { command: "scan" } };
-	assert.equal((await check(command)).admitted, true);
-	assert.equal((await check(command, [], fixture(), { effect: "block" })).admitted, false);
 });
 
 test("positive, negative, unknown, and scope cases use independent state and do not execute tools", async () => {

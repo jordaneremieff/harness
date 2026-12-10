@@ -4,12 +4,12 @@ import {
 	arr,
 	compile,
 	int,
+	type JsonSchema,
 	obj,
 	opt,
-	str,
-	type JsonSchema,
 	type Schema,
 	type Static,
+	str,
 	union,
 } from "@earendil-works/pi-schema";
 import { type CommandEvidence, captureEvidence, type RuleEvidence } from "./compiler.ts";
@@ -21,6 +21,9 @@ import {
 	lookupData,
 	type OwnedInput,
 	ownInput,
+	type PreparedNamedData,
+	type PreparedSchema,
+	prepareSchema,
 	readPath,
 	type Scalar,
 	ScalarSchema,
@@ -28,9 +31,6 @@ import {
 	type Truth,
 	UNKNOWN,
 	validPath,
-	type PreparedNamedData,
-	type PreparedSchema,
-	prepareSchema,
 } from "./data.ts";
 import type { PolicyMode } from "./mode.ts";
 import type { RuleMatchContext } from "./rule.ts";

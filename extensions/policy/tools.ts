@@ -1,15 +1,17 @@
 /** Policy proposals, authorized activation, and read-only rule inspection. */
 
-import { arr, bool, compile, int, obj, opt, str, type Schema, type Static, union } from "@earendil-works/pi-schema";
-import type { ActionControl } from "./action-approval.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { arr, bool, compile, int, obj, opt, type Schema, type Static, str, union } from "@earendil-works/pi-schema";
+import type { ActionControl } from "./action-approval.ts";
 
 import { authoringGuide, checkDraft, DraftCasesSchema, type ParsedDraft, validateDraftCases } from "./authoring.ts";
 import { ruleScopeVisibility } from "./classify.ts";
 import { registerControlTool } from "./control.ts";
 import { type DataSnapshot, snapshotData } from "./data.ts";
 import { safeJson } from "./data-import.ts";
+import { toolDisplayRecord } from "./display.ts";
 import {
+	type LocalRuleCandidate,
 	MAX_COMMAND_LENGTH,
 	MAX_CWD_PREFIX_LENGTH,
 	MAX_LIST_ENTRIES,
@@ -21,39 +23,37 @@ import {
 	MAX_RULE_ID_LENGTH,
 	makeRuleAudit,
 	PolicyMutationCancelledError,
-	type LocalRuleCandidate,
 	type ProposalEvent,
 	proposalRevision,
 	type RuleRegistry,
 	type RuleSnapshot,
-	ruleStoreHealthLine,
 	ruleAbsenceMessage,
+	ruleStoreHealthLine,
 	validateLocalCandidate,
 } from "./local-rules.ts";
 import type { PolicyMode } from "./mode.ts";
 import {
 	listingFingerprint,
 	PAGE_CURSOR_PATTERN,
+	type PageSummary,
 	pageEntries,
 	pageLine,
-	type PageSummary,
 	pageSummary,
 } from "./pages.ts";
 import { capText, terminalSafe } from "./panel.ts";
-import { toolDisplayRecord } from "./display.ts";
 import { inspectionFacts } from "./presentation.ts";
-import type { TelemetryRequest, TelemetrySummary } from "./telemetry.ts";
 import { PROPOSAL_CONDITION_GRAMMAR, ProposalConditionSchema, ProposalProgramSchema } from "./program.ts";
 import {
+	type AgentRuleAudit,
 	declaredAction,
 	effectiveEffect,
 	effectiveState,
 	factsProgram,
-	type AgentRuleAudit,
 	type OperatorRuleAudit,
 	permitsEffectChoice,
 	type RuleRecord,
 } from "./rule.ts";
+import type { TelemetryRequest, TelemetrySummary } from "./telemetry.ts";
 
 const StringEnum = <const T extends readonly string[]>(values: T): Schema<T[number]> => ({
 	type: "string",

@@ -1,13 +1,13 @@
 import { copyToClipboard, type Theme } from "@earendil-works/pi-coding-agent";
 import {
 	matchesKey,
-	truncateToWidth,
-	wrapTextWithAnsi,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
+	truncateToWidth,
+	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import { HitMap } from "./hits.ts";
 import { type Action, fitLine, type KeyHint, type View, type ViewHost } from "./frame.ts";
+import { HitMap } from "./hits.ts";
 import { terminalSafe } from "./panel.ts";
 
 /** Display lines passed to Reader are already laid out, including exact review artifacts. */

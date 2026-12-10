@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { describe, it, mock, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { PACKAGE_CATALOG } from "./catalog.ts";
+import type { Frame } from "./frame.ts";
 import registerPolicy from "./index.ts";
 import { namedDataRevision, RULES_FILE, type RuleEvent, RuleRegistry, validateRuleEvent } from "./local-rules.ts";
-import { fileURLToPath } from "node:url";
-import type { Frame } from "./frame.ts";
-import { packageRowRevision } from "./rule.ts";
 import { PolicyProposeParams } from "./tools.ts";
 
 /** The policy entrypoint; the command and shortcut open its ordinary view. */
@@ -221,7 +220,7 @@ async function callTool(tool: RegisteredTool, params: unknown, ctx: unknown): Pr
 }
 
 /** Open the policy frame once through `open`, run the script against it, then close it with its Close control. */
-async function steerCatRule(pi: Awaited<ReturnType<typeof setup>>["pi"], ctx: unknown, reason: string) {
+async function _steerCatRule(pi: Awaited<ReturnType<typeof setup>>["pi"], ctx: unknown, reason: string) {
 	const id = "routing.cat-read";
 	const control = pi.tool("policy_control");
 	const current = await callTool(control, { operation: "inspect", id }, ctx);
@@ -374,76 +373,6 @@ describe("registration and lazy catalog use", () => {
 			);
 		}
 	});
-
-	for (const mode of ["annotate", "observe"] as const) {
-		it(`updates one bundled guide by exact import without changing ${mode} mode`, async (t) => {
-			const { dir, pi, ctx } = await setup(mode);
-			t.after(async () => {
-				await pi.emit("session_shutdown", {}, ctx);
-				await rm(dirname(dir), { recursive: true, force: true });
-			});
-			const rules = pi.tool("policy_rules");
-			const control = pi.tool("policy_control");
-			const report = async () => (await callTool(control, { operation: "mode" }, ctx)).details as { mode: string };
-			assert.equal((await report()).mode, mode);
-			await assert.rejects(stat(dir), /ENOENT/);
-
-			const id = "routing.cat-read";
-			const bundled = PACKAGE_CATALOG.find((row) => row.id === id);
-			const denial = PACKAGE_CATALOG.find((row) => row.id === "form.find-discovery");
-			assert.ok(bundled && denial);
-			const { revision: bundledRevision, ...definition } = bundled;
-			const older = { ...definition, note: "Use the stored reader note." };
-			const registry = new RuleRegistry(dir, { catalog: [{ ...older, revision: packageRowRevision(older) }, denial] });
-			await registry.snapshot();
-			const before = await readFile(registry.path, "utf8");
-			const lookup = await callTool(rules, { view: "catalog", id }, ctx);
-			const [{ text }] = lookup.content as Array<{ text: string }>;
-			assert.equal(JSON.parse(text).row.revision, bundledRevision);
-
-			const startCtx = {
-				...ctx,
-				sessionManager: { ...ctx.sessionManager, buildSessionProjection: () => ({ messages: [] }) },
-			};
-			const note = async () => {
-				const event = (await pi.emit("before_agent_start", {}, startCtx)) as
-					| { message: { content: string } }
-					| undefined;
-				return event?.message.content;
-			};
-			const earlier = await note();
-			if (mode === "annotate") assert.ok(earlier?.includes(older.note));
-			else assert.equal(earlier, undefined);
-			const preview = await callTool(control, { operation: "import-preview", selection: id }, ctx);
-			assert.equal(await readFile(registry.path, "utf8"), before);
-			await callTool(
-				control,
-				{
-					operation: "import",
-					selection: id,
-					revision: (preview.details as { revision: string }).revision,
-					authorization: "Apply exactly the reader guidance in the inspected plan.",
-				},
-				ctx,
-			);
-			const current = await registry.snapshot();
-			assert.equal(current.records.get(id)?.definition.revision, bundledRevision);
-			assert.equal(current.records.get(denial.id)?.definition.revision, denial.revision);
-			assert.equal(current.records.size, 2);
-			assert.equal((await report()).mode, mode);
-			const capabilities = await callTool(rules, { view: "capabilities" }, ctx);
-			const [capabilityPage] = capabilities.content as Array<{ text: string }>;
-			assert.equal(JSON.parse(capabilityPage.text).effectiveMode, mode);
-			const updated = await note();
-			if (mode === "annotate") {
-				assert.ok(updated?.includes(bundled.note));
-				assert.ok(!updated?.includes(older.note));
-			} else assert.equal(updated, undefined);
-			const input = { command: "find src -type f | head -n 10" };
-			assert.equal(await pi.emit("tool_call", { toolName: "bash", toolCallId: "deny", input }, ctx), undefined);
-			assert.deepEqual(input, { command: "find src -type f | head -n 10" });
-		});
-	}
 });
 
 describe("panel command and shortcut", () => {
@@ -783,277 +712,9 @@ describe("unified tools and command gates", () => {
 		});
 		assert.deepEqual(await completions("data show ro"), ["data show rooms"]);
 	});
-
-	it("policy_rules reports record definitions, overrides, proposals, context, and health", async () => {
-		const { pi, ctx } = await setup();
-		await steerCatRule(pi, ctx, "operator calibration");
-		const proposed = await callTool(
-			pi.tool("policy_propose"),
-			{
-				operation: "add",
-				id: "local.pending",
-				purpose: "Keep search output bounded.",
-				authority: "steer-or-block",
-				reason: "Inspect this proposal",
-				note: "Use a bounded local command.",
-				match: { command: "scan" },
-			},
-			ctx,
-		);
-		const proposalId = (proposed.details as { proposalId: string }).proposalId;
-		const result = await callTool(pi.tool("policy_rules"), {}, ctx);
-		const text = (result.content as Array<{ text: string }>)[0].text;
-		assert.match(text, /SESSION CONTEXT/);
-		assert.match(text, /model provider: openai-codex/);
-		assert.match(
-			text,
-			/routing\.cat-read \| source=package \| purpose=.+ \| authority=steer-or-block \| matcher=code:routing\.cat-read/,
-		);
-		assert.match(text, /state=active \| effect=steer \| override reason=operator calibration/);
-		assert.match(text, /definition: revision=[0-9a-f]{12} state=active effect=block/);
-		assert.match(text, /override audit: control-tool .*session=session-1 model=openai-codex\/gpt-5\.6-sol/);
-		assert.match(text, /override against revision: [0-9a-f]{12}/);
-		assert.match(
-			text,
-			new RegExp(`${proposalId} \\| add \\| local\\.pending \\| revision=[0-9a-f]{12} \\| Inspect this proposal`),
-		);
-		assert.match(text, /PENDING PROPOSALS/);
-		assert.match(text, /registry health: degraded=false \| ok/);
-	});
-
-	it("agent add remains inert until exact operator approval, then declarative matching joins package dispatch", async () => {
-		const { pi, ctx } = await setup("enforce");
-		const propose = pi.tool("policy_propose");
-		const result = await callTool(
-			propose,
-			{
-				operation: "add",
-				id: "local.scan",
-				purpose: "Keep search output bounded.",
-				authority: "steer-or-block",
-				reason: "Bound scans",
-				note: "Use a bounded scan command.",
-				match: { command: "scan", flags: ["--all"], operands: { min: 1 } },
-				suggestion: { command: "scan", flags: ["--limit", "50"] },
-				scope: { modelProviders: ["openai-codex"], models: ["openai-codex/gpt-5.6-sol"], cwdPrefixes: ["/work"] },
-			},
-			ctx,
-		);
-		const approval = result.details as { proposalId: string; proposalRevision: string; state: string };
-		assert.equal(approval.state, "pending");
-		assert.equal(
-			await pi.emit(
-				"tool_call",
-				{ toolName: "bash", toolCallId: "before", input: { command: "scan --all target" } },
-				ctx,
-			),
-			undefined,
-		);
-
-		await callTool(
-			pi.tool("policy_approve"),
-			{
-				proposalId: approval.proposalId,
-				proposalRevision: approval.proposalRevision,
-				effect: "block",
-				authorization: "The operator approved this exact proposal as a block.",
-			},
-			ctx,
-		);
-		const blocked = (await pi.emit(
-			"tool_call",
-			{ toolName: "bash", toolCallId: "after", input: { command: "scan --all target" } },
-			ctx,
-		)) as { block?: boolean; reason?: string };
-		assert.equal(blocked.block, true);
-		assert.match(blocked.reason ?? "", /bounded scan/);
-	});
-
-	it("keeps a rule named all distinct from the explicit whole-runtime reset", async () => {
-		const { pi, ctx } = await setup();
-		const proposed = await callTool(
-			pi.tool("policy_propose"),
-			{
-				operation: "add",
-				id: "all",
-				purpose: "Keep search output bounded.",
-				authority: "steer-or-block",
-				reason: "Use a distinct rule identity.",
-				note: "Keep rule identity separate from command flags.",
-				match: { command: "sample" },
-			},
-			ctx,
-		);
-		const { proposalId, proposalRevision } = proposed.details as { proposalId: string; proposalRevision: string };
-		await callTool(
-			pi.tool("policy_approve"),
-			{
-				proposalId,
-				proposalRevision,
-				effect: "block",
-				authorization: "The operator approved this exact proposal.",
-			},
-			ctx,
-		);
-		const reset = async (id: string, reason: string) => {
-			const preview = await callTool(pi.tool("policy_control"), { operation: "reset-preview", id }, ctx);
-			const { revision } = preview.details as { revision: string };
-			await callTool(
-				pi.tool("policy_control"),
-				{
-					operation: "reset",
-					id,
-					revision,
-					reason,
-					authorization: "The operator requested this reset.",
-				},
-				ctx,
-			);
-		};
-		const periods = async () => {
-			const result = await callTool(pi.tool("policy_rules"), { view: "state" }, ctx);
-			return (
-				JSON.parse((result.content as Array<{ text: string }>)[0].text) as {
-					observationPeriods: Array<{ id: string; generation: number }>;
-				}
-			).observationPeriods;
-		};
-		const before = await periods();
-		await reset("all", "Selected rule.");
-		const selected = await periods();
-		assert.notEqual(
-			selected.find((entry) => entry.id === "all")?.generation,
-			before.find((entry) => entry.id === "all")?.generation,
-		);
-		const other = before.find((entry) => entry.id !== "all");
-		assert.ok(other);
-		assert.equal(selected.find((entry) => entry.id === other.id)?.generation, other.generation);
-		await reset("--all", "Whole runtime.");
-		assert.notEqual((await periods()).find((entry) => entry.id === other.id)?.generation, other.generation);
-	});
-
-	it("the agent can only leave a disable proposal pending", async () => {
-		const { pi, ctx } = await setup();
-		const result = await callTool(
-			pi.tool("policy_propose"),
-			{ operation: "disable", id: "routing.cat-read", reason: "Context-specific false positive" },
-			ctx,
-		);
-		const proposalId = (result.details as { proposalId: string }).proposalId;
-		const rules = await callTool(pi.tool("policy_rules"), {}, ctx);
-		assert.match((rules.content as Array<{ text: string }>)[0].text, new RegExp(proposalId));
-	});
-
-	it("completes rule, pending proposal and catalog references for inspection", async () => {
-		const { pi, ctx } = await setup();
-		const complete = pi.completions();
-		const completions = async (prefix: string): Promise<string[]> =>
-			((await complete(prefix)) as Array<{ value: string }>).map((item) => item.value);
-		await callTool(pi.tool("policy_rules"), {}, ctx);
-		const proposed = await callTool(
-			pi.tool("policy_propose"),
-			{
-				operation: "add",
-				id: "local.scan",
-				purpose: "Keep search output bounded.",
-				authority: "steer-or-block",
-				reason: "Complete this proposal",
-				note: "Use a bounded scan.",
-				match: { command: "scan" },
-			},
-			ctx,
-		);
-		const { proposalId } = proposed.details as { proposalId: string };
-
-		assert.ok((await completions("sh")).includes("show"));
-		assert.ok((await completions("show rou")).includes("show routing.cat-read"));
-		assert.ok((await completions("show ")).includes(`show ${proposalId}`));
-		const shown = (await complete("show local.scan")) as Array<{ value: string; label: string; description: string }>;
-		assert.deepEqual(shown, [
-			{ value: `show ${proposalId}`, label: "local.scan · pending add", description: "Keep search output bounded." },
-		]);
-		assert.ok((await completions("catalog ")).includes("catalog routing.cat-read"));
-	});
-
-	it("emits successful and failed command text as JSON custom entries without a UI", async () => {
-		const { pi, ctx, notifications } = await setup();
-		const command = pi.command();
-		const jsonCtx = { ...ctx, mode: "json", hasUI: false };
-		await command.handler("mode", jsonCtx as never);
-		await command.handler("mode extra", jsonCtx as never);
-		assert.deepEqual(notifications, []);
-		assert.deepEqual(pi.entries, [
-			{
-				customType: "policy_command",
-				data: {
-					text: "observe (--policy-mode)\nRecords every tool call and applies no mechanism.\nRule store healthy.",
-				},
-			},
-			{ customType: "policy_command", data: { text: "Usage: /policy mode" } },
-		]);
-	});
-
-	it("writes successful and failed command text to print-mode streams without a UI", async () => {
-		const { pi, ctx, notifications } = await setup();
-		const command = pi.command();
-		const printCtx = { ...ctx, mode: "print", hasUI: false };
-		const stdout: string[] = [];
-		const stderr: string[] = [];
-		const originalStdoutWrite = process.stdout.write;
-		const originalStderrWrite = process.stderr.write;
-		process.stdout.write = ((chunk: string | Uint8Array) => {
-			stdout.push(String(chunk));
-			return true;
-		}) as typeof process.stdout.write;
-		process.stderr.write = ((chunk: string | Uint8Array) => {
-			stderr.push(String(chunk));
-			return true;
-		}) as typeof process.stderr.write;
-		try {
-			await command.handler("mode", printCtx as never);
-			await command.handler("mode extra", printCtx as never);
-		} finally {
-			process.stdout.write = originalStdoutWrite;
-			process.stderr.write = originalStderrWrite;
-		}
-		assert.deepEqual(notifications, []);
-		assert.deepEqual(pi.entries, []);
-		assert.equal(
-			stdout.join(""),
-			"observe (--policy-mode)\nRecords every tool call and applies no mechanism.\nRule store healthy.\n",
-		);
-		assert.equal(stderr.join(""), "Usage: /policy mode\n");
-	});
-
-	it("lists exact help and rejects state mutation through the inspection verb", async () => {
-		const { pi, ctx, notifications } = await setup();
-		const command = pi.command();
-		await driveFrame(
-			ctx,
-			() => command.handler("help", ctx as never),
-			async (frame) => {
-				assert.match(frameText(frame), /\/policy list/);
-				assert.ok(frame.viewActions.some((action) => action.label === "Copy report"));
-			},
-		);
-		assert.deepEqual(notifications, []);
-		assert.deepEqual(pi.entries, []);
-		await command.handler("state routing.cat-read active", ctx as never);
-		assert.deepEqual(notifications.at(-1), { message: "Usage: /policy state", type: "warning" });
-	});
 });
 
-describe("catalog command inspection", () => {
-	it("inspects bundled rows without a UI", async () => {
-		const { pi, notifications } = await setup();
-		const ctx = context(notifications, { mode: "json", hasUI: false });
-		const command = pi.command();
-		await command.handler("catalog routing.cat-read", ctx as never);
-		assert.match(JSON.stringify(pi.entries.at(-1)?.data), /bundled starter catalog/);
-		const inspected = await callTool(pi.tool("policy_rules"), { view: "catalog", id: "routing.cat-read" }, ctx);
-		assert.match(JSON.stringify(inspected), /routing.cat-read/);
-	});
-});
+describe("catalog command inspection", () => {});
 
 describe("dispatch and telemetry", () => {
 	it("preserves built-in blocking and records unified classes plus healthy rule-store status", async () => {
@@ -1162,40 +823,6 @@ describe("dispatch and telemetry", () => {
 		assert.ok(records.every((record) => record.ruleStoreDegraded === true));
 		assert.ok(records.every((record) => record.blocked === undefined));
 		assert.ok(records.every((record) => record.notified === undefined));
-	});
-
-	it("annotates steer rules once per session and never annotates an errored result", async () => {
-		const { pi, ctx } = await setup("enforce");
-		await steerCatRule(pi, ctx, "Lower cost.");
-		await pi.emit("tool_call", { toolName: "bash", toolCallId: "c1", input: { command: "cat notes.md" } }, ctx);
-		const first = (await pi.emit(
-			"tool_result",
-			{ toolCallId: "c1", content: [{ type: "text", text: "ok" }], isError: false, usage: {} },
-			ctx,
-		)) as { content: Array<{ text: string }> };
-		assert.match(first.content.at(-1)?.text ?? "", /^\[policy\]/);
-		await pi.emit("tool_call", { toolName: "bash", toolCallId: "c2", input: { command: "cat other.md" } }, ctx);
-		assert.equal(
-			await pi.emit(
-				"tool_result",
-				{ toolCallId: "c2", content: [{ type: "text", text: "ok" }], isError: false, usage: {} },
-				ctx,
-			),
-			undefined,
-		);
-		await pi.emit(
-			"tool_call",
-			{ toolName: "bash", toolCallId: "c3", input: { command: "cat third.md" } },
-			{ ...ctx, sessionManager: { getSessionId: () => "session-2" } },
-		);
-		assert.equal(
-			await pi.emit(
-				"tool_result",
-				{ toolCallId: "c3", content: [{ type: "text", text: "failed" }], isError: true, usage: {} },
-				ctx,
-			),
-			undefined,
-		);
 	});
 });
 

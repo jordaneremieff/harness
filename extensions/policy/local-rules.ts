@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { PACKAGE_CATALOG } from "./catalog.ts";
 import { isGitPushFlag } from "./cli.ts";
 import { type NamedData, validateNamedData } from "./data.ts";
+import { attachPreparedPolicy, type PreparedPolicy, preparePolicy } from "./prepared.ts";
 import {
 	type Condition,
 	type FactsProgram,
@@ -45,7 +46,6 @@ import {
 	type SessionRuleAudit,
 } from "./rule.ts";
 import { hasCodeMatcher } from "./shell-rules.ts";
-import { attachPreparedPolicy, preparePolicy, type PreparedPolicy } from "./prepared.ts";
 import { ensurePrivateDirectory } from "./store.ts";
 
 export const RULES_FILE = "rules.jsonl";
@@ -859,6 +859,31 @@ function packageRecord(
 
 function orderedRecords(records: ReadonlyMap<string, RuleRecord>): Map<string, RuleRecord> {
 	return new Map([...records].sort(([left], [right]) => left.localeCompare(right)));
+}
+
+/**
+ * Keeps unmodified starter rows in step with the installed package. A row that the store holds
+ * from the starter catalog or an exact import follows the bundled definition: a changed bundled
+ * row replaces it with its override kept, and a row the package no longer ships leaves. A new
+ * bundled row joins through an explicit import. Rows that an approved local proposal defined stay
+ * as the operator left them.
+ */
+export function syncPackageRows(
+	records: ReadonlyMap<string, RuleRecord>,
+	catalog: readonly PackageDefinitionRow[],
+	available: (key: string) => boolean,
+): Map<string, RuleRecord> {
+	const shipped = new Map(catalog.map((row) => [row.id, row]));
+	const next = new Map<string, RuleRecord>();
+	for (const [id, record] of records) {
+		const starter = record.source.kind === "package" || record.source.kind === "import";
+		const row = shipped.get(id);
+		if (!starter) next.set(id, record);
+		else if (row === undefined) continue;
+		else if (row.revision === record.definition.revision) next.set(id, record);
+		else next.set(id, packageRecord(row, record.override, available));
+	}
+	return orderedRecords(next);
 }
 
 export function targetIdentity(record: RuleRecord | undefined): string | null {
@@ -1711,11 +1736,16 @@ export class RuleRegistry {
 		const store: CachedStore = {
 			bytes,
 			revision: createHash("sha256").update(bytes).digest("hex").slice(0, 16),
-			reduction: reduceRuleEvents(read.events, () => false, read.eventLines),
+			reduction: this.synced(reduceRuleEvents(read.events, () => false, read.eventLines)),
 			...(read.incompleteFinalLine ? { incompleteFinalLine: read.incompleteFinalLine } : {}),
 		};
 		this.cachedStore = store;
 		return store;
+	}
+
+	/** The reduction with its starter rows following the installed package. */
+	private synced(reduction: RuleReduction): RuleReduction {
+		return { ...reduction, records: syncPackageRows(reduction.records, this.catalog, () => false) };
 	}
 
 	/** Reuse derived records whose matcher availability and override state did not change. */

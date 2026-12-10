@@ -4,8 +4,8 @@ import { chmod, lstat, mkdir } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PolicyRecord } from "./record.ts";
 import {
-	appendSerializedTelemetryRecords,
 	type AppendTelemetry,
+	appendSerializedTelemetryRecords,
 	DEFAULT_TELEMETRY_RETENTION,
 	type SerializedTelemetryRecord,
 	serializeTelemetryRecord,
@@ -15,8 +15,8 @@ import {
 	TELEMETRY_QUEUE_RECORDS,
 	TelemetryAcquisitionExpiredError,
 	type TelemetryHealth,
-	type TelemetryLockHolder,
 	TelemetryLockBusyError,
+	type TelemetryLockHolder,
 	type TelemetryRetention,
 	TelemetryUncertainAppendError,
 	type TelemetryWriter,

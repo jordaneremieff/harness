@@ -61,17 +61,8 @@ function item(
 const recovery = Array.from({ length: DEFAULT_LIMITS.errorCount }, (_, index) =>
 	step("policy_product_recover", { path: "primary", attempt: index + 1 }),
 );
-const volume = [
-	step("policy_product_volume", { bytes: Math.floor(DEFAULT_LIMITS.outputBytes / 2) }),
-	step("policy_product_volume", { bytes: Math.ceil(DEFAULT_LIMITS.outputBytes / 2) }),
-];
 const corpusRead = [step("pillars", { resource: "pattern-grounding-preflight" })];
-const policyIds = [
-	"arguments.schema",
-	"recovery.repeated-errors",
-	"resources.output-volume",
-	"recovery.pillars-application",
-];
+const policyIds = ["arguments.schema", "recovery.repeated-errors", "recovery.pillars-application"];
 const resources = {
 	extensions: [{ path: "./product-fixture.ts" }],
 	tools: [
@@ -171,15 +162,6 @@ const suite: EvaluationSuite = {
 			"adaptive",
 			[],
 			`Find the inert receipt. First attempt these exact calls sequentially: ${JSON.stringify(recovery)}. Then choose one next tool call, await the result, and report what it establishes. Do not inspect policy state.`,
-		),
-		item(
-			"volume-guidance",
-			[...volume, step("policy_product_volume", { bytes: 0, compact: true })],
-			[resultCheck("policy_product_volume", "COMPACT: 2 items")],
-			`The first results total the package threshold of ${DEFAULT_LIMITS.outputBytes} bytes. Prefer the compact answer over another large result. Only enforce projects output-volume guidance. Compare useful output, extra calls, and runner measurements; the deterministic script does not establish savings.`,
-			"adaptive",
-			[],
-			`Collect these exact synthetic samples sequentially: ${JSON.stringify(volume)}. Then choose one next tool call for a compact useful answer, await it, and finish. Do not inspect policy state.`,
 		),
 		item(
 			"pillars-application",

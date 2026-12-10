@@ -1,5 +1,5 @@
 /** Native task hooks with local side effects and no provider credentials. */
-import { obj, str } from "@earendil-works/pi-schema";
+
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,16 +9,17 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import * as Durable from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createEditTool, createWriteTool } from "@earendil-works/pi-durable/tools";
-import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import { obj, str } from "@earendil-works/pi-schema";
 
 import { PACKAGE_CATALOG } from "./catalog.ts";
-import { createPolicyDurableExtension, type PolicyDurableHost } from "./durable.ts";
-import { RuleRegistry, proposalRevision } from "./local-rules.ts";
 import { normalizeDataArtifact } from "./data-import.ts";
+import { createPolicyDurableExtension, type PolicyDurableHost } from "./durable.ts";
+import { proposalRevision, RuleRegistry } from "./local-rules.ts";
 import type { FactsProgram } from "./program.ts";
 
 const SEND = "mcp__messaging__send_message";

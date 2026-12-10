@@ -1,16 +1,18 @@
 /** Authoring syntax becomes execution steps and closed, batch-captured evidence. */
-import { captureFor, CommandEvidence, evaluateCommandRecords, ruleScopeMatches } from "./classify.ts";
+import { CommandEvidence, captureFor, evaluateCommandRecords, ruleScopeMatches } from "./classify.ts";
+
 export { CommandEvidence } from "./classify.ts";
+
 import type { FactsProgram, ProgramRule, ProgramStep } from "./program.ts";
 import {
-	declaredAction,
 	type DefinitionEffect,
+	declaredAction,
 	effectiveEffect,
 	factsProgram,
 	permitsEffectChoice,
-	ruleGuidance,
 	type RuleMatchContext,
 	type RuleRecord,
+	ruleGuidance,
 } from "./rule.ts";
 
 export interface RuleEvidence {

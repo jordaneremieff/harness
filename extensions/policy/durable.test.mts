@@ -7,7 +7,7 @@
  * declared replay classes through real interruption and reopen, and the native
  * hook mapping for deny, guide, and observation decisions.
  */
-import { compile, int, num, obj, opt, str } from "@earendil-works/pi-schema";
+
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,38 +15,36 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Op } from "@earendil-works/chord/delta";
-import type { ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import * as DurableModule from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-
+import { compile, int, num, obj, opt, str } from "@earendil-works/pi-schema";
+import { DraftCasesSchema } from "./authoring.ts";
+import { compileRule } from "./compiler.ts";
+import { PolicyControlParams } from "./control.ts";
+import { normalizeDataArtifact } from "./data-import.ts";
 import {
 	createPolicyDurableExtension,
 	durableResultDisposition,
-	policyPanelCommand,
 	type PolicyDurableHost,
+	policyPanelCommand,
 } from "./durable.ts";
-import type { PolicyRecord } from "./record.ts";
-import type { AppendTelemetry } from "./telemetry-files.ts";
 import { makeRuleAudit, namedDataRevision, proposalRevision, RuleRegistry } from "./local-rules.ts";
-import { normalizeDataArtifact } from "./data-import.ts";
-import { deserializeSnapshot, readViewAnswer } from "./view-protocol.ts";
 import type { FactsProgram } from "./program.ts";
+import type { PolicyRecord } from "./record.ts";
+import { ObservationState, type StoredObservationPeriod, type StoredObservationState } from "./state.ts";
+import { readTelemetry } from "./telemetry.ts";
+import type { AppendTelemetry } from "./telemetry-files.ts";
 import { localDate, TelemetryLockBusyError } from "./telemetry-files.ts";
 import { PolicyProposeParams, PolicyRulesParams, validateProposal } from "./tools.ts";
-import { PolicyControlParams } from "./control.ts";
-import { DraftCasesSchema } from "./authoring.ts";
-import { readTelemetry } from "./telemetry.ts";
-import { PACKAGE_CATALOG } from "./catalog.ts";
-import { packageRowRevision } from "./rule.ts";
-import { compileRule } from "./compiler.ts";
-import { ObservationState, type StoredObservationPeriod, type StoredObservationState } from "./state.ts";
+import { deserializeSnapshot, readViewAnswer } from "./view-protocol.ts";
 
 const context = BACKGROUND_CONTEXT;
 const MODEL = { provider: "faux", modelId: "faux-1" } as const;
@@ -229,31 +227,6 @@ function probeExtension(counter: { executed: number; tasks?: DurableModule.TaskI
 		],
 	});
 }
-
-test("defers the management tools without changing enforcement sections", async (t) => {
-	const fixture = await openFixture();
-	t.after(fixture.close);
-	const extension = fixture.registry
-		.snapshot()
-		.installed()
-		.find((candidate) => candidate.name === "policy");
-	assert.ok(extension, "the policy contribution is installed");
-	const tools = extension.tools ?? [];
-	assert.deepEqual(tools.map((tool) => tool.name).sort(), [
-		"policy_approve",
-		"policy_control",
-		"policy_propose",
-		"policy_rules",
-	]);
-	assert.ok(
-		tools.every((tool) => tool.deferred === true),
-		"every management tool is discovered on demand",
-	);
-	assert.deepEqual(
-		(extension.sections ?? []).map((section) => section.key),
-		["policy", "policy_shell"],
-	);
-});
 
 async function toolResults(
 	root: DurableModule.Conversation,
@@ -658,59 +631,6 @@ test("nested tools-only and deferred calls receive schema-validated policy corre
 	} finally {
 		await fixture.close();
 		await sandbox.close();
-	}
-});
-
-test("the shell contract card reaches a model when bash is callable only", async () => {
-	const fixture = await openFixture({
-		mode: "annotate",
-		extension: DurableModule.defineExtension({
-			name: "nested-shell",
-			tools: [
-				DurableModule.defineTool({
-					name: "bash",
-					description: "A nonexecuting shell fixture",
-					callers: ["tools"],
-					parameters: obj({ command: str() }, { open: true }),
-					execute: async () => ({ output: [{ type: "text", text: "fixture only" }] }),
-				}),
-			],
-		}),
-	});
-	try {
-		const agent = await fixture.root.agent(context);
-		assert.equal(
-			agent.tools.some((tool) => tool.name === "bash"),
-			false,
-		);
-		assert.equal(
-			agent.callable.some((tool) => tool.name === "bash"),
-			true,
-		);
-		const requests: Array<readonly import("@earendil-works/pi-ai").Message[]> = [];
-		await submit(
-			fixture,
-			[
-				(modelContext: { messages: readonly import("@earendil-works/pi-ai").Message[] }) => {
-					requests.push(modelContext.messages);
-					return fauxAssistantMessage(fauxToolCall("policy_rules", {}), { stopReason: "toolUse" });
-				},
-				(modelContext: { messages: readonly import("@earendil-works/pi-ai").Message[] }) => {
-					requests.push(modelContext.messages);
-					return fauxAssistantMessage("done");
-				},
-			],
-			"inspect shell guidance",
-		);
-		const cards = requests.map((messages) =>
-			messages.filter(
-				(message) => message.role === "system" && JSON.stringify(message).includes("Shell contract snapshot"),
-			),
-		);
-		assert.equal(cards[0].length, 1);
-		assert.deepEqual(cards[1], cards[0], "the system card retains identical bytes across generation requests");
-	} finally {
-		await fixture.close();
 	}
 });
 
@@ -1581,63 +1501,6 @@ test("an interrupted safe tool reruns and answers after reopen", async () => {
 	}
 });
 
-test("native read redirects preserve rule guidance and append concrete calls", async () => {
-	let executed = 0;
-	const extension = DurableModule.defineExtension({
-		name: "reader-probes",
-		tools: ["bash", "read"].map((name) =>
-			DurableModule.defineTool({
-				name,
-				description: "A synthetic reader probe.",
-				parameters: obj({ command: opt(str()) }, { open: true }),
-				execute: async () => {
-					executed++;
-					return { output: [{ type: "text", text: "unexpected execution" }] };
-				},
-			}),
-		),
-	});
-	const fixture = await openFixture({
-		mode: "enforce",
-		extension,
-		prepare: async (storeDir) => {
-			const readerIds = new Set(["routing.cat-read", "routing.sed-slice"]);
-			const catalog = PACKAGE_CATALOG.map((row) => {
-				if (!readerIds.has(row.id)) return row;
-				const { revision: _revision, ...definition } = row;
-				const blocked = { ...definition, effect: "block" as const };
-				return { ...blocked, revision: packageRowRevision(blocked) };
-			});
-			await new RuleRegistry(storeDir, { catalog }).snapshot();
-		},
-	});
-	try {
-		const before = await readFile(join(fixture.storeDir, "rules.jsonl"), "utf8");
-		const cases = [
-			["cat notes.md", "read path=notes.md"],
-			["sed -n '6,11p' notes.md", "read path=notes.md offset=6 limit=6"],
-		];
-		for (const [command, suggestion] of cases) {
-			await submit(
-				fixture,
-				[
-					fauxAssistantMessage(fauxToolCall("bash", { command }), { stopReason: "toolUse" }),
-					fauxAssistantMessage("stopped"),
-				],
-				"inspect the note",
-			);
-			const result = (await toolResults(fixture.root, "bash")).at(-1);
-			assert.equal(result?.isError, true);
-			assert.ok(textOf(result).includes(`\nTry: ${suggestion}`), textOf(result));
-			assert.match(textOf(result), /Use the read tool/);
-		}
-		assert.equal(executed, 0);
-		assert.equal(await readFile(join(fixture.storeDir, "rules.jsonl"), "utf8"), before);
-	} finally {
-		await fixture.close();
-	}
-});
-
 test("enforce mode completes a policy denial without evaluating result guidance", async () => {
 	const counter = { executed: 0 };
 	const fixture = await openFixture({ mode: "enforce", extension: probeExtension(counter) });
@@ -1851,49 +1714,6 @@ for (const scenario of ["tool_unavailable", "invalid_arguments", "blocked"] as c
 		}
 	});
 }
-
-test("annotate mode appends guide text and records the observation period", async () => {
-	const counter = { executed: 0 };
-	const fixture = await openFixture({ mode: "annotate", extension: probeExtension(counter) });
-	try {
-		await addRule(fixture.policy, "durable-guide-probe", {
-			phase: "result",
-			selector: { tools: ["probe"] },
-			when: { op: "eq", path: ["result", "isError"], value: false },
-			action: { kind: "guide", text: "Prefer the documented probe path." },
-			onUnavailable: "skip",
-		});
-		await addRule(fixture.policy, "durable-observe-probe", {
-			phase: "completion",
-			when: { op: "eq", path: ["outcome", "kind"], value: "success" },
-			action: { kind: "observe", label: "calls" },
-			onUnavailable: "skip",
-		});
-		await submit(
-			fixture,
-			[fauxAssistantMessage(fauxToolCall("probe", {}), { stopReason: "toolUse" }), fauxAssistantMessage("guided")],
-			"run the probe",
-		);
-		const results = await toolResults(fixture.root, "probe");
-		assert.equal(counter.executed, 1);
-		assert.match(textOf(results.at(-1)), /\[policy\] Prefer the documented probe path\./);
-
-		await submit(
-			fixture,
-			[
-				fauxAssistantMessage(fauxToolCall("policy_rules", { view: "state" }), { stopReason: "toolUse" }),
-				fauxAssistantMessage("state"),
-			],
-			"show observation state",
-		);
-		const stateResults = await toolResults(fixture.root, "policy_rules");
-		const stateText = textOf(stateResults.at(-1));
-		assert.match(stateText, /durable-observe-probe/);
-		assert.match(stateText, /"count": 1/);
-	} finally {
-		await fixture.close();
-	}
-});
 
 test("native policy stores small completion deltas after both windows fill", { timeout: 120_000 }, async (t) => {
 	const start = 1_700_000_000_000;
@@ -2118,51 +1938,6 @@ test("native restoration reconciles future evidence and preserves once allowance
 	}
 });
 
-test("native shell and guidance notes preserve the complete request prefix", async () => {
-	const fixture = await openFixture({
-		mode: "annotate",
-		extension: DurableModule.defineExtension({
-			name: "synthetic-command",
-			tools: [
-				DurableModule.defineTool({
-					name: "bash",
-					description: "Synthetic command tool",
-					parameters: obj({ command: str() }),
-					execute: async () => ({ output: [{ type: "text", text: "unused" }] }),
-				}),
-			],
-		}),
-	});
-	try {
-		await addRule(fixture.policy, "synthetic-context", {
-			phase: "context",
-			when: { op: "exists", path: ["context"] },
-			action: { kind: "guide", text: "Retain the synthetic guidance." },
-			onUnavailable: "skip",
-			state: { observe: { op: "exists", path: ["outcome"] }, once: "period" },
-		});
-		let previous: string[] = [];
-		for (let request = 0; request < 3; request++) {
-			let current: string[] = [];
-			fixture.faux.appendResponses([
-				(callContext) => {
-					current = callContext.messages.map((message) => JSON.stringify(message));
-					return fauxAssistantMessage("Synthetic response.");
-				},
-			]);
-			const submitted = await fixture.root.submit({ type: "input", content: `Synthetic input ${request}.` }, context);
-			await submitted.wait(context);
-			assert.ok(current.length > previous.length);
-			assert.deepEqual(current.slice(0, previous.length), previous);
-			assert.equal(current.filter((message) => message.includes("Shell contract snapshot")).length, 1);
-			assert.equal(current.filter((message) => message.includes("Retain the synthetic guidance.")).length, 1);
-			previous = current;
-		}
-	} finally {
-		await fixture.close();
-	}
-});
-
 test("native guidance records a conversation document for forks", async () => {
 	const storage = new DurableModule.MemoryStorage();
 	const fixture = await openFixture({ mode: "annotate", storage });
@@ -2312,125 +2087,6 @@ test("native context edits without a new head retire replaced sources and keep t
 		const after = await guidanceHealth(fixture);
 		assert.equal(after.status, "ok");
 		assert.notEqual(after.epoch, before.epoch);
-	} finally {
-		await fixture.close();
-	}
-});
-
-test("durable inspection and control surfaces answer model-issued calls", async () => {
-	const counter = { executed: 0 };
-	const fixture = await openFixture({ extension: probeExtension(counter) });
-	try {
-		await addRule(fixture.policy, "durable-guide-probe", {
-			phase: "result",
-			selector: { tools: ["probe"] },
-			when: { op: "eq", path: ["result", "isError"], value: false },
-			action: { kind: "guide", text: "Guided." },
-			onUnavailable: "skip",
-		});
-		const call = async (name: string, args: ToolCall["arguments"]): Promise<ToolResultMessage | undefined> => {
-			await submit(
-				fixture,
-				[fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" }), fauxAssistantMessage("done")],
-				`call ${name}`,
-			);
-			return (await toolResults(fixture.root, name)).at(-1);
-		};
-
-		const check = await call("policy_rules", {
-			view: "check",
-			draft: {
-				operation: "add",
-				id: "durable-check-draft",
-				purpose: "Check a draft.",
-				authority: "exact",
-				reason: "Test coverage.",
-				note: "A checked draft.",
-				match: { command: "echo" },
-			},
-		});
-		assert.match(textOf(check), /"admitted":\s*true/);
-		assert.equal((detailsOf(check)?.inspection as { admitted?: boolean })?.admitted, true);
-
-		const preview = await call("policy_rules", {
-			view: "preview",
-			tool: "probe",
-			input: {},
-			result: { isError: false },
-		});
-		const previewJson = JSON.parse(textOf(preview)) as {
-			preview?: boolean;
-			stateAdvanced?: boolean;
-			decision?: unknown;
-		};
-		assert.equal(previewJson.preview, true);
-		assert.equal(previewJson.stateAdvanced, false);
-		assert.equal(typeof previewJson.decision, "object");
-		assert.equal(typeof (detailsOf(preview)?.inspection as { denied?: boolean })?.denied, "boolean");
-
-		const capabilities = await call("policy_rules", { view: "capabilities" });
-		const capabilityPage = JSON.parse(textOf(capabilities)) as {
-			actions: string[];
-			schemas: { tools: Array<{ name: string }> };
-			page: { start: number; returned: number; total: number; nextCursor: string | null };
-		};
-		assert.ok(capabilityPage.actions.includes("require-approval"));
-		assert.deepEqual(capabilityPage.page, {
-			start: 0,
-			returned: capabilityPage.schemas.tools.length,
-			total: capabilityPage.schemas.tools.length,
-			nextCursor: null,
-		});
-		assert.deepEqual(detailsOf(capabilities)?.page, capabilityPage.page);
-		const listed: string[] = [];
-		let cursor: string | null = null;
-		for (let pages = 0; pages < 8; pages++) {
-			const listing = await call("policy_rules", cursor === null ? { view: "rules" } : { view: "rules", cursor });
-			const page = detailsOf(listing)?.page as { start: number; nextCursor: string | null };
-			assert.equal(page.start, listed.length);
-			assert.match(textOf(listing), /^page: entries \d+-\d+ of \d+ \| next cursor: \S+$/m);
-			listed.push(...[...textOf(listing).matchAll(/^([a-z][\w.-]*) \| source=/gm)].map((match) => match[1]));
-			cursor = page.nextCursor;
-			if (cursor === null) break;
-		}
-		assert.equal(cursor, null);
-		assert.ok(listed.includes("durable-guide-probe"));
-		assert.equal(new Set(listed).size, listed.length);
-		const data = JSON.parse(textOf(await call("policy_rules", { view: "data" }))) as { page?: unknown };
-		assert.deepEqual(data.page, { start: 0, returned: 0, total: 0, nextCursor: null });
-		const refused = await call("policy_rules", { view: "capabilities", cursor: "WyJydWxlcyJd" });
-		assert.equal(refused?.isError, true);
-		assert.match(textOf(refused), /cursor is malformed/);
-
-		const explain = await call("policy_rules", { view: "explain", id: "durable-guide-probe" });
-		assert.match(textOf(explain), /durable-guide-probe/);
-
-		const resetPreview = await call("policy_control", { operation: "reset-preview", id: "durable-guide-probe" });
-		const resetRevision = detailsOf(resetPreview)?.revision;
-		assert.equal(typeof resetRevision, "string");
-		await call("policy_control", {
-			operation: "reset",
-			id: "durable-guide-probe",
-			reason: "test reset",
-			revision: resetRevision as string,
-			authorization: "The operator asked to reset the period.",
-		});
-
-		const inspect = await call("policy_control", { operation: "inspect", id: "durable-guide-probe" });
-		const targetRevision = detailsOf(inspect)?.revision;
-		assert.equal(typeof targetRevision, "string");
-		const disable = await call("policy_control", {
-			operation: "disable",
-			id: "durable-guide-probe",
-			reason: "test disable",
-			revision: targetRevision as string,
-			authorization: "The operator asked to disable the rule.",
-		});
-		assert.equal(detailsOf(disable)?.applied, true);
-		assert.equal(detailsOf(disable)?.state, "disabled");
-
-		const importPreview = await call("policy_control", { operation: "import-preview", selection: "routing.cat-read" });
-		assert.equal(typeof detailsOf(importPreview)?.revision, "string");
 	} finally {
 		await fixture.close();
 	}

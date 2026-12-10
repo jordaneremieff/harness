@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { finishCall, MAX_PENDING, startCall, trackPending, type PendingCall, type SessionFacts } from "./record.ts";
+import { finishCall, MAX_PENDING, type PendingCall, type SessionFacts, startCall, trackPending } from "./record.ts";
 
 const facts: SessionFacts = {
 	session: "s1",

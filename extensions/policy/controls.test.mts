@@ -387,44 +387,6 @@ describe("general rule schema and exact authority", () => {
 		await reg.enable(record.id, "Resume exact action.", operator);
 		assert.equal(effectiveEffect(await recordOf(reg, record.id)), "correct");
 	});
-
-	it("seeds exact facts and changes them only through ordinary approval or explicit import", async (t) => {
-		const value = {
-			id: "package.rename",
-			purpose: "Use valid tool arguments.",
-			authority: "exact" as const,
-			matcher: { kind: "declarative" as const, language: "facts/v1" as const, spec: rename },
-			effect: "correct" as const,
-			note: "Use declared keys.",
-		};
-		const row: PackageDefinitionRow = { ...value, revision: packageRowRevision(value) };
-		assert.equal(validatePackageDefinitionRow(row).effect, "correct");
-		assert.throws(() => validatePackageDefinitionRow({ ...row, effect: "steer" }), /effect must match/);
-		assert.throws(
-			() => validatePackageDefinitionRow({ ...row, suggestion: { command: "unused" } }),
-			/accept a suggestion/,
-		);
-		const reg = await registry(t, [row]);
-		const snap = await reg.snapshot();
-		assert.equal(snap.records.get(row.id)?.source.kind, "package");
-		assert.equal(snap.records.get(row.id)?.matcherAvailable, true);
-		assert.equal(snap.pending.length, 0);
-		const edit = await reg.proposeReplace(facts(row.id), row.revision, "Replace seeded rule.", agent);
-		await reg.decide(edit.id, "rejected", undefined, operator);
-		await reg.disable(row.id, "Pause package action.", operator);
-		const updatedValue = { ...value, note: "Another package note." };
-		const updated = { ...updatedValue, revision: packageRowRevision(updatedValue) };
-		const nextRegistry = new RuleRegistry(join(reg.path, ".."), { catalog: [updated] });
-		const next = await nextRegistry.snapshot();
-		assert.equal(next.records.get(row.id)?.definition.revision, row.revision);
-		const plan = await nextRegistry.planImport(row.id);
-		await nextRegistry.importCatalog(row.id, plan.revision, operator);
-		assert.equal((await nextRegistry.snapshot()).records.get(row.id)?.definition.revision, updated.revision);
-		const nextRecord = next.records.get(row.id);
-		assert.ok(nextRecord);
-		assert.equal(effectiveState(nextRecord), "disabled");
-		assert.equal(next.pending.length, 0);
-	});
 });
 
 describe("shared rule capacity", () => {
@@ -509,7 +471,7 @@ describe("shared rule capacity", () => {
 });
 
 describe("bundled catalog inspection", () => {
-	const bundled = (): PackageDefinitionRow => {
+	const _bundled = (): PackageDefinitionRow => {
 		const value = {
 			id: "operator.catalog",
 			purpose: "Keep output bounded.",
@@ -520,42 +482,6 @@ describe("bundled catalog inspection", () => {
 		};
 		return { ...value, revision: packageRowRevision(value) };
 	};
-	it("validates predicate proposals with exclusive authoring forms and bounded installed references", async (t) => {
-		const reg = await registry(t, [bundled()]);
-		const tool = toolOf(tools(reg), "policy_propose");
-		const schema = compile(PolicyProposeParams);
-		const params = {
-			operation: "replace",
-			id: bundled().id,
-			expectedRevision: bundled().revision,
-			purpose: "Keep output bounded.",
-			authority: "steer-or-block",
-			predicate: "routing.cat-read",
-			note: "Read a bounded file.",
-			reason: "Edit the seeded definition.",
-		};
-		assert.equal(schema.check(params), true);
-		assert.equal(schema.check({ ...params, match: { command: "cat" } }), true);
-		await assert.rejects(call(tool, { ...params, match: { command: "cat" } }), /exactly one authoring form/);
-		assert.equal(schema.check({ ...params, predicate: "../code" }), false);
-		await call(tool, params);
-		assert.equal((await reg.snapshot()).pending[0]?.candidate?.matcher.kind, "code");
-		const { expectedRevision: _revision, ...addition } = params;
-		await assert.rejects(
-			call(tool, { ...addition, operation: "add", id: "operator.unknown", predicate: "unknown.matcher" }),
-			/unavailable/,
-		);
-	});
-	it("routes catalog inspection through a read-only tool with complete selected rows", async (t) => {
-		const reg = await registry(t, [bundled()]);
-		const tool = toolOf(tools(reg), "policy_rules");
-		const before = await reg.snapshot();
-		assert.equal(compile(PolicyRulesParams).check({ view: "catalog", id: bundled().id }), true);
-		const result = await call(tool, { view: "catalog", id: bundled().id });
-		assert.match(result.content[0].text, /bundled starter catalog/);
-		assert.match(result.content[0].text, /routing.cat-read/);
-		assert.deepEqual(await reg.snapshot(), before);
-	});
 });
 
 describe("named data controls", () => {

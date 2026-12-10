@@ -1,4 +1,3 @@
-import { type Static, bool, num, obj, opt } from "@earendil-works/pi-schema";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -8,6 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Context, ToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionFactory, ToolResultEvent } from "@earendil-works/pi-coding-agent";
+import { bool, num, obj, opt, type Static } from "@earendil-works/pi-schema";
 
 import type { RuleSnapshot } from "./local-rules.ts";
 import type { PolicyMode } from "./mode.ts";

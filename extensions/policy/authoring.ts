@@ -1,7 +1,8 @@
 /** Read-only draft checks use isolated instances of the production runtime. */
-import { arr, bool, compile, int, obj, opt, str, type Schema, type Static, union } from "@earendil-works/pi-schema";
+
 import { readFile, stat } from "node:fs/promises";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { arr, bool, compile, int, obj, opt, type Schema, type Static, str, union } from "@earendil-works/pi-schema";
 
 import { ruleScopeMatches } from "./classify.ts";
 import { snapshotData } from "./data.ts";
@@ -13,7 +14,7 @@ import {
 	validateRuleEvent,
 } from "./local-rules.ts";
 import type { PolicyRecord } from "./record.ts";
-import { actionEffect, declaredAction, ruleDefinitionRevision, type RuleRecord } from "./rule.ts";
+import { actionEffect, declaredAction, type RuleRecord, ruleDefinitionRevision } from "./rule.ts";
 import { PolicyRuntime, relevantEvaluations } from "./runtime.ts";
 import { hasCodeMatcher } from "./shell-rules.ts";
 

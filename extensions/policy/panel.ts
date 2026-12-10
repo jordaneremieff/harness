@@ -8,7 +8,6 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { ruleScopeVisibility } from "./classify.ts";
 import { type PendingProposal, proposalRevision, type RuleSnapshot, ruleStoreHealthLine } from "./local-rules.ts";
-import { readTelemetryInventory, TELEMETRY_DIRECTORY } from "./telemetry-files.ts";
 import {
 	declaredAction,
 	effectiveEffect,
@@ -19,6 +18,7 @@ import {
 	type RuleRecord,
 	type SessionRuleAudit,
 } from "./rule.ts";
+import { readTelemetryInventory, TELEMETRY_DIRECTORY } from "./telemetry-files.ts";
 
 export const MAX_FIRE_SCAN_BYTES = 4 * 1024 * 1024;
 export const MAX_ACTIVITY_SCAN_BYTES = 4 * 1024 * 1024;

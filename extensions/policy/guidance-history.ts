@@ -10,7 +10,7 @@
  * move to a new tail and are never evicted while their anchor is active.
  */
 import { createHash } from "node:crypto";
-import { GUIDANCE_BYTES, GUIDANCE_PREFIX, type ProgramEvaluation, PROGRAM_LIMITS } from "./program.ts";
+import { GUIDANCE_BYTES, GUIDANCE_PREFIX, PROGRAM_LIMITS, type ProgramEvaluation } from "./program.ts";
 import type { ObservationState, StatePin } from "./state.ts";
 
 /** Bounds for one active context's retained guidance. */

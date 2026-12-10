@@ -1,7 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey } from "@earendil-works/pi-tui";
-import type { HitMap } from "./hits.ts";
 import { fitLine } from "./frame.ts";
+import type { HitMap } from "./hits.ts";
 import { selectWindow } from "./select-window.ts";
 
 interface ListOptions<T> {

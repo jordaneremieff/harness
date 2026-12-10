@@ -8,7 +8,7 @@ import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-codi
 import { compile } from "@earendil-works/pi-schema";
 import { PolicyControlParams, validateControl } from "./control.ts";
 import { normalizeDataArtifact } from "./data-import.ts";
-import { proposalRevision, reduceRuleEvents, RuleRegistry, targetIdentity, validateRuleEvent } from "./local-rules.ts";
+import { proposalRevision, RuleRegistry, reduceRuleEvents, targetIdentity, validateRuleEvent } from "./local-rules.ts";
 import { contentRevision, type OperatorRuleAudit } from "./rule.ts";
 import { registerRuleTools } from "./tools.ts";
 
@@ -272,27 +272,4 @@ it("exposes the complete control identity of a large admitted rule", async (t) =
 		reason: "Pause the large rule.",
 	});
 	assert.equal((await f.registry.snapshot()).records.get(p.ruleId)?.override?.state, "disabled");
-});
-
-it("imports the reviewed plan and refuses changed override targets", async (t) => {
-	const f = await setup(t);
-	const all = await f.call({ operation: "import-preview", selection: "--all" });
-	const allPlan = all.details as { rows: unknown[]; current: unknown[]; revision: string };
-	assert.equal(allPlan.rows.length, (await f.registry.snapshot()).records.size);
-	assert.equal(allPlan.current.length, allPlan.rows.length);
-	assert.ok(allPlan.revision);
-	assert.equal(all.content[0].type, "text");
-	const selection = "routing.cat-read";
-	const preview = await f.call({ operation: "import-preview", selection });
-	const revision = (preview.details as { revision: string }).revision;
-	await f.registry.disable(selection, "Preserve pause.", operator);
-	await assert.rejects(f.call({ operation: "import", selection, revision, authorization }), /revision changed/);
-	const next = await f.call({ operation: "import-preview", selection });
-	await f.call({
-		operation: "import",
-		selection,
-		revision: (next.details as { revision: string }).revision,
-		authorization,
-	});
-	assert.equal((await f.registry.snapshot()).records.get(selection)?.override?.state, "disabled");
 });

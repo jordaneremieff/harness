@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ActionApprovals, type ActionBinding, sameActionInput, sealActionInput } from "./action-approval.ts";
-import { planInput, type ProgramRule, validateFactsProgram } from "./program.ts";
 import { controlResult } from "./control.ts";
+import { type ProgramRule, planInput, validateFactsProgram } from "./program.ts";
 
 const binding: ActionBinding = {
 	session: "session",

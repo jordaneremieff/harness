@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, mock } from "node:test";
+import { mock, test } from "node:test";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import * as Durable from "@earendil-works/pi-durable";
-import { readSettings, SETTINGS_PUBLISH, SETTINGS_REQUEST, type SettingsPublication } from "./settings.ts";
 import type { PolicyDurableContribution, PolicyDurableHost } from "./durable.ts";
 import registerPolicy from "./index.ts";
+import { readSettings, SETTINGS_PUBLISH, SETTINGS_REQUEST, type SettingsPublication } from "./settings.ts";
 
 async function fixture(t: { after: (cleanup: () => Promise<void>) => void }): Promise<string> {
 	const dir = await mkdtemp(join(tmpdir(), "policy-settings-"));

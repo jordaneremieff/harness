@@ -7,7 +7,7 @@ import { describe, it, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { compile } from "@earendil-works/pi-schema";
-import { proposalRevision, RuleRegistry, validateLocalCandidate } from "./local-rules.ts";
+import { RuleRegistry, validateLocalCandidate } from "./local-rules.ts";
 import { type Condition, PROGRAM_LIMITS, validateFactsProgram } from "./program.ts";
 import { PolicyProposeParams, registerRuleTools, validateProposal } from "./tools.ts";
 
@@ -335,59 +335,6 @@ describe("operation-by-form execution admission", () => {
 			assert.deepEqual(await fixture.bytes(), before);
 		}
 		assert.equal((await fixture.registry.snapshot()).pending.length, 0);
-	});
-
-	it("accepts every add and replace form and both removal operations", async (t) => {
-		const fixture = await setup(t);
-		const { language, program, ...common } = request();
-		const forms = [
-			{ language, program },
-			{ match: { command: "scan" } },
-			{ match: { command: "git", cli: { profile: "git", subcommand: ["push"] } }, onUnavailable: "deny" },
-			{ predicate: "routing.cat-read" },
-		];
-		for (const [index, form] of forms.entries()) {
-			const id = `sample.form-${index}`;
-			await fixture.execute({ ...common, ...form, id });
-			const proposal = (await fixture.registry.snapshot()).pending.find((entry) => entry.ruleId === id);
-			assert.ok(proposal);
-			await fixture.registry.decide(
-				proposal.id,
-				"approved",
-				undefined,
-				{
-					surface: "command",
-					at: new Date().toISOString(),
-					session: "schema-test",
-					model: null,
-				},
-				proposalRevision(proposal),
-			);
-			const record = (await fixture.registry.snapshot()).records.get(id);
-			assert.ok(record);
-			await fixture.execute({
-				...common,
-				...form,
-				id,
-				operation: "replace",
-				expectedRevision: record.definition.revision,
-			});
-			const replacement = (await fixture.registry.snapshot()).pending.find((entry) => entry.ruleId === id);
-			assert.equal(replacement?.operation, "replace");
-			assert.ok(replacement);
-			await fixture.registry.decide(replacement.id, "rejected", undefined, {
-				surface: "command",
-				at: new Date().toISOString(),
-				session: "schema-test",
-				model: null,
-			});
-		}
-		await fixture.execute({ operation: "retire", id: "sample.form-0", reason: "Retire this rule." });
-		await fixture.execute({ operation: "disable", id: "sample.form-1", reason: "Disable this rule." });
-		assert.deepEqual(
-			(await fixture.registry.snapshot()).pending.map((entry) => entry.operation),
-			["retire", "disable"],
-		);
 	});
 });
 

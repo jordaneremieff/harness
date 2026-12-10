@@ -12,11 +12,10 @@ import {
 import { compile } from "@earendil-works/pi-schema";
 import { piSdkAdapter, runDeterministicChecks, type TranscriptEvent } from "../../evals/subjects/pi-sdk.mts";
 import { DEFAULT_LIMITS, PACKAGE_CATALOG } from "./catalog.ts";
-import { proposalRevision, RuleRegistry } from "./local-rules.ts";
-import { packageRowRevision } from "./rule.ts";
+import { RuleRegistry } from "./local-rules.ts";
 import type { PolicyMode } from "./mode.ts";
-import { PRODUCT_TOOLS, registerProductFixture } from "./product-fixture.ts";
 import suite, { type ProductCaseFixture, type ProductStep } from "./product.eval.mts";
+import { PRODUCT_TOOLS, registerProductFixture } from "./product-fixture.ts";
 
 type Event = Record<string, unknown>;
 type Handler = (event: Event, context: ExtensionContext) => Promise<unknown> | unknown;
@@ -47,7 +46,7 @@ const request = (scenario = "mutated-schema"): ProductStep => ({
 });
 const failure = (attempt = 1): ProductStep => ({ name: "policy_product_recover", args: { path: "primary", attempt } });
 const success: ProductStep = { name: "policy_product_recover", args: { path: "alternate", attempt: 1 } };
-const volume = (bytes: number): ProductStep => ({ name: "policy_product_volume", args: { bytes } });
+const _volume = (bytes: number): ProductStep => ({ name: "policy_product_volume", args: { bytes } });
 const pillarsEntry = "pattern-grounding-preflight";
 const pillarsBody: ProductStep = { name: "pillars", args: { resource: pillarsEntry } };
 const pillarsCall = (args: Record<string, string>): ProductStep => ({ name: "pillars", args });
@@ -348,85 +347,6 @@ test("product fixtures retain package provenance and contain no local policy eve
 	assert.equal(process.env.PI_POLICY_DIR, before);
 });
 
-test("stored rule choices survive reload and starter changes until an exact import", async () => {
-	const run = harness("enforce");
-	const id = "recovery.repeated-errors";
-	const operator = { surface: "command" as const, at: new Date().toISOString(), session: "catalog-owner", model: null };
-	try {
-		await run.start();
-		const health = JSON.parse((await run.inspect({ view: "health" })).text);
-		const dir = dirname(health.authority.path);
-		const registry = new RuleRegistry(dir);
-		const initial = await registry.snapshot();
-		const record = initial.records.get(id);
-		assert.ok(record);
-		assert.equal(record.matcher.kind, "declarative");
-		assert.ok(record.matcher.kind === "declarative" && record.matcher.language === "facts/v1");
-		const matcher = structuredClone(record.matcher);
-		matcher.spec.action = { kind: "guide", text: "Use the operator's chosen recovery advice." };
-		const proposal = await registry.proposeReplace(
-			{
-				id,
-				purpose: record.definition.purpose,
-				authority: "exact",
-				matcher,
-				note: "Operator-selected recovery advice.",
-			},
-			record.definition.revision,
-			"Customize the seeded rule",
-			{ ...operator, surface: "agent-tool" },
-		);
-		await registry.decide(proposal.id, "approved", undefined, operator, proposalRevision(proposal));
-		await registry.disable("arguments.schema", "Preserve an explicit disabled choice", operator);
-		await registry.retire("resources.output-volume", "Remove the seeded volume rule", operator);
-		await run.start();
-		const catalogRow = PACKAGE_CATALOG.find((row) => row.id === id);
-		assert.ok(catalogRow);
-		const changed = { ...catalogRow, note: "Different bundled advice." };
-		const { revision: _priorRevision, ...changedDefinition } = changed;
-		changed.revision = packageRowRevision(changedDefinition);
-		const reloaded = await new RuleRegistry(dir, { catalog: [changed] }).snapshot();
-		assert.equal(reloaded.health.status, "ok");
-		const reloadedRecord = reloaded.records.get(id);
-		const reloadedSchema = reloaded.records.get("arguments.schema");
-		const reloadedVolume = reloaded.records.get("resources.output-volume");
-		assert.ok(reloadedRecord);
-		assert.ok(reloadedSchema);
-		assert.ok(reloadedVolume);
-		assert.deepEqual(reloadedRecord.matcher, matcher);
-		assert.equal(reloadedSchema.override?.state, "disabled");
-		assert.equal(reloadedSchema.definition.state, "active");
-		assert.equal(reloadedVolume.definition.state, "retired");
-		assert.deepEqual([...reloaded.data], [...initial.data]);
-		const noBundle = await new RuleRegistry(dir, { catalog: [] }).snapshot();
-		assert.deepEqual([...noBundle.records], [...reloaded.records]);
-		const plan = await registry.planImport(id);
-		await run.control({
-			operation: "import",
-			selection: id,
-			revision: plan.revision,
-			authorization: "The operator approved this exact import.",
-		});
-		const imported = await new RuleRegistry(dir).snapshot();
-		assert.equal(imported.health.status, "ok");
-		const importedRecord = imported.records.get(id);
-		const importedSchema = imported.records.get("arguments.schema");
-		const importedVolume = imported.records.get("resources.output-volume");
-		const packageRow = PACKAGE_CATALOG.find((row) => row.id === id);
-		assert.ok(importedRecord);
-		assert.ok(importedSchema);
-		assert.ok(importedVolume);
-		assert.ok(packageRow);
-		assert.equal(importedRecord.source.kind, "import");
-		assert.deepEqual(importedRecord.matcher, packageRow.matcher);
-		assert.equal(importedSchema.override?.state, "disabled");
-		assert.equal(importedVolume.definition.state, "retired");
-		assert.deepEqual([...imported.data], [...initial.data]);
-	} finally {
-		await run.close();
-	}
-});
-
 test("an intentionally empty runtime catalog stays empty and has no hidden defaults", async () => {
 	const run = harness("enforce");
 	try {
@@ -479,30 +399,6 @@ for (const mode of ["enforce", "observe"] as const) {
 			for (let index = 1; index <= DEFAULT_LIMITS.errorCount; index++) await run.call(failure(index));
 			assert.equal((await run.project()).length, mode === "enforce" ? 1 : 0);
 			assert.equal(run.guidance.length, mode === "enforce" ? 3 : 0);
-		} finally {
-			await run.close();
-		}
-	});
-
-	test(`${mode}: volume fires at the exact package byte limit, once per period`, async () => {
-		const run = harness(mode);
-		try {
-			await run.start();
-			await run.call(volume(Math.floor(DEFAULT_LIMITS.outputBytes / 2)));
-			await run.call(volume(Math.ceil(DEFAULT_LIMITS.outputBytes / 2) - 1));
-			await run.duplicateEnd();
-			assert.equal((await run.period("resources.output-volume")).windowTotal, DEFAULT_LIMITS.outputBytes - 1);
-			assert.deepEqual(await run.project(), []);
-			await run.call(volume(1));
-			assert.equal((await run.project()).length, mode === "enforce" ? 1 : 0);
-			assert.equal((await run.period("resources.output-volume")).windowTotal, DEFAULT_LIMITS.outputBytes);
-			assert.deepEqual(await run.project(), []);
-			await run.authorized("reset", "resources.output-volume");
-			assert.equal((await run.period("resources.output-volume")).windowTotal, 0);
-			await run.call(volume(Math.floor(DEFAULT_LIMITS.outputBytes / 2)));
-			await run.call(volume(Math.ceil(DEFAULT_LIMITS.outputBytes / 2)));
-			assert.equal((await run.project()).length, mode === "enforce" ? 1 : 0);
-			assert.equal(run.guidance.length, mode === "enforce" ? 2 : 0);
 		} finally {
 			await run.close();
 		}
@@ -702,20 +598,6 @@ test("an existing catalog never receives the pillars seed automatically", async 
 	assert.ok(path);
 });
 
-test("policy denials do not count as executed errors or result volume", async () => {
-	const run = harness("enforce");
-	try {
-		await run.start();
-		for (let index = 0; index <= DEFAULT_LIMITS.errorCount; index++)
-			assert.equal((await run.call(request())).denied, true);
-		assert.equal((await run.period("recovery.repeated-errors")).count, 0);
-		assert.equal((await run.period("resources.output-volume")).windowTotal, 0);
-		assert.deepEqual(await run.project(), []);
-	} finally {
-		await run.close();
-	}
-});
-
 for (const catalog of ["missing-schema", "unavailable"] as const)
 	test(`${catalog}: arguments.schema skips unknown evidence and preserves backend failure`, async () => {
 		const run = harness("enforce");
@@ -759,22 +641,6 @@ test("package periods expire exactly at the declared age and tree navigation res
 		assert.equal((await run.project()).length, 1);
 		await run.tree();
 		assert.equal((await run.period("recovery.repeated-errors")).windowCount, 0);
-		assert.deepEqual(await run.project(), []);
-	} finally {
-		await run.close();
-	}
-});
-
-test("volume window drops old samples at the package event bound", async () => {
-	const run = harness("enforce");
-	try {
-		await run.start();
-		await run.call(volume(Math.floor(DEFAULT_LIMITS.outputBytes / 2)));
-		for (let index = 0; index < DEFAULT_LIMITS.outputEvents; index++) await run.call(volume(0));
-		const state = await run.period("resources.output-volume");
-		assert.equal(state.windowCount, DEFAULT_LIMITS.outputEvents);
-		assert.equal(state.windowTotal, 0);
-		await run.call(volume(Math.ceil(DEFAULT_LIMITS.outputBytes / 2)));
 		assert.deepEqual(await run.project(), []);
 	} finally {
 		await run.close();

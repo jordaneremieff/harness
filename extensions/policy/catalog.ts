@@ -1,6 +1,7 @@
 /** Installed policies share purpose, declared authority, and one execution contract. */
-import { actionEffect, packageRowRevision, type PackageDefinitionRow } from "./rule.ts";
+
 import type { FactsProgram } from "./program.ts";
+import { actionEffect, type PackageDefinitionRow, packageRowRevision } from "./rule.ts";
 import { RULES } from "./shell-rules.ts";
 
 /** Conservative intervention bounds, not estimates of an optimal workload. */
@@ -11,9 +12,6 @@ export const DEFAULT_LIMITS = {
 	outputBytes: 524_288,
 	outputEvents: 16,
 } as const;
-
-const OUTPUT_GUIDANCE =
-	"Recent executed tool results contain substantial text. Volume alone does not imply excess. Keep required complete reads; narrow optional reads and skip rereads that add no evidence.";
 
 const RECOVERY_GUIDANCE =
 	"Three consecutive completed tool executions failed within 30 seconds. Check the actual failed assumption or tool contract before retrying.";
@@ -32,18 +30,9 @@ function policy(id: string, purpose: string, note: string, program: FactsProgram
 	});
 }
 const commandPurpose: Record<string, string> = {
-	routing: "Use an appropriate reader or direct command input for the requested information.",
 	form: "Use purpose-built commands and explicit traversal scope.",
 	bounds: "Keep discovery and text output within explicit limits.",
 };
-
-const READER_RULES = new Set([
-	"routing.cat-read",
-	"routing.sed-slice",
-	"routing.head-slice",
-	"routing.tail-slice",
-	"routing.inline-script-read",
-]);
 
 const PRECALL_BLOCKS = new Set([
 	"form.find-discovery",
@@ -62,9 +51,6 @@ export const PACKAGE_CATALOG: PackageDefinitionRow[] = [
 			purpose: commandPurpose[rule.id.split(".")[0]],
 			authority: "steer-or-block",
 			matcher: { kind: "code", key: rule.key },
-			...(READER_RULES.has(rule.id)
-				? { applicability: { op: "eq" as const, path: ["context", "tools", "read", "active"], value: true } }
-				: {}),
 			effect: PRECALL_BLOCKS.has(rule.id) ? "block" : "steer",
 			note: rule.note,
 		}),
@@ -140,27 +126,6 @@ export const PACKAGE_CATALOG: PackageDefinitionRow[] = [
 			action: {
 				kind: "guide",
 				text: "Pillars entry text was read without a draft. If those entries govern consequential work, send pillars({draft}) alone before delivery and apply the assessment. Skip routine or source-only work. Neither call grants permission or proves application.",
-			},
-			onUnavailable: "skip",
-		},
-	),
-	policy(
-		"resources.output-volume",
-		"Limit repeated large text results before they consume more context.",
-		OUTPUT_GUIDANCE,
-		{
-			phase: "context",
-			when: { op: "gte", path: ["state", "windowTotal"], value: DEFAULT_LIMITS.outputBytes },
-			state: {
-				observe: { op: "eq", path: ["outcome", "executed"], value: true },
-				totalPath: ["outcome", "preGuidanceBytes"],
-				window: { maxEvents: DEFAULT_LIMITS.outputEvents, maxAgeMs: DEFAULT_LIMITS.periodMs },
-				expiresAfterMs: DEFAULT_LIMITS.periodMs,
-				once: "period",
-			},
-			action: {
-				kind: "guide",
-				text: OUTPUT_GUIDANCE,
 			},
 			onUnavailable: "skip",
 		},

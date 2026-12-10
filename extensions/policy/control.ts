@@ -1,8 +1,9 @@
 /** Context-authorized controls over the same registry and runtime as operator commands. */
-import { compile, obj, opt, str, type Schema, type Static, union } from "@earendil-works/pi-schema";
+
 import { resolve } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { compile, obj, opt, type Schema, type Static, str, union } from "@earendil-works/pi-schema";
 
 import { normalizeDataArtifact, readDataArtifact, safeJson } from "./data-import.ts";
 import { toolDisplayRecord } from "./display.ts";

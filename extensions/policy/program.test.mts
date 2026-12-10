@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ownInput, snapshotData, UNKNOWN, type NamedData } from "./data.ts";
-import { ObservationState } from "./state.ts";
+import { type NamedData, ownInput, snapshotData, UNKNOWN } from "./data.ts";
 import {
+	type Condition,
 	evaluateCondition,
 	evaluatePrograms,
+	type FactsProgram,
+	type ProgramRule,
 	planInput,
 	programFacts,
 	validateFactsProgram,
-	type Condition,
-	type FactsProgram,
-	type ProgramRule,
 } from "./program.ts";
+import { ObservationState } from "./state.ts";
 
 const yes: Condition = { op: "eq", path: ["tool"], value: "dispatch" };
 const rule = (id: string, action: FactsProgram["action"], changes: Partial<FactsProgram> = {}): ProgramRule => ({

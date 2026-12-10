@@ -1,13 +1,5 @@
 /** One event interpreter for approved plans, corrections, observations, and guidance. */
 import { randomUUID } from "node:crypto";
-import {
-	ActionApprovals,
-	actionAuthority,
-	type ActionBinding,
-	type ActionControl,
-	sameActionInput,
-	sealActionInput,
-} from "./action-approval.ts";
 import type {
 	ContextWithSystemEvent,
 	ExtensionAPI,
@@ -15,30 +7,38 @@ import type {
 	ToolCallEvent,
 	ToolResultEvent,
 } from "@earendil-works/pi-coding-agent";
+import {
+	ActionApprovals,
+	type ActionBinding,
+	type ActionControl,
+	actionAuthority,
+	sameActionInput,
+	sealActionInput,
+} from "./action-approval.ts";
 import { captureFor, ruleScopeMatches as scopeMatches } from "./classify.ts";
 import { isOwnedInput, ownInput, prepareSchema, snapshotData, UNKNOWN } from "./data.ts";
 import {
 	GUIDANCE_ENTRY,
 	GUIDANCE_HISTORY_LIMITS,
 	GUIDANCE_RETIREMENT_ENTRY,
-	guidanceHistory,
 	type GuidanceEpochs,
 	type GuidanceHistory,
 	type GuidancePlan,
 	type GuidanceRecord,
 	type GuidanceSource,
 	type GuidanceStatus,
+	guidanceHistory,
 	guidanceText,
 	parseGuidanceRecord,
 	parseGuidanceRetirement,
-	prepareGuidanceSelection,
 	planGuidance,
+	prepareGuidanceSelection,
 } from "./guidance-history.ts";
 import type { RuleSnapshot } from "./local-rules.ts";
-import { type PreparedPolicy, attachedPreparedPolicy, preparedPolicyFor } from "./prepared.ts";
 import type { PolicyMode } from "./mode.ts";
 import { createObservationClock, type ObservationClock } from "./observation-clock.ts";
 import { readRecentActivity, terminalSafe } from "./panel.ts";
+import { attachedPreparedPolicy, type PreparedPolicy, preparedPolicyFor } from "./prepared.ts";
 import {
 	type Condition,
 	captureProgramEvidence,
@@ -49,11 +49,11 @@ import {
 	GUIDANCE_PREFIX,
 	type InputPlan,
 	observationSelected,
+	PROGRAM_ACTIONS,
+	PROGRAM_PHASES,
 	type ProgramEvaluation,
 	type ProgramRule,
 	planInput,
-	PROGRAM_ACTIONS,
-	PROGRAM_PHASES,
 	programSteps,
 } from "./program.ts";
 import {
@@ -67,8 +67,7 @@ import {
 	textContentBytes,
 	trackPending,
 } from "./record.ts";
-import { contentRevision, type RuleRecord, effectiveEffect, effectiveState, ruleGuidance } from "./rule.ts";
-import { shellContractCard } from "./shell-card.ts";
+import { contentRevision, effectiveEffect, effectiveState, type RuleRecord, ruleGuidance } from "./rule.ts";
 import { ObservationState, type StatePin } from "./state.ts";
 import { PolicyWriter, TelemetryNotices } from "./store.ts";
 import { DEFAULT_TELEMETRY_RETENTION, type TelemetryHealth, type TelemetryRetention } from "./telemetry-files.ts";
@@ -77,7 +76,6 @@ import type { PolicyCapabilities } from "./tools.ts";
 const MAX_CATALOG_TOOLS = 1024;
 const MAX_FINAL_IDS = 8192;
 const PROJECT_CONTEXT_MARKER = "<project_context>";
-const SHELL_CARD_TYPE = "policy_shell_contract";
 
 type Result = { content?: ContentLike[]; isError?: boolean; details?: unknown; usage?: unknown };
 type Catalog = ReturnType<ExtensionAPI["getAllTools"]>;
@@ -1062,23 +1060,6 @@ export class PolicyRuntime {
 			},
 		};
 	}
-	async beforeAgentStart(ctx: ExtensionContext): Promise<string | undefined> {
-		if (this.closed || !this.enabled()) return;
-		if (this.mode() !== "annotate" && this.mode() !== "enforce") return;
-		const generation = this.generation;
-		await this.load(ctx);
-		if (!this.live(generation)) return;
-		if (this.effectiveMode() !== "annotate" && this.effectiveMode() !== "enforce") return;
-		const catalog = this.catalog();
-		if (!catalog.available || !catalog.active.includes("bash")) return;
-		if (
-			ctx.sessionManager
-				.buildSessionProjection()
-				.messages.some((message) => message.role === "custom" && message.customType === SHELL_CARD_TYPE)
-		)
-			return;
-		return shellContractCard(this.prepared().records.values(), sessionScope(ctx), this.publicContext(catalog));
-	}
 	/** The newest compaction, branch-summary or context-edit entry on the active branch bounds the context epoch. */
 	private guidanceEpochFor(ctx: ExtensionContext): string {
 		const boundary = ctx.sessionManager
@@ -1431,11 +1412,6 @@ export class PolicyRuntime {
 			this.closed = false;
 			this.resetSession(event.reason ?? "startup");
 			this.enabled();
-		});
-		this.pi.on("before_agent_start", async (_event, ctx) => {
-			const content = await this.beforeAgentStart(ctx);
-			// Pi sends custom messages as user turns. Keep the card distinct if adjacent turns are joined.
-			if (content) return { message: { customType: SHELL_CARD_TYPE, content: `\n\n${content}\n\n`, display: false } };
 		});
 		this.pi.on("session_tree", () => this.resetSession("tree"));
 		this.pi.on("session_compact", () => {
