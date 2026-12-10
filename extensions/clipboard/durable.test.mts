@@ -66,6 +66,10 @@ function assertNestedResults(message: ToolResultMessage | undefined, expectedCop
 	assert.match(nested.failures[2].message, /id/u);
 }
 
+function registeredTools(extension: Durable.Extension) {
+	return extension.tools ?? [];
+}
+
 test("serves every clipboard tool to a Durable model and classifies replay", { timeout: 60000 }, async () => {
 	const root = await mkdtemp(join(tmpdir(), "clipboard-durable-test-"));
 	const agentDir = join(root, "agent");
@@ -124,7 +128,7 @@ test("serves every clipboard tool to a Durable model and classifies replay", { t
 		const harness = await Durable.Harness.open(new Durable.MemoryStorage(), { models, registry }, BACKGROUND_CONTEXT);
 		try {
 			const conversation = await harness.root(BACKGROUND_CONTEXT, {
-				agent: { model: { provider: "faux", modelId: "faux-1" } },
+				agent: { model: { provider: "faux", modelId: "faux-1" }, modelTools: { add: registeredTools(extension) } },
 			});
 			faux.setResponses([
 				fauxAssistantMessage(fauxToolCall("clipboard_copy", { content: "copied body", label: "written" }), {

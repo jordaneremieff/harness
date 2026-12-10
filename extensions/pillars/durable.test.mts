@@ -185,7 +185,7 @@ async function openContribution(
 	}
 	registry.install(extension);
 	const root = await harness.root(BACKGROUND_CONTEXT, {
-		agent: { model: { provider: faux.provider.id, modelId: "faux-1" } },
+		agent: { model: { provider: faux.provider.id, modelId: "faux-1" }, modelTools: { add: extension.tools ?? [] } },
 	});
 	return { faux, harness, root, host, closeAll, controller, contribution, extension, registry, reports };
 }
@@ -409,7 +409,10 @@ test("Durable usage captures belong to the conversation that started them", asyn
 	const other = await opened.harness.createConversation(
 		{
 			ownership: { kind: "ownerless" },
-			agent: { model: { provider: opened.faux.provider.id, modelId: "faux-1" } },
+			agent: {
+				model: { provider: opened.faux.provider.id, modelId: "faux-1" },
+				modelTools: { add: opened.extension.tools ?? [] },
+			},
 		},
 		BACKGROUND_CONTEXT,
 	);

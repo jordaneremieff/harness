@@ -67,20 +67,36 @@ export function configContribution(source: string, bus: Bus, stopFactoryPublishe
 				});
 			return host.durable.defineExtension({
 				name: "config",
+				namespace: { name: "config", description: "Inspect and edit Pi and harness settings and active tools" },
 				tools: [
-					tool("config_find", DESCRIPTIONS.find, FindParameters, "safe", (input) => runFind(backend, input as never)),
-					tool("config_get", DESCRIPTIONS.get, GetParameters, "safe", (input) => runGet(backend, input as never)),
+					{
+						...tool("config_find", DESCRIPTIONS.find, FindParameters, "safe", (input) =>
+							runFind(backend, input as never),
+						),
+						deferred: true,
+					},
+					{
+						...tool("config_get", DESCRIPTIONS.get, GetParameters, "safe", (input) => runGet(backend, input as never)),
+						deferred: true,
+					},
 					// An interrupted commit may have written; the model reads the entry before it retries.
-					tool(
-						EDIT_TOOL_NAME,
-						DESCRIPTIONS.edit,
-						EditParameters,
-						"unsafe",
-						(input: EditInput) => runEdit(backend, input),
-						editDisplay,
+					{
+						...tool(
+							EDIT_TOOL_NAME,
+							DESCRIPTIONS.edit,
+							EditParameters,
+							"unsafe",
+							(input: EditInput) => runEdit(backend, input),
+							editDisplay,
+						),
+						deferred: true,
+					},
+				],
+				sections: [
+					host.durable.section("config", (input) =>
+						input.agent.tools.some((entry) => entry.name.startsWith("config_")) ? GUIDANCE : undefined,
 					),
 				],
-				sections: [host.durable.section("config", () => GUIDANCE)],
 			});
 		},
 	};

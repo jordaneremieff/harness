@@ -431,6 +431,8 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 		name: "pillars_usage",
 		label: "Pillars access evidence",
 		description: TOOL_DESCRIPTION,
+		exposure: "deferred",
+		namespace: { name: "pillars_usage", description: "Read retained Pillars access counts and revision usage" },
 		parameters: PillarsUsageParameters,
 		...displayRecords.get("pillars_usage"),
 		prepareArguments(input) {

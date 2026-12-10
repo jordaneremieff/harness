@@ -205,6 +205,10 @@ export default function registerRegistry(pi: ExtensionAPI) {
 		label: "Registry",
 		description: REGISTRY_DESCRIPTION,
 		exposure: "deferred",
+		namespace: {
+			name: "registry",
+			description: "Read-only metadata lookup for session tools, skills, models, context files, and settings",
+		},
 		parameters: RegistryParams,
 		outputSchema: RegistryOutputSchema,
 		renderCall: registryDisplay.renderCall,

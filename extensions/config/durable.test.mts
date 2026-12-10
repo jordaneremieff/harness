@@ -52,7 +52,9 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 			],
 		);
 		registry.install(extension);
-		const conversation = await harness.root(context, { agent: { model: { provider: "faux", modelId: "faux-1" } } });
+		const conversation = await harness.root(context, {
+			agent: { model: { provider: "faux", modelId: "faux-1" }, modelTools: { add: extension.tools ?? [] } },
+		});
 		faux.setResponses([
 			fauxAssistantMessage(fauxToolCall("config_find", { query: "hide thinking" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage(fauxToolCall("config_get", { ids: ["pi:/hideThinkingBlock"] }), { stopReason: "toolUse" }),

@@ -391,7 +391,9 @@ test("native tools use real model calls, structured channels, unsafe replay and 
 				],
 			}),
 		);
-		const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model: { provider: "faux", modelId: "faux-1" } } });
+		const root = await harness.root(BACKGROUND_CONTEXT, {
+			agent: { model: { provider: "faux", modelId: "faux-1" }, modelTools: { add: extension.tools ?? [] } },
+		});
 		faux.setResponses([
 			fauxAssistantMessage(fauxToolCall("rex_environment", { op: "environment" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage(fauxToolCall("rex_terminal", { op: "create", kind: "session", label: "owned-repl" }), {
@@ -601,7 +603,9 @@ test("each native tool call builds its core from the current ordinary pane", { t
 			ordinarySession: () => "ordinary",
 		});
 		registry.install(extension);
-		const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model: { provider: "faux", modelId: "faux-1" } } });
+		const root = await harness.root(BACKGROUND_CONTEXT, {
+			agent: { model: { provider: "faux", modelId: "faux-1" }, modelTools: { add: extension.tools ?? [] } },
+		});
 		const run = async () => {
 			faux.setResponses([
 				fauxAssistantMessage(
@@ -698,7 +702,9 @@ test("native Durable prepares a create sent without op and reports a budget-ende
 			ordinarySession: () => undefined,
 		});
 		registry.install(extension);
-		const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model: { provider: "faux", modelId: "faux-1" } } });
+		const root = await harness.root(BACKGROUND_CONTEXT, {
+			agent: { model: { provider: "faux", modelId: "faux-1" }, modelTools: { add: extension.tools ?? [] } },
+		});
 		faux.setResponses([
 			fauxAssistantMessage(fauxToolCall("rex_terminal", split, { id: "split" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage(fauxToolCall("rex_wait", { op: "wait", condition: "text", text: "READY" }, { id: "text" }), {

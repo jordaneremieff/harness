@@ -671,6 +671,7 @@ export function pillarsDurableContribution(
 						...defineTool({
 							name: "pillars_usage",
 							description: TOOL_DESCRIPTION,
+							deferred: true,
 							parameters: obj(
 								{
 									view: opt(StringEnum(["overview", "revisions"])),

@@ -74,12 +74,18 @@ export function durableContribution(source: string) {
 			const { defineExtension, defineTool, section } = durable;
 			return defineExtension({
 				name: "history",
-				sections: [section("history", () => GUIDANCE)],
+				namespace: { name: "history", description: "Search and read exact retained entries of the current session" },
+				sections: [
+					section("history", (input) =>
+						input.agent.tools.some((tool) => tool.name.startsWith("history_")) ? GUIDANCE : undefined,
+					),
+				],
 				tools: [
 					defineTool({
 						name: "history_search",
 						description: SEARCH_DESCRIPTION,
 						parameters: SEARCH_PARAMETERS,
+						deferred: true,
 						replay: "safe",
 						execute: async (args, api, context) =>
 							nativeResult(await search(api, sessionId, args, context), historySearchText),
@@ -88,6 +94,7 @@ export function durableContribution(source: string) {
 						name: "history_read",
 						description: READ_DESCRIPTION,
 						parameters: READ_PARAMETERS,
+						deferred: true,
 						replay: "safe",
 						execute: async (args, api, context) => nativeResult(await read(api, sessionId, args, context)),
 					}),

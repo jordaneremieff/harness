@@ -55,7 +55,9 @@ async function openHarness(storageId: string, extraExtensions: Durable.Extension
 	registry.install(extension);
 	for (const extra of extraExtensions) registry.install(extra);
 	const harness = await Durable.Harness.open(new Durable.MemoryStorage(), { models, registry }, context);
-	const root = await harness.root(context, { agent: { model: { provider: "faux", modelId: "faux-1" } } });
+	const root = await harness.root(context, {
+		agent: { model: { provider: "faux", modelId: "faux-1" }, modelTools: { add: extension.tools ?? [] } },
+	});
 	const listed = async () => (await root.entries({}, 100, undefined, context)).items;
 	const say = async (input: string) => {
 		const settled = await (await root.submit({ type: "input", content: input }, context)).wait(context);

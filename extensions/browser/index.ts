@@ -53,11 +53,16 @@ export default function registerBrowser(
 	// Every offered tool carries the shared guidance, so whichever one a request
 	// loads brings the handling constraints with it. Pi renders one copy of an
 	// identical guideline, so several active browser tools add no repetition.
+	const browserNamespace = {
+		name: "browser",
+		description: "Inspect, drive, and capture tabs in the operator's browser",
+	};
 	const text = (name: ToolName) => ({
 		...renderers.get(name),
 		name,
 		label: TOOL_TEXT[name].label,
 		description: TOOL_TEXT[name].description,
+		namespace: browserNamespace,
 		promptGuidelines: [...GUIDELINES],
 	});
 

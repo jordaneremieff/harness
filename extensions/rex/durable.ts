@@ -314,12 +314,18 @@ export function rexContribution(
 			});
 			return durable.defineExtension({
 				name: "rex",
-				sections: [durable.section("rex", () => REX_GUIDANCE)],
+				namespace: { name: "rex", description: "Manage Rex terminal panes, windows, output, and interactive apps" },
+				sections: [
+					durable.section("rex", (input) =>
+						input.agent.tools.some((tool) => tool.name.startsWith("rex_")) ? REX_GUIDANCE : undefined,
+					),
+				],
 				tools: toolSpecs.map((spec) =>
 					durable.defineTool({
 						name: spec.name,
 						description: spec.description,
 						parameters: spec.parameters,
+						deferred: true,
 						prepareArguments: (args) => prepareRequest(spec.name, args) as Record<string, unknown>,
 						replay: "unsafe",
 						structuredOutputSchema: ResultSchema,

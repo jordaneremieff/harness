@@ -102,6 +102,7 @@ test("ordinary Pi session loads history and executes source-filtered retrieval a
 		try {
 			const errors: string[] = [];
 			await session.bindExtensions({ mode: "print", onError: (error) => errors.push(error.error) });
+			session.setActiveToolsByName([...session.getActiveToolNames(), "history_search", "history_read"]);
 			assert.ok(session.getActiveToolNames().includes("history_search"));
 			assert.ok(session.getActiveToolNames().includes("history_read"));
 			await session.prompt("Inspect the synthetic fixture.");
@@ -208,6 +209,7 @@ test("ordinary Pi session finds an earlier edit through its arguments and reads 
 			]);
 			await session.prompt("Change the note status.");
 			assert.equal(await readFile(join(root, "notes.txt"), "utf8"), "status: argument-only-token\n");
+			session.setActiveToolsByName([...session.getActiveToolNames(), "history_search", "history_read"]);
 			const beforeSearch = sm.getLeafId();
 			assert.ok(beforeSearch);
 

@@ -1037,6 +1037,11 @@ export const POLICY_PROPOSE_DESCRIPTION =
 export const POLICY_RULES_DESCRIPTION =
 	"Read rules or pending proposals, the catalog, capabilities, state, health, named data, explain, preview, authoring or check. Use id for a rule, proposal or data name; explain also accepts call:<callId>. Look up pending proposals by ID for the complete artifact and revision. For paged results, repeat the same view and id with nextCursor until null; restart without a cursor after a changed-listing refusal. Preview simulates one bounded input and optional result for a named tool. Check validates an add/replace draft and optional synthetic cases; steer-or-block drafts require a simulated effect. Neither executes the simulated tool, changes live state nor grants approval.";
 
+const POLICY_NAMESPACE = {
+	name: "policy",
+	description: "Inspect, propose, approve, and control tool-call policy rules and telemetry",
+};
+
 function registerApprovalTool(pi: Pick<ExtensionAPI, "registerTool">, deps: ToolDeps): void {
 	pi.registerTool({
 		name: "policy_approve",
@@ -1045,6 +1050,7 @@ function registerApprovalTool(pi: Pick<ExtensionAPI, "registerTool">, deps: Tool
 		renderCall: toolDisplayRecord("policy_approve").renderCall,
 		renderResult: toolDisplayRecord("policy_approve").renderResult,
 		exposure: "deferred",
+		namespace: POLICY_NAMESPACE,
 		parameters: PolicyApproveParams,
 		async execute(_toolCallId, params: Static<typeof PolicyApproveParams>, signal, _onUpdate, ctx) {
 			if (signal?.aborted) throw new PolicyMutationCancelledError();
@@ -1096,6 +1102,7 @@ export function registerRuleTools(
 		label: "Policy propose",
 		description: POLICY_PROPOSE_DESCRIPTION,
 		exposure: "deferred",
+		namespace: POLICY_NAMESPACE,
 		parameters: PolicyProposeParams,
 		renderCall: toolDisplayRecord("policy_propose").renderCall,
 		renderResult: toolDisplayRecord("policy_propose").renderResult,
@@ -1116,6 +1123,7 @@ export function registerRuleTools(
 		label: "Policy rules",
 		description: POLICY_RULES_DESCRIPTION,
 		exposure: "deferred",
+		namespace: POLICY_NAMESPACE,
 		parameters: PolicyRulesParams,
 		renderCall: toolDisplayRecord("policy_rules").renderCall,
 		renderResult: toolDisplayRecord("policy_rules").renderResult,

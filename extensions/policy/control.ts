@@ -399,6 +399,10 @@ export function registerControlTool(pi: Pick<ExtensionAPI, "registerTool">, deps
 		renderCall: toolDisplayRecord("policy_control").renderCall,
 		renderResult: toolDisplayRecord("policy_control").renderResult,
 		exposure: "deferred",
+		namespace: {
+			name: "policy",
+			description: "Inspect, propose, approve, and control tool-call policy rules and telemetry",
+		},
 		parameters: PolicyControlParams,
 		outputSchema: PolicyControlOutput,
 		async execute(_call, params: Static<typeof PolicyControlParams>, signal, _update, ctx) {

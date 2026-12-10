@@ -1564,8 +1564,18 @@ function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): 
 
 	return host.durable.defineExtension({
 		name: "stash",
+		namespace: {
+			name: "stash",
+			description: "Preview, list, read, edit, complete, and rotate session handovers and checkpoints",
+		},
 		sections: [host.durable.section("stash", () => STASH_WRITE_GUIDANCE)],
-		tools: [writeTool, previewTool, listTool, readTool, editTool, completeTool, rotateTool],
+		tools: [
+			writeTool,
+			...[previewTool, listTool, readTool, editTool, completeTool, rotateTool].map((tool) => ({
+				...tool,
+				deferred: true as const,
+			})),
+		],
 		hooks: [
 			host.durable.hook(host.durable.ToolTask, {
 				beforeTool: async (call, api) => {

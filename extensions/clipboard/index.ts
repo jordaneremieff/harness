@@ -106,10 +106,17 @@ export default function (pi: ExtensionAPI) {
 		return { renderCall: tool.renderCall, renderResult: tool.renderResult, renderShell: tool.renderShell };
 	};
 
+	const clipboardNamespace = {
+		name: "clipboard",
+		description: "Copy, paste, search, and restore macOS clipboard entries",
+	};
+
 	pi.registerTool<typeof CopyParams, Record<string, unknown>>({
 		name: "clipboard_copy",
 		label: "Clipboard copy",
 		description: COPY_DESCRIPTION,
+		exposure: "deferred",
+		namespace: clipboardNamespace,
 		promptGuidelines: COPY_GUIDELINES,
 		parameters: CopyParams,
 		...presentationFor("clipboard_copy"),
@@ -122,6 +129,8 @@ export default function (pi: ExtensionAPI) {
 		name: "clipboard_paste",
 		label: "Clipboard paste",
 		description: PASTE_DESCRIPTION,
+		exposure: "deferred",
+		namespace: clipboardNamespace,
 		parameters: PasteParams,
 		...presentationFor("clipboard_paste"),
 		async execute(_toolCallId, params: Static<typeof PasteParams>, signal) {
@@ -133,6 +142,8 @@ export default function (pi: ExtensionAPI) {
 		name: "clipboard_list",
 		label: "Clipboard list",
 		description: LIST_DESCRIPTION,
+		exposure: "deferred",
+		namespace: clipboardNamespace,
 		promptGuidelines: LIST_GUIDELINES,
 		parameters: ListParams,
 		...presentationFor("clipboard_list"),
@@ -145,6 +156,8 @@ export default function (pi: ExtensionAPI) {
 		name: "clipboard_get",
 		label: "Clipboard get",
 		description: GET_DESCRIPTION,
+		exposure: "deferred",
+		namespace: clipboardNamespace,
 		parameters: GetParams,
 		...presentationFor("clipboard_get"),
 		async execute(_toolCallId, params: Static<typeof GetParams>, signal) {
@@ -156,6 +169,8 @@ export default function (pi: ExtensionAPI) {
 		name: "clipboard_restore",
 		label: "Clipboard restore",
 		description: RESTORE_DESCRIPTION,
+		exposure: "deferred",
+		namespace: clipboardNamespace,
 		parameters: RestoreParams,
 		...presentationFor("clipboard_restore"),
 		async execute(_toolCallId, params: Static<typeof RestoreParams>, signal) {

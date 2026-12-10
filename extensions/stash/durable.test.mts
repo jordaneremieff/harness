@@ -193,7 +193,7 @@ async function startHarness(
 		registry.install(createCodemodeExtension({ sandbox, models: false }));
 	}
 	const root = await harness.root(context, {
-		agent: { model: { provider: "faux", modelId: "faux-1" }, cwd: workdir },
+		agent: { model: { provider: "faux", modelId: "faux-1" }, cwd: workdir, modelTools: { add: extension.tools ?? [] } },
 	});
 	return {
 		harness,
@@ -2566,15 +2566,20 @@ async function recover(
 		onClose: () => {},
 		inventory: { contributions: [], ordinaryOnly: [] },
 	};
-	registry.install(
-		stashDurableContribution(fileURLToPath(new URL("./index.ts", import.meta.url)), createEventBus(), () => {}).create(
-			host,
-		),
-	);
+	const replayExtension = stashDurableContribution(
+		fileURLToPath(new URL("./index.ts", import.meta.url)),
+		createEventBus(),
+		() => {},
+	).create(host);
+	registry.install(replayExtension);
 	faux.setResponses([fauxAssistantMessage(answer)]);
 	harness.resume();
 	const root = await harness.root(context, {
-		agent: { model: { provider: "faux", modelId: "faux-1" }, cwd: workdir },
+		agent: {
+			model: { provider: "faux", modelId: "faux-1" },
+			cwd: workdir,
+			modelTools: { add: replayExtension.tools ?? [] },
+		},
 	});
 	return { harness, root, faux };
 }

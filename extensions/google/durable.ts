@@ -37,6 +37,10 @@ export function googleContribution(source: string, bus: SettingsBus, stopFactory
 			const durable = host.durable;
 			return durable.defineExtension({
 				name: "google",
+				namespace: {
+					name: "google",
+					description: "Read and manage Gmail, Drive, Calendar, Docs, Sheets, Slides, and Tasks",
+				},
 				tools: tools.map((tool) =>
 					durable.defineTool({
 						name: tool.name,

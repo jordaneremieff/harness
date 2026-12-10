@@ -574,6 +574,10 @@ export async function createPolicyDurableExtension(
 
 	return defineExtension({
 		name: "policy",
+		namespace: {
+			name: "policy",
+			description: "Inspect, propose, approve, and control tool-call policy rules and telemetry",
+		},
 		tools: [rulesTool, proposeTool, approveTool, controlTool],
 		wraps: [...wrappedTools].map((tool) => ({
 			kind: "tool",

@@ -748,7 +748,14 @@ function reportCapacityFailure(
 }
 
 export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: string) => Promise<void> }) {
-	const registerTool = pi.registerTool.bind(pi);
+	const stashNamespace = {
+		name: "stash",
+		description: "Preview, list, read, edit, complete, and rotate session handovers and checkpoints",
+	};
+	const registerTool: ExtensionAPI["registerTool"] = (definition) =>
+		definition.name === "stash_write"
+			? pi.registerTool(definition)
+			: pi.registerTool({ ...definition, exposure: "deferred", namespace: stashNamespace });
 	const publicationOptions = {
 		agentDir: getAgentDir(),
 	};

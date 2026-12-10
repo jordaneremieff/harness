@@ -66,7 +66,8 @@ async function main(): Promise<number> {
 		createEventBus(),
 		() => {},
 	);
-	registry.install(contribution.create(host));
+	const stashExtension = contribution.create(host);
+	registry.install(stashExtension);
 	registry.install(blockingHook(mode === "write" ? "stash_write" : "stash_complete"));
 	faux.setResponses([
 		fauxAssistantMessage(
@@ -78,7 +79,11 @@ async function main(): Promise<number> {
 		fauxAssistantMessage("recovered"),
 	]);
 	const root = await harness.root(context, {
-		agent: { model: { provider: "faux", modelId: "faux-1" }, cwd: workdir },
+		agent: {
+			model: { provider: "faux", modelId: "faux-1" },
+			cwd: workdir,
+			modelTools: { add: stashExtension.tools ?? [] },
+		},
 	});
 	if (mode === "distill" || mode === "distill-locked") {
 		const pause = async () => {

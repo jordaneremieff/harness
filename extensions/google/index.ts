@@ -46,6 +46,10 @@ export default function (pi: ExtensionAPI) {
 			}
 		},
 	});
+	const googleNamespace = {
+		name: "google",
+		description: "Read and manage Gmail, Drive, Calendar, Docs, Sheets, Slides, and Tasks",
+	};
 	for (const tool of googleTools) {
 		pi.registerTool<typeof tool.parameters, Record<string, unknown>>({
 			name: tool.name,
@@ -53,6 +57,7 @@ export default function (pi: ExtensionAPI) {
 			description: toolDescription(tool),
 			parameters: tool.parameters,
 			exposure: "deferred",
+			namespace: googleNamespace,
 			...renderers.get(tool.name),
 			async execute(_toolCallId, params: Static<typeof tool.parameters>, signal) {
 				return invoke(tool, params, runtime, signal);

@@ -49,6 +49,8 @@ export default function apps(pi: ExtensionAPI): void {
 		name: "apps_show",
 		label: "App pane",
 		description: SHOW_DESCRIPTION,
+		exposure: "deferred",
+		namespace: { name: "apps", description: "Show a macOS application window in a terminal pane" },
 		parameters: ShowParameters,
 		async execute(_id, input, signal, _update, ctx) {
 			const outcome = await runShow(input as ShowInput, {

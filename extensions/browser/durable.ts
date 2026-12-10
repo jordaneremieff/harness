@@ -197,6 +197,7 @@ export function browserDurableContribution(
 			].filter((tool) => offered.has(tool.name as ToolName));
 			return defineExtension({
 				name: "browser",
+				namespace: { name: "browser", description: "Inspect, drive, and capture tabs in the operator's browser" },
 				tools,
 				sections:
 					tools.length === 0

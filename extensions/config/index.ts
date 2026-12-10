@@ -139,6 +139,10 @@ export default function configExtension(pi: ExtensionAPI): void {
 		},
 	});
 
+	const configNamespace = {
+		name: "config",
+		description: "Inspect and edit Pi and harness settings and active tools",
+	};
 	const register = <T>(
 		name: string,
 		label: string,
@@ -151,6 +155,8 @@ export default function configExtension(pi: ExtensionAPI): void {
 			name,
 			label,
 			description,
+			exposure: "deferred",
+			namespace: configNamespace,
 			promptGuidelines: [GUIDANCE],
 			parameters: parameters as never,
 			async execute(_id, input, _signal, _update, ctx) {
@@ -165,6 +171,8 @@ export default function configExtension(pi: ExtensionAPI): void {
 		name: EDIT_TOOL_NAME,
 		label: "Config",
 		description: DESCRIPTIONS.edit,
+		exposure: "deferred",
+		namespace: configNamespace,
 		promptGuidelines: [GUIDANCE],
 		parameters: EditParameters,
 		async execute(_id, input: EditInput, _signal, _update, ctx) {

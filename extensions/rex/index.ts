@@ -170,12 +170,18 @@ export function registerRex(pi: ExtensionAPI, options: RegistrationOptions = {})
 			budget.dispose();
 		}
 	};
+	const rexNamespace = {
+		name: "rex",
+		description: "Manage Rex terminal panes, windows, output, and interactive apps",
+	};
 	for (const spec of toolSpecs) {
 		const tool: ToolDefinition<typeof spec.parameters> = {
 			...(displayRecords.get(spec.name) ?? {}),
 			name: spec.name,
 			label: spec.label,
 			description: spec.description,
+			exposure: "deferred",
+			namespace: rexNamespace,
 			parameters: spec.parameters,
 			outputSchema: ResultSchema,
 			// Pi renders an identical guideline once, so any active Rex tool brings the shared guidance.

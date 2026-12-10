@@ -544,6 +544,10 @@ export function createRegistryDurableContribution(
 			});
 			return durable.defineExtension({
 				name: "registry",
+				namespace: {
+					name: "registry",
+					description: "Read-only metadata lookup for session tools, skills, models, context files, and settings",
+				},
 				tools: [tool],
 				hooks: [
 					durable.hook(durable.ToolTask, {
