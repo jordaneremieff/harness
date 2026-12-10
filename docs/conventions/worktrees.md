@@ -100,8 +100,8 @@ Use empty state where no retained data is needed.
 
 Trials need no completed README or expanded test suite; necessary safety checks
 and the harness skill's authority boundaries still apply. For behaviour a person
-will judge by use, the trial comes before test expansion; see
-[verification by claim](../../skills/harness/references/verification.md).
+will judge by use, the trial comes before test expansion; see the harness
+skill's [verification by claim](../../skills/harness/SKILL.md#verify-by-claim).
 
 ## Activate
 

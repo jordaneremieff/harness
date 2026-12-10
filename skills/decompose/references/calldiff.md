@@ -1,12 +1,12 @@
 # Call-graph diffing with calldiff
 
-Use this reference for a material TypeScript call-structure question, most often
-a refactor that changes who calls whom. calldiff compares expanded call trees
-between Git trees. Select it when that view answers the question, not merely
-because TypeScript changed. Repeat it when relevant changes invalidate its output.
+Use this reference for a material TypeScript call-structure question: which
+parts a refactor or seam changes the calls between, or who reaches a symbol.
+calldiff compares expanded call trees between Git trees. Select it when that
+view answers the question, not merely because TypeScript changed. Repeat it when
+relevant changes invalidate its output.
 
-Its output is structural evidence under [verification](verification.md), not
-runtime evidence. Existing applicable behavioural evidence can establish a
+Its output is structural evidence, not runtime evidence. Existing applicable behavioural evidence can establish a
 behavioural claim; calldiff does not independently require another test.
 
 ## What it reaches and what it does not

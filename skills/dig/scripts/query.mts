@@ -18,7 +18,9 @@ const TITLE_CHARS = 200;
 const COMMENT_CHARS = 300;
 const ANSWER_CHARS = 1500;
 const TIMEOUT_MS = 20_000;
-const USER_AGENT = "pi-scout-skill/1 (public research query)";
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const USER_AGENT = "pi-dig-skill/1 (public research query)";
+const FLAGS = new Set(["--query", "-q", "--since", "--sort", "--limit", "--kind", "--site", "--question", "--help"]);
 
 export interface Options {
 	source: Source;
@@ -160,7 +162,7 @@ export function parseArgs(argv: readonly string[], now: Date): Options {
 	for (let i = 0; i < rest.length; i += 2) {
 		const flag = rest[i];
 		const value = rest[i + 1];
-		if (value === undefined || value.startsWith("--")) throw new UsageError(`${flag} needs a value`);
+		if (value === undefined || FLAGS.has(value)) throw new UsageError(`${flag} needs a value`);
 		applyOption(options, flag, value, now);
 	}
 	if (!options.query && options.question === undefined) throw new UsageError("--query is required");
@@ -185,7 +187,7 @@ export function decodeEntities(text: string): string {
 	return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, code: string) => {
 		if (code[0] === "#") {
 			const point = code[1] === "x" || code[1] === "X" ? Number.parseInt(code.slice(2), 16) : Number(code.slice(1));
-			return Number.isFinite(point) ? String.fromCodePoint(point) : match;
+			return Number.isInteger(point) && point >= 0 && point <= 0x10ffff ? String.fromCodePoint(point) : match;
 		}
 		return ENTITIES[code.toLowerCase()] ?? match;
 	});
@@ -281,7 +283,7 @@ async function hn(options: Options, fetcher: Fetcher): Promise<Result> {
 
 async function arxiv(options: Options, fetcher: Fetcher, now: Date): Promise<Result> {
 	let search = arxivQuery(options.query);
-	if (options.since) search += ` AND submittedDate:[${arxivStamp(options.since)} TO ${arxivStamp(now)}]`;
+	if (options.since) search = `(${search}) AND submittedDate:[${arxivStamp(options.since)} TO ${arxivStamp(now)}]`;
 	const params = new URLSearchParams({
 		search_query: search,
 		start: "0",
@@ -512,7 +514,26 @@ export async function fetchText(url: string): Promise<string> {
 			`HTTP ${response.status} from ${new URL(url).host}${retry ? `; retry after ${retry} seconds` : ""}`,
 		);
 	}
-	return response.text();
+	return readCapped(response, MAX_RESPONSE_BYTES, new URL(url).host);
+}
+
+/** Reads a response body as UTF-8 and refuses one larger than `limit` bytes. */
+export async function readCapped(response: Response, limit: number, host: string): Promise<string> {
+	const reader = response.body?.getReader();
+	if (!reader) return "";
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > limit) {
+			await reader.cancel();
+			throw new Error(`Response from ${host} exceeds ${limit} bytes`);
+		}
+		chunks.push(value);
+	}
+	return Buffer.concat(chunks).toString("utf8");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

@@ -4,7 +4,7 @@ import { closeSync, type Dirent, existsSync, openSync, opendirSync, readSync, re
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 
 const STANDARD_OPTIONAL_FIELDS = new Set(["license", "compatibility", "metadata", "allowed-tools"]);
-const PI_ONLY_FIELDS = new Set(["disable-model-invocation"]);
+const PI_FIELDS = new Set(["disable-model-invocation"]);
 const MAX_NAME_LENGTH = 64;
 const MAX_DESCRIPTION_LENGTH = 1024;
 const MAX_FILE_BYTES = 512 * 1024;
@@ -112,7 +112,7 @@ function warn(code: string, message: string) {
 function usage() {
 	return `Usage: node skills/harness/scripts/validate-skill.mts [OPTIONS] [SKILL_DIR]
 
-Validate a portable Agent Skills directory using dependency-free Node.
+Validate a Pi Agent Skill directory using dependency-free Node.
 
 Options:
   --format text|json  Output format (default: text)
@@ -130,11 +130,11 @@ Exit codes:
 Checks:
   - SKILL.md exists and is readable
   - frontmatter has required name and description fields
-  - name matches the parent directory and portable naming rules
+  - name matches the parent directory and Agent Skills naming rules
   - a hyphenated name is a warning; this repository names skills with one plain component
   - description is 1-1024 characters
-  - standard optional fields and metadata values have portable types
-  - unknown top-level fields are warnings; Pi-only fields are identified
+  - standard optional fields and metadata values have valid types
+  - unknown top-level fields are warnings; Pi's disable-model-invocation is accepted
   - inline and reference-style local links resolve, including fragments
   - common placeholders, operator-local paths, and tilde-home path forms are warnings
   - the body H1 must exist and match the frontmatter name (warning)
@@ -473,10 +473,7 @@ function checkUnknownFields(frontmatter: YamlMapping): void {
 	for (const key of Object.keys(frontmatter)) {
 		if (["name", "description"].includes(key)) continue;
 		if (STANDARD_OPTIONAL_FIELDS.has(key)) continue;
-		if (PI_ONLY_FIELDS.has(key)) {
-			warn("frontmatter.client", `${key} is Pi-specific, not part of the portable Agent Skills core`);
-			continue;
-		}
+		if (PI_FIELDS.has(key)) continue;
 		warn("frontmatter.unknown", `unknown frontmatter field: ${key}`);
 	}
 }

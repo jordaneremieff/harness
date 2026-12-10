@@ -519,6 +519,53 @@ test("a resumed collection equals one complete pass", async (t) => {
 	assert.equal(report.complete, true);
 });
 
+test("a resumed collection keeps its group bound and every cap an earlier run reached", async (t) => {
+	const f = await fixture(t);
+	await writeFile(join(f.primary, "a.jsonl"), line(assistant()).repeat(3));
+	await writeFile(join(f.primary, "big.jsonl"), `${"x".repeat(64)}\n${line(assistant())}`);
+	const output = join(f.root, "previous.json");
+	let report = await collect({
+		...f.o,
+		filters: only(["primary"]),
+		limits: { ...defaults, records: 1, recordBytes: 32, groups: 1 },
+	});
+	assert.ok(report.stores[0].coverage.capsReached.includes("records"));
+	while (report.continuation !== null) {
+		await writeFile(output, JSON.stringify(report));
+		report = await collect(parseArgs(["--resume", output, "--records", "1", "--recordBytes", "32"]));
+	}
+	assert.equal(report.limitsPerStorePerRun.groups, 1);
+	assert.ok(report.stores[0].coverage.capsReached.includes("records"));
+	assert.ok(report.stores[0].coverage.capsReached.includes("recordBytes"));
+	assert.equal(parseArgs(["--resume", output, "--groups", "7"]).groups, 7);
+	assert.equal(parseArgs(["--resume", output]).groups, undefined);
+});
+
+test("counts explicit skill commands and model reads of SKILL.md", async (t) => {
+	const f = await fixture(t);
+	const command = {
+		role: "user",
+		timestamp: time,
+		content: [{ type: "text", text: '<skill name="dig" location="/s/dig/SKILL.md">\nbody\n</skill>' }],
+	};
+	await writeFile(
+		join(f.primary, "skills.jsonl"),
+		line(command) +
+			line(assistant(time, [{ id: "r1", name: "read", arguments: { path: "/s/dig/SKILL.md" } }])) +
+			line(assistant(time, [{ id: "r2", name: "read", arguments: { path: "/s/audit/SKILL.md" } }])) +
+			line(assistant(time, [{ id: "r3", name: "read", arguments: { path: "/s/audit/README.md" } }])),
+	);
+	const report = await collect({ ...f.o, filters: only(["primary"]) });
+	assert.deepEqual(
+		report.skills.rows.map(({ skill, commands, reads }) => [skill, commands, reads]),
+		[
+			["dig", 1, 1],
+			["audit", 0, 1],
+		],
+	);
+	assert.equal(report.skills.other, null);
+});
+
 test("reports sources changed between runs instead of counting them twice", async (t) => {
 	const { f, s } = await fullFixture(t);
 	const output = join(f.root, "previous.json");

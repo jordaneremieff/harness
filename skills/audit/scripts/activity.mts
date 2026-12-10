@@ -37,6 +37,8 @@ export type Options = {
 	limits: Limits;
 	filters?: Filters;
 	resume?: string;
+	/** On resume, a `--groups` bound that replaces the one the collection started with. */
+	groups?: number;
 };
 
 type Tokens = Record<(typeof fields)[number], number>;
@@ -225,12 +227,15 @@ type Following = {
 type ContextHead = { chars: number; later: number; ref: Ref };
 type Frontier = { later: number; next?: Following; head?: ContextHead };
 type ContextWeight = { count: number; chars: number; images: number; weight: number; refs: Ref[] };
+type SkillRow = { commands: number; reads: number; refs: Ref[] };
 type State = {
-	version: 3;
+	version: 4;
 	from: number;
 	to: number;
 	filters: Filters;
 	refs: number;
+	groups: number;
+	skills: Map<string, SkillRow>;
 	stores: StoreState[];
 	tools: Map<string, ToolRow>;
 	models: Map<string, ModelRow>;
@@ -257,10 +262,16 @@ type Ctx = {
 	limits: Limits;
 	deadline: number;
 	run: { records: number; bytes: number };
+	/** Budgets reached in this run; `capsReached` keeps every cap the whole collection reached. */
+	runCaps: Set<string>;
 };
 
 function cap(c: Coverage, name: string) {
 	if (!c.capsReached.includes(name)) c.capsReached.push(name);
+}
+function runCap(x: Ctx, name: string) {
+	cap(x.store.coverage, name);
+	x.runCaps.add(name);
 }
 function stamp(value: unknown): number {
 	return typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : Number.NaN;
@@ -271,11 +282,10 @@ function place(value: unknown, state: State): "in" | "newer" | "older" | "missin
 	return time < state.from ? "older" : time >= state.to ? "newer" : "in";
 }
 function exhausted(x: Ctx) {
-	const c = x.store.coverage;
-	if (Date.now() >= x.deadline) cap(c, "seconds");
-	if (x.run.bytes >= x.limits.bytes) cap(c, "bytes");
-	if (x.run.records >= x.limits.records) cap(c, "records");
-	return c.capsReached.some((key) => ["seconds", "bytes", "records"].includes(key));
+	if (Date.now() >= x.deadline) runCap(x, "seconds");
+	if (x.run.bytes >= x.limits.bytes) runCap(x, "bytes");
+	if (x.run.records >= x.limits.records) runCap(x, "records");
+	return ["seconds", "bytes", "records"].some((key) => x.runCaps.has(key));
 }
 const selected = (list: string[], value: string) => list.length === 0 || list.includes(value);
 function compareRefs(a: Ref, b: Ref) {
@@ -572,8 +582,35 @@ function countCall(block: ObjectValue, r: At, x: Ctx) {
 	row.calls++;
 	pushRef(row.callRefs, r.ref, x.state.refs);
 	sessionRow(x, r).toolCalls++;
+	if (name === "read") observeSkillRead(block.arguments, r, x);
 	const id = text(block.id);
 	if (id) pairing(x).calls.set(`${r.session}\0${id}`, [fingerprint(name, block.arguments), name, r.time, r.ref]);
+}
+function skillRow(x: Ctx, name: string) {
+	let row = x.state.skills.get(name);
+	if (!row) {
+		row = { commands: 0, reads: 0, refs: [] };
+		x.state.skills.set(name, row);
+	}
+	return row;
+}
+/** A model loads a skill by reading its `SKILL.md`; the parent directory names the skill. */
+function observeSkillRead(args: unknown, r: At, x: Ctx) {
+	const path = text(object(args).path);
+	const match = path === undefined ? null : /(?:^|[\\/])([^\\/]+)[\\/]SKILL\.md$/u.exec(path);
+	if (!match) return;
+	const row = skillRow(x, match[1]);
+	row.reads++;
+	pushRef(row.refs, r.ref, x.state.refs);
+}
+/** Pi expands an explicit `/skill:name` command into a user message that opens with a skill block. */
+function observeSkillCommand(content: unknown, r: At, x: Ctx) {
+	const first = typeof content === "string" ? content : text(object(Array.isArray(content) ? content[0] : {}).text);
+	const match = first === undefined ? null : /^<skill name="([^"]+)" location="/u.exec(first);
+	if (!match) return;
+	const row = skillRow(x, match[1]);
+	row.commands++;
+	pushRef(row.refs, r.ref, x.state.refs);
 }
 function countResult(m: ObjectValue, r: At, x: Ctx) {
 	const name = text(m.toolName) ?? "unknown",
@@ -637,7 +674,10 @@ function countMessage(message: unknown, r: At, x: Ctx) {
 		const name = text(m.toolName) ?? "unknown";
 		if (selected(x.state.filters.tools, name)) observeInput(`tool:${name}`, m.content, r, x);
 	}
-	if (m.role === "user") observeInput("user", m.content, r, x);
+	if (m.role === "user") {
+		observeInput("user", m.content, r, x);
+		observeSkillCommand(m.content, r, x);
+	}
 	if (m.role === "custom") observeInput(`custom:${text(m.customType) ?? "unknown"}`, m.content, r, x);
 	if (m.role === "bashExecution" && !m.excludeFromContext)
 		observeInput(
@@ -897,10 +937,12 @@ function countEntryMessage(kind: unknown, m: ObjectValue, at: At, x: Ctx) {
 		observeSystem(m, at, x);
 		if (kind === "pi.system") observeHead(m, at, x);
 		else discardHead(at, x);
-	} else if (m.role === "user") {
-		const inputKind = kind === "pi.user" ? "user" : kind === "pi.reset" ? "reset" : `custom:${text(kind) ?? "unknown"}`;
-		observeInput(inputKind, m.content, at, x);
-	}
+	} else if (m.role === "user") observeUserEntry(kind, m, at, x);
+}
+function observeUserEntry(kind: unknown, m: ObjectValue, at: At, x: Ctx) {
+	const inputKind = kind === "pi.user" ? "user" : kind === "pi.reset" ? "reset" : `custom:${text(kind) ?? "unknown"}`;
+	observeInput(inputKind, m.content, at, x);
+	if (kind === "pi.user") observeSkillCommand(m.content, at, x);
 }
 function countEntry(record: ObjectValue, conversation: number, entry: number, x: Ctx) {
 	const session = `${storageId(x.source.path)}:${conversation}`;
@@ -1190,11 +1232,11 @@ async function readSqlite(x: Ctx): Promise<Source["status"]> {
 	const copy = await captureSettled(source.path, x);
 	const waiting = source.cursor ? "partial" : "pending";
 	if (copy === "budget" || copy === "seconds") {
-		cap(c, copy === "budget" ? "bytes" : "seconds");
+		runCap(x, copy === "budget" ? "bytes" : "seconds");
 		return waiting;
 	}
 	if (copy === "oversized") {
-		cap(c, "bytes");
+		runCap(x, "bytes");
 		return "oversized";
 	}
 	if (copy === "changed") {
@@ -1350,11 +1392,13 @@ function newState(o: Options): State {
 		? storeKinds.filter((kind) => filters.sources.some((path) => sourceKind(path, o) === kind))
 		: filters.stores;
 	return {
-		version: 3,
+		version: 4,
 		from: o.from,
 		to: o.to,
 		filters,
 		refs: o.limits.refs,
+		groups: o.limits.groups,
+		skills: new Map(),
 		stores: kinds.map((kind) => ({
 			kind,
 			roots: explicit ? ["explicit sources"] : [storeRoot(kind, o)],
@@ -1390,8 +1434,6 @@ async function collectSource(x: Ctx) {
 }
 async function collectStore(state: State, storeIndex: number, limits: Limits) {
 	const store = state.stores[storeIndex];
-	// Run budgets restart; discovery caps describe the frozen source list and stay.
-	store.coverage.capsReached = store.coverage.capsReached.filter((key) => key === "visits" || key === "files");
 	store.coverage.runs++;
 	const x: Ctx = {
 		state,
@@ -1402,6 +1444,7 @@ async function collectStore(state: State, storeIndex: number, limits: Limits) {
 		limits,
 		deadline: Date.now() + limits.seconds * 1000,
 		run: { records: 0, bytes: 0 },
+		runCaps: new Set(),
 	};
 	for (const [sourceIndex, source] of store.sources.entries()) {
 		if (source.status !== "pending" && source.status !== "partial") continue;
@@ -1419,12 +1462,12 @@ const reviver = (_key: string, value: unknown) => {
 		: value;
 };
 function encode(state: State) {
-	return `v3.${deflateRawSync(JSON.stringify(state, replacer)).toString("base64url")}`;
+	return `v4.${deflateRawSync(JSON.stringify(state, replacer)).toString("base64url")}`;
 }
 export function decode(token: string): State {
-	if (!token.startsWith("v3.")) throw new Error("Unsupported continuation");
+	if (!token.startsWith("v4.")) throw new Error("Unsupported continuation");
 	const state = JSON.parse(inflateRawSync(Buffer.from(token.slice(3), "base64url")).toString("utf8"), reviver) as State;
-	if (state.version !== 3) throw new Error("Unsupported continuation");
+	if (state.version !== 4) throw new Error("Unsupported continuation");
 	return state;
 }
 async function resumeState(path: string): Promise<State> {
@@ -1751,6 +1794,26 @@ function sourceCounts(store: StoreState) {
 	for (const source of store.sources) counts[source.status]++;
 	return counts;
 }
+function skillsReport(state: State, n: number) {
+	const { shown, rest } = top([...state.skills], n, (row) => row.commands + row.reads);
+	return {
+		scope:
+			"Explicit /skill: commands in user messages, and model reads of a SKILL.md through the read tool, named by the skill's directory. Reads inside codemode and extension commands leave no countable record.",
+		rows: shown.map(([skill, row]) => ({
+			skill,
+			commands: row.commands,
+			reads: row.reads,
+			refs: resolveRefs(state, row.refs),
+		})),
+		other: rest.length
+			? {
+					skills: rest.length,
+					commands: rest.reduce((sum, [, row]) => sum + row.commands, 0),
+					reads: rest.reduce((sum, [, row]) => sum + row.reads, 0),
+				}
+			: null,
+	};
+}
 function report(state: State, limits: Limits) {
 	const total = units();
 	for (const store of state.stores)
@@ -1788,6 +1851,7 @@ function report(state: State, limits: Limits) {
 		repetition,
 		cache: cacheReport(state, limits.groups),
 		context: contextReport(state, limits.groups),
+		skills: skillsReport(state, limits.groups),
 		changes: { count: state.changes.length, rows: state.changes.slice(0, limits.groups) },
 		scope:
 			"Retained records, not selected ancestry or unique executed work. Converted or copied histories may repeat across stores. Tool results record completion, not acceptance.",
@@ -1798,8 +1862,10 @@ export async function collect(o: Options) {
 	const state = o.resume ? await resumeState(o.resume) : newState(o);
 	if (o.resume) await checkFinished(state);
 	else await discover(state, o);
-	for (const index of state.stores.keys()) await collectStore(state, index, o.limits);
-	return report(state, o.limits);
+	if (o.groups !== undefined) state.groups = o.groups;
+	const limits = { ...o.limits, groups: state.groups };
+	for (const index of state.stores.keys()) await collectStore(state, index, limits);
+	return report(state, limits);
 }
 
 function parseWindow(values: Map<string, string>) {
@@ -1858,7 +1924,15 @@ export function parseArgs(args: string[]): Options {
 	if (resume !== undefined) {
 		if (selection.some((key) => values.has(key)))
 			throw new Error("A continuation binds window, filters and sources; pass only --resume and bounds");
-		return { from: 0, to: 0, limits, agentDir: "", agentSessionsDir: "", resume: resolve(resume) };
+		return {
+			from: 0,
+			to: 0,
+			limits,
+			agentDir: "",
+			agentSessionsDir: "",
+			resume: resolve(resume),
+			...(values.has("--groups") ? { groups: limits.groups } : {}),
+		};
 	}
 	const { from, to } = parseWindow(values);
 	const agentDir = resolve(values.get("--agent-dir") ?? process.env.PI_AGENT_DIR ?? join(homedir(), ".pi", "agent"));

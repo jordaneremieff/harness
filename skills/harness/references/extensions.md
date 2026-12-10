@@ -1,93 +1,118 @@
-# Pi extension lane
+# Extensions
 
-Use this lane when the selected surface is a Pi extension or an extension-owned tool, command, provider, event hook, lifecycle behavior, TUI surface, resource-discovery hook, or package integration boundary.
+Use this reference when the surface is a Pi extension or something it owns: a
+tool, command, provider, event hook, lifecycle behaviour, TUI surface or package
+boundary. Read the installed Pi `docs/extensions.md` and the shipped
+`examples/extensions/` for the current API before relying on any of it.
+
+## Approach
+
+- **Fixed repair:** read the target source, its tests and README, implement the
+  complete fix, prove it at the failing boundary, and ground only the Pi claims
+  that control correctness. Do not reopen passing code for optional research.
+- **New build or open design:** name registration, invocation, lifecycle,
+  state, cancellation, modes, delivery and safety first. Look at current Pi
+  examples and comparable public extensions while the design is open. Build one
+  reviewable slice with pure logic separate from Pi adapters.
+
+Never patch the installed Pi package to make an extension work.
 
 ## Boundaries
 
-- Treat the operator's selected outcome, artifact, destination, and architecture as fixed.
-- Use supported extension, package, SDK, RPC, and TUI surfaces. Do not patch the installed Pi package to make an extension work.
-- Follow clean-room and provenance rules. Earlier artifacts can establish needs and failures but do not supply source, prose, tests, prompts, names, or identifiers when the repository forbids transfer.
-- Keep extensions independently loadable and testable. Put cross-resource contracts in a supported host surface or an explicit package-level mediation layer.
-- Keep module imports passive. Give every timer, request, process, listener, and store an owner. Propagate cancellation and make cleanup repeatable.
-- Treat TUI, RPC, print, JSON, and no-UI modes as presentations of one semantic capability.
-- Build the smallest coherent end-to-end capability, including required lifecycle, delivery, absence, and failure behavior.
+- Each extension directory loads, tests and cleans up on its own. It never
+  imports a sibling, reads a sibling's private state, or parses its output.
+  Cooperation uses a public Pi surface or a written convention in
+  `docs/conventions/`.
+- Module import is passive. Register in the factory; start long-lived
+  processes, sockets, watchers and timers from `session_start` or the call that
+  owns them.
+- Use exported types and supported registration surfaces, not internal modules.
+- Give every command, tool, listener, provider, timer, process and store one
+  owner. Make reload and repeated registration explicit.
 
-## Select the lane
+## Lifecycle and state
 
-### Fixed repair
+| Resource | Decide | End behaviour |
+| --- | --- | --- |
+| Session state | Per load or per session | Reset or keep on purpose |
+| Timer or watcher | Which event starts it | Clear future scheduling |
+| Request or poll | Which abort signal governs it | Abort and settle |
+| Child process | Which call or session owns it | Kill the tree, drain output |
+| Listener | Who registered it | Unsubscribe once, tolerate repeats |
+| File | Which project or session owns it | Atomic, bounded writes |
 
-Use this lane when behavior and architecture are fixed and existing tests or a concrete failure define the boundary.
+Clean up on `session_shutdown`, not at the end of an agent turn. Make dispose
+idempotent and safe after partial startup. Take cwd, model and session from the
+callback context, not from module load. Rebuild session-derived state from
+retained entries instead of hidden globals.
 
-1. Read the target source, focused tests, package metadata, and required operator documentation.
-2. Extract the fixed behavior and the failing boundary.
-3. Implement the complete requested behavior before a broad source tour.
-4. Establish the repaired contract with applicable evidence; run a selected check when it resolves a material gap.
-5. Ground only the remaining version-sensitive claims that control correctness.
-6. Adjust when current Pi evidence contradicts the implementation.
-7. Update required documentation and run closure checks under repository sequencing rules.
+## Tools, commands and providers
 
-Do not reopen passing code for optional research or provenance enrichment.
+- Tools: specific names, bounded parameters, useful errors, bounded output,
+  structured details where callers benefit. Honour the abort signal. Never put
+  credentials in model-visible text.
+- Commands: give actionable feedback for bad arguments, and behave sensibly
+  outside the interactive mode.
+- Providers: verify registration, credentials, model discovery, streaming,
+  cancellation and error mapping separately. A configuration entry alone does
+  not implement an API.
 
-**Complete when:** the fixed contract works at the affected boundary and every material Pi claim has a current source or named gap.
+## Host surfaces by effect
 
-### New build or open design
+| Effect | Surface |
+| --- | --- |
+| Add prompt sections or change tools | `before_agent_start` `systemPromptOptions`, or `pi.setActiveTools()` |
+| Keep data out of model context | `pi.appendEntry()`, with `registerEntryRenderer()` only if it needs a view |
+| Deliver content to the model | `pi.sendMessage()` with the needed delivery mode |
+| Call a configured model | `ctx.modelRegistry.streamSimple()` or `stream()`, with the owning abort signal |
+| Observe tool work | Tool execution events keyed by `toolCallId`; completion order is not transcript order |
+| Wait for retries and follow-ups to finish | `agent_settled`, not `agent_end` |
 
-Use this lane for a new extension, open architecture, substantial redesign, package boundary, or broad hardening effort.
+Do not add a parallel transcript or progress store when the host already keeps
+the state. If an API lacks the history or paging a feature needs, name that gap
+before adding storage.
 
-1. **Reconstruct the extension contract.** Name registration, invocation, lifecycle, state, cancellation, modes, delivery, and safety constraints.
-2. **Research open choices.** Read [extension-research.md](extension-research.md) when architecture remains open. Inspect current public Pi examples and relevant non-Pi implementations without displacing fixed operator intent.
-3. **Ground Pi questions.** Identify the active Pi package and version. Read [pi-grounding.md](pi-grounding.md) for load-bearing API, lifecycle, mode, discovery, package, SDK/RPC, or TUI claims.
-4. **Design the complete capability.** Read the implicated sections of [extension-engineering.md](extension-engineering.md). Trace registration, state ownership, cancellation, errors, presentations, discovery, upgrades, tests, and documentation.
-5. **Implement one reviewable slice.** Keep pure logic separate from Pi adapters where useful. Select development checks for material questions; reuse applicable results and leave the mandatory final gate to its repository owner.
-6. **Verify by claim.** Use [verification.md](verification.md). Escalate to discovery, SDK/RPC, shutdown, PTY, or live checks only when those layers own the claim.
+## Modes and TUI
 
-**Complete when:** one coherent capability reaches the requested outcome and each release-blocking claim has an evidence layer.
+Keep one semantic model and adapt presentation at the edge. Branch only on mode
+values the active Pi declares; UI availability is a separate predicate. Choose
+the lightest surface: a notification for one-time feedback, status or a widget
+for ambient state, a built-in dialog for one bounded choice, a custom component
+or overlay only for a focused interactive workflow. Add no status display the
+operator did not ask for.
 
-## Extension-owned surface rules
+For components: no requests or subscriptions inside `render()`, one owner for
+state and disposal, ignore completions after close, request a repaint after a
+state change, and define loading, empty, error and closed states. Every needed
+action must work on the operator's real keyboard and the configured keybindings.
+In print, JSON or RPC mode, give a textual result instead of building terminal
+state or doing nothing.
 
-### Tools and commands
+## Packages
 
-A custom tool or command requires an extension host. Define who invokes it, parameter and output contracts, cancellation, rendering, failure behavior, and non-interactive behavior. Keep tool output bounded and treat protocol output channels as reserved.
+Checkout loading, archive contents and installed discovery are separate claims.
+Keep runtime resources relative to the shipped module. Runtime dependencies go in
+`dependencies`; Pi-supplied packages go in peers. A new runtime dependency needs
+the operator's approval first (see `AGENTS.md`).
 
-### Providers
+## Trust
 
-Ground model catalog, authentication, streaming, error mapping, cancellation, usage accounting, and refresh behavior against current provider documentation and active Pi source. A configuration entry alone does not implement a custom API.
+Map every input (model, operator, paths, environment, network, subprocess
+arguments). Pass process arguments as arrays, never through shell interpolation.
+Keep secrets in host credential surfaces and out of prompts, logs, fixtures and
+errors. No feature moves session data or telemetry off the machine by itself.
 
-### Lifecycle and state
+## Judging an existing extension
 
-Specify startup, reload, repeated registration, session changes, shutdown, and partial failure. Persist only state that must survive the relevant lifecycle. Reconstruct session-derived state from authoritative entries rather than hidden globals.
+Keep these links apart: the need exists; the code expresses the behaviour; the
+package delivers and Pi discovers it; agents or the operator invoke it; the
+outcome happens; the benefit outweighs its run and context cost. A passing test
+proves one link. Use counts do not prove value, and low use without known
+exposure does not prove the need is absent. Use the `audit` skill for retained
+usage evidence, then choose one disposition: keep, repair the failing link,
+reduce its cost, or remove it.
 
-### TUI and headless modes
+## Close
 
-Keep semantic behaviour independent of presentation. Renderer logic and terminal
-focus, resize, keys and compositing require evidence at their respective layers.
-Use applicable existing results or selected component, live or PTY checks; a
-presentation edit alone does not require every layer. Define useful RPC, print
-or no-UI behaviour when those modes are in scope.
-
-### Packages and discovery
-
-Treat checkout loading, archive contents, installed discovery, package filtering, and upgrades as separate claims. Runtime dependencies belong in package dependencies; Pi-supplied core packages belong in peers under the current package contract.
-
-## Causal discipline
-
-Keep these links separate:
-
-- the need exists;
-- the implementation expresses the intended behavior;
-- the package delivers and discovers it;
-- users or agents invoke it under known conditions;
-- the desired outcome occurs; and
-- the benefit exceeds its operating and context cost.
-
-A passing component test proves only its tested layer. Use or invocation count does not prove utility. A sparse trial does not prove absence of need.
-
-## Audit and removal lanes
-
-For usage, utility, retention, or incident disposition, including whether an extension should be removed, read [extension-audit.md](extension-audit.md). Add engineering sources only for causal claims that require code or API conclusions.
-
-After the operator settles removal, read [removal.md](removal.md) and execute the exact managed-extension procedure.
-
-## Closure record
-
-Report the current outcome, files changed, fixed decisions, active Pi version, load-bearing repository-relative sources, checks and their evidence reach, unperformed live layers, blockers, and the next action. Omit credentials, personal identifiers, private incident detail, and unrelated absolute paths.
+Report the outcome, the files changed, the active Pi version where it matters,
+the checks run and what each proves, and any live layer not reached.

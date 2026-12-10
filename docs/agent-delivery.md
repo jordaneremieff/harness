@@ -49,7 +49,7 @@ Use the [harness skill](../skills/harness/SKILL.md) for classification, warrants
 new-surface approval and private prototypes. A recurring mechanism still needs
 its warrant inside an existing surface; fixed repairs and other exemptions follow
 the owning rule. Use the required one-component name for a skill or prompt before
-implementation; see [skill design](../skills/harness/references/skill-design.md).
+implementation; see the [harness skill](../skills/harness/SKILL.md#build).
 Warrant is not permission. Apply the [Evo grant](../extensions/evo/README.md#authority)
 where it already authorises the act and state the warrant in the result. Hold
 only the act that needs a missing decision. Evidence gathered through an audit

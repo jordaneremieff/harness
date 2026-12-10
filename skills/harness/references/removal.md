@@ -64,7 +64,7 @@ Work in the main checkout or your own worktree under the development workflow
 
 ## Completion
 
-Use [verification by claim](verification.md). Confirm these postconditions:
+Confirm these postconditions:
 
 - the target-owned paths and references are absent from `main`;
 - the selected checks pass, and the new snapshot loads every remaining

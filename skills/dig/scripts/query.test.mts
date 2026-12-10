@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { format, parseArgs, parseSince, query, UsageError } from "./query.mts";
+import { decodeEntities, format, parseArgs, parseSince, query, readCapped, UsageError } from "./query.mts";
 
 const NOW = new Date("2026-11-25T00:00:00Z");
 const SCRIPT = fileURLToPath(new URL("./query.mts", import.meta.url));
@@ -129,7 +129,7 @@ test("arXiv queries add field prefixes and a submission window, and parse Atom e
 	);
 	assert.equal(
 		requested[0].searchParams.get("search_query"),
-		'all:"deep research" AND all:agent AND submittedDate:[202611010000 TO 202611250000]',
+		'(all:"deep research" AND all:agent) AND submittedDate:[202611010000 TO 202611250000]',
 	);
 	assert.equal(requested[0].searchParams.get("sortBy"), "submittedDate");
 	assert.match(output, /2026-11-23.*cs\.CL.*Deep Research Agents & Evidence/);
@@ -283,4 +283,29 @@ test("the command prints help, and refuses bad arguments with exit 2 before any 
 	assert.equal(bad.code, 2);
 	assert.match(bad.stderr, /first argument/);
 	assert.equal(bad.stdout, "");
+});
+
+test("an arXiv window applies to every alternative of an OR query", async () => {
+	const options = parseArgs(["arxiv", "-q", "ti:agents OR ti:tools", "--since", "2026-11-01"], NOW);
+	const { fetcher, requested } = fakeFetcher({ "export.arxiv.org/api/query": "<feed></feed>" });
+	await query(options, fetcher, NOW);
+	assert.equal(
+		new URL(requested[0]).searchParams.get("search_query"),
+		"(ti:agents OR ti:tools) AND submittedDate:[202611010000 TO 202611250000]",
+	);
+});
+
+test("a query may start with two hyphens, while a missing value is still refused", () => {
+	assert.equal(parseArgs(["hn", "-q", "--dry-run flag"], NOW).query, "--dry-run flag");
+	assert.throws(() => parseArgs(["hn", "-q", "--since", "30d"], NOW), UsageError);
+});
+
+test("numeric entities outside Unicode stay as written instead of throwing", () => {
+	assert.equal(decodeEntities("a&#x110000;b&#65;&#99999999999;"), "a&#x110000;bA&#99999999999;");
+});
+
+test("a response body larger than the cap is refused", async () => {
+	const small = await readCapped(new Response("hello"), 10, "example.org");
+	assert.equal(small, "hello");
+	await assert.rejects(readCapped(new Response("x".repeat(11)), 10, "example.org"), /exceeds 10 bytes/);
 });
