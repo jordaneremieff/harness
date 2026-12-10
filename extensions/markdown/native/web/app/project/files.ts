@@ -24,6 +24,12 @@
 			texts: string[] = [],
 			changed = new Set<string>(),
 			opening = 0;
+		// The listing as native sent it, with the entries of each ignored folder opened since; a
+		// lazy folder asks native for its entries once, the first time it shows open.
+		let entries: ProjectEntry[] = [],
+			listed: ProjectTree | null = null,
+			listing = 0;
+		const expanding = new Set<string>();
 
 		const tree = api.createProjectTree({
 			box: treeBox,
@@ -33,6 +39,12 @@
 			view,
 			selected: () => current?.path,
 			open: (path) => void part.show(path),
+			onRows(rows) {
+				for (const row of rows) {
+					const node = listed?.nodes[row.node];
+					if (row.open && node?.lazy) void expand(node.path);
+				}
+			},
 			cells: (node) => [
 				el("span", { class: "tile", "aria-hidden": "true" }, icon(GLYPH[node.kind])),
 				el("span", { class: changed.has(node.path) ? "name changed" : "name" }, node.name),
@@ -42,6 +54,7 @@
 			decorate(item, node) {
 				const count = node.kind === "file" ? ctx.review.count(node.path) : 0;
 				if (count) item.dataset.commentCount = String(count);
+				if (node.status === "ignored") item.dataset.ignored = "";
 			},
 		});
 		/** The open and pending comments on a file, after its name. */
@@ -50,12 +63,43 @@
 			return count ? el("span", { class: "comment-count", "aria-label": `${count} comments` }, String(count)) : "";
 		}
 
+		function setListing(next: ProjectEntry[]) {
+			entries = next;
+			listed = model.buildTree(entries);
+			tree.set(listed);
+		}
 		async function loadTree() {
+			const ticket = ++listing;
 			const reply = await ctx.request<{ entries: ProjectEntry[]; truncated: boolean }>("projectTree");
-			tree.set(model.buildTree(reply.entries));
+			if (ticket !== listing) return;
+			expanding.clear();
 			note.hidden = !reply.truncated;
 			note.textContent = reply.truncated ? "Showing the first 50,000 entries" : "";
+			setListing(reply.entries);
 		}
+		/** Lists the entries of an opened lazy folder into the tree. A folder that fails stays empty until the next listing. */
+		async function expand(path: string) {
+			if (expanding.has(path)) return;
+			expanding.add(path);
+			const ticket = listing;
+			const reply = await ctx
+				.request<{ entries: ProjectEntry[]; truncated: boolean }>("projectTree", { path })
+				.catch((error: unknown) => {
+					if (ticket === listing) showNote(`${path} could not be listed: ${reasonOf(error)}`);
+					return null;
+				});
+			if (!reply || ticket !== listing) return;
+			if (reply.truncated) showNote(`Showing the first 50,000 entries of ${path}`);
+			const opened = entries.map((entry) =>
+				entry.path === path && entry.kind === "dir" ? { path, kind: entry.kind, status: entry.status } : entry,
+			);
+			setListing(opened.concat(reply.entries));
+		}
+		function showNote(text: string) {
+			note.hidden = false;
+			note.textContent = text;
+		}
+		const reasonOf = (error: unknown) => String(error instanceof Error ? error.message : error);
 		function ensureTree() {
 			loading ??= loadTree().catch((error) => {
 				loading = null;
@@ -252,6 +296,10 @@
 			},
 			reset() {
 				loading = null;
+				listing++;
+				entries = [];
+				listed = null;
+				expanding.clear();
 				current = null;
 				texts = [];
 				view.toggled.clear();

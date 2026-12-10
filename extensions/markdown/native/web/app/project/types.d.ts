@@ -156,8 +156,10 @@ declare global {
 		path: string;
 		kind: "file" | "dir" | "link";
 		size?: number;
-		/** "new" for a file that git does not track and does not ignore. */
-		status?: "new";
+		/** "new" for an entry that git does not track and does not ignore, "ignored" for a gitignored one. */
+		status?: "new" | "ignored";
+		/** An ignored folder whose entries load when it opens. */
+		lazy?: boolean;
 	}
 	interface ProjectTreeNode {
 		path: string;
@@ -172,7 +174,8 @@ declare global {
 		chain?: string[];
 		children: number[];
 		size?: number;
-		status?: "new";
+		status?: "new" | "ignored";
+		lazy?: boolean;
 	}
 	interface ProjectTree {
 		nodes: ProjectTreeNode[];

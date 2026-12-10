@@ -84,7 +84,8 @@ struct ProjectFixture {
     }
 
     /// A small repository on branch `feature` with one commit beyond `main`, and an uncommitted
-    /// modification, an untracked addition, a deletion and an exact rename.
+    /// modification, an untracked addition, a deletion and an exact rename. Git ignores `*.log`
+    /// and `vendor/`, which holds more entries than an ignored folder lists before it opens.
     static func make(in directory: URL) throws -> ProjectFixture {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let root = ProjectRepository.canonical(directory.path)!
@@ -109,6 +110,9 @@ struct ProjectFixture {
         try write(root, "src/new.ts", "export const fresh = 1;\n")
         try FileManager.default.removeItem(atPath: root + "/old.txt")
         try FileManager.default.moveItem(atPath: root + "/notes/rename-me.txt", toPath: root + "/notes/renamed.txt")
+        try write(root, ".git/info/exclude", "*.log\nvendor/\n")
+        try write(root, "debug.log", "Ignored output.\n")
+        for index in 0...ProjectLimits.eagerIgnoredEntries { try write(root, "vendor/dep\(index).js", "export {};\n") }
         return ProjectFixture(root: root)
     }
 
@@ -266,19 +270,26 @@ final class ProjectCheckSession {
             detail: "\(entries.count) entries: \(entries.prefix(12))"))
 
         // Untracked files that are not ignored are new entries, with any folder they create;
-        // ignored files stay out.
+        // ignored files are ignored entries, and a large ignored folder lists its entries on request.
         try? ProjectFixture.write(fixture.root, "scratch/idea.txt", "An untracked note.\n")
-        try? ProjectFixture.write(fixture.root, "debug.log", "Ignored output.\n")
-        try? ProjectFixture.write(fixture.root, ".git/info/exclude", "*.log\n")
         let withNew = await request("projectTree")
         try? FileManager.default.removeItem(atPath: fixture.root + "/scratch")
-        try? FileManager.default.removeItem(atPath: fixture.root + "/debug.log")
-        let statuses = Dictionary((withNew["entries"] as? [[String: Any]] ?? []).compactMap { entry in
+        let listed = withNew["entries"] as? [[String: Any]] ?? []
+        let statuses = Dictionary(listed.compactMap { entry in
             (entry["path"] as? String).map { ($0, entry["status"] as? String ?? "-") } }, uniquingKeysWith: { a, _ in a })
-        checks.append(.init(name: "tree-marks-new-files-and-leaves-out-ignored",
+        let vendor = listed.first { $0["path"] as? String == "vendor" }
+        checks.append(.init(name: "tree-marks-new-and-ignored-files",
             pass: statuses["src/new.ts"] == "new" && statuses["scratch/idea.txt"] == "new" && statuses["scratch"] == "new"
-                && statuses["src"] == "-" && statuses["src/core/controller.ts"] == "-" && statuses["debug.log"] == nil,
-            detail: "src/new.ts \(statuses["src/new.ts"] ?? "absent"), scratch \(statuses["scratch"] ?? "absent"), scratch/idea.txt \(statuses["scratch/idea.txt"] ?? "absent"), src \(statuses["src"] ?? "absent"), debug.log \(statuses["debug.log"] ?? "absent")"))
+                && statuses["src"] == "-" && statuses["src/core/controller.ts"] == "-" && statuses["debug.log"] == "ignored"
+                && vendor?["status"] as? String == "ignored" && vendor?["lazy"] as? Bool == true && statuses["vendor/dep0.js"] == nil,
+            detail: "src/new.ts \(statuses["src/new.ts"] ?? "absent"), scratch \(statuses["scratch"] ?? "absent"), scratch/idea.txt \(statuses["scratch/idea.txt"] ?? "absent"), src \(statuses["src"] ?? "absent"), debug.log \(statuses["debug.log"] ?? "absent"), vendor \(vendor.map { "\($0)" } ?? "absent")"))
+        let opened = await request("projectTree", ["path": "vendor"])
+        let children = opened["entries"] as? [[String: Any]] ?? []
+        let escape = await request("projectTree", ["path": "../outside"])
+        checks.append(.init(name: "tree-lists-an-ignored-folder-on-request",
+            pass: children.count == ProjectLimits.eagerIgnoredEntries + 1 && children.first?["path"] as? String == "vendor/dep0.js"
+                && children.allSatisfy { $0["status"] as? String == "ignored" } && escape["ok"] as? Bool != true,
+            detail: "\(children.count) entries, first \(children.first?["path"] ?? "none"); outside path \(escape)"))
 
         let file = await request("projectFile", ["path": "src/core/controller.ts"])
         checks.append(.init(name: "file-is-text-with-language",
@@ -508,6 +519,20 @@ final class ProjectCheckSession {
         checks.append(.init(name: "tree-keyboard-moves",
             pass: filterEmpty && !before.isEmpty && before != after && back == before,
             detail: "filter cleared \(filterEmpty); active \(before) → \(after) → \(back)"))
+
+        // Ignored entries are listed and dimmed; a click on a large ignored folder lists its entries.
+        let ignoredNames = await text("return [...document.querySelectorAll('#tree .tree-row[data-ignored] .name')].map(n => n.textContent).join(',');")
+        let dim = await text("const n = document.querySelector('#tree .tree-row[data-ignored] .name'); return n ? getComputedStyle(n).opacity : '';")
+        let vendorClicked = await click("#tree .tree-row[data-ignored][data-kind=\"dir\"]", text: "vendor")
+        let vendorListed = await wait(seconds: 5) {
+            await number("return [...document.querySelectorAll('#tree .tree-row[data-ignored][data-kind=\"file\"] .name')].filter(n => n.textContent === 'dep0.js').length;") == 1
+        }
+        let vendorOpen = await text("const r = [...document.querySelectorAll('#tree .tree-row[data-kind=\"dir\"]')].find(r => r.querySelector('.name')?.textContent === 'vendor'); return r?.getAttribute('aria-expanded') ?? '';")
+        let ignoredImages = await self.images("files-ignored", to: images)
+        _ = await click("#tree .tree-row[data-ignored][data-kind=\"dir\"]", text: "vendor")
+        checks.append(.init(name: "files-lists-ignored-entries-and-opens-a-large-ignored-folder",
+            pass: ignoredNames.contains("debug.log") && ignoredNames.contains("vendor") && dim == "0.6" && vendorClicked && vendorListed && vendorOpen == "true",
+            detail: "ignored rows [\(ignoredNames)]; opacity \(dim); clicked \(vendorClicked); entries listed \(vendorListed); expanded \(vendorOpen); images \(ignoredImages)"))
 
         // A Markdown file in Files, then the reader with Back.
         _ = await navigate(ProjectSubject(root: fixture.root, view: .files, path: "docs/guide.md"))

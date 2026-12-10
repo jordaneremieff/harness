@@ -153,6 +153,8 @@ public final class ReaderModel {
     /// The latest revision whose automatic load failed; following skips it until the pointer
     /// names another revision.
     @ObservationIgnored private var failedRevision: Int?
+    @ObservationIgnored private var latestFileDigest: String?
+    @ObservationIgnored private var failedFileDigest: String?
     /// The page refused a follow before its interaction state reached the host.
     @ObservationIgnored private var followWaitsForState = false
     @ObservationIgnored private var latestScroll: ReaderBridgeScroll?
@@ -295,6 +297,8 @@ public final class ReaderModel {
             olderChosen = false
             followWaitsForState = false
             failedRevision = nil
+            latestFileDigest = snapshot.digest
+            failedFileDigest = nil
             timings = nil
             update = nil
             failure = nil
@@ -822,6 +826,7 @@ public final class ReaderModel {
         guard !isDraft else { return }
         olderChosen = false
         failedRevision = nil
+        failedFileDigest = nil
         await load(revision: nil, restore: .current)
     }
 
@@ -831,12 +836,16 @@ public final class ReaderModel {
         await load(revision: revision, restore: .current)
     }
 
-    /// Whether the reader replaces the shown revision by itself now: it follows, no load runs,
-    /// a newer revision is known, the reader did not choose an older one, and that revision's
-    /// automatic load did not fail.
+    /// Whether the reader replaces the shown revision or local file by itself now: it follows, no
+    /// load runs, a newer revision or file change is known, the reader did not choose an older
+    /// revision, and that automatic load did not fail.
     private var followsNow: Bool {
-        guard !isDraft, followsLatest, !olderChosen, !loadPending, !followWaitsForState, case .revision(let latest) = update else { return false }
-        return latest != failedRevision
+        guard !isDraft, followsLatest, !olderChosen, !loadPending, !followWaitsForState else { return false }
+        switch update {
+        case .revision(let latest): return latest != failedRevision
+        case .fileChanged: return latestFileDigest != nil && latestFileDigest != failedFileDigest
+        case nil: return false
+        }
     }
 
     public func showAdjacentRevision(newer: Bool) async {
@@ -858,7 +867,10 @@ public final class ReaderModel {
     func load(revision: Int?, pinnedDigest: String? = nil, restore: RestoreMode, automatic: Bool = false) async {
         await waitForSnapshotDelivery()
         guard !closed else { return }
-        if automatic, !followsNow || interacting() || revision != latestRevision { return }
+        if automatic {
+            if !followsNow || interacting() { return }
+            if case .stored = reference, revision != latestRevision { return }
+        }
         generation += 1
         supersedeDisplay()
         let token = generation
@@ -913,7 +925,12 @@ public final class ReaderModel {
         guard token == generation, !closed else { return }
         switch result {
         case .failure(let error):
-            if automatic { failedRevision = revision }
+            if automatic {
+                switch reference {
+                case .stored: failedRevision = revision
+                case .file: failedFileDigest = latestFileDigest
+                }
+            }
             fail(String(describing: error))
         case .success(let prepared):
             // The cached place counts offsets in the shown text; the new revision's text can differ above it.
@@ -922,7 +939,7 @@ public final class ReaderModel {
             guard await install(prepared, position: position, token: token, started: started, automatic: automatic) else {
                 return
             }
-            if automatic { failedRevision = nil }
+            if automatic { failedRevision = nil; failedFileDigest = nil }
         }
     }
 
@@ -982,7 +999,12 @@ public final class ReaderModel {
         } catch {
             guard token == generation, !closed else { return false }
             assets.replace(rendered?.assets ?? [:])
-            if automatic { failedRevision = prepared.snapshot.revision }
+            if automatic {
+                switch reference {
+                case .stored: failedRevision = prepared.snapshot.revision
+                case .file: failedFileDigest = prepared.snapshot.digest
+                }
+            }
             fail(error as? ReaderBridgeError == .version ? error.localizedDescription
                  : "The page could not be shown: \(error.localizedDescription)")
             if let snapshot, let rendered, !page.documentReady {
@@ -1009,6 +1031,7 @@ public final class ReaderModel {
         displayedPresentation = envelope["presentation"] as? String
         failure = nil
         latestRevision = max(latestRevision ?? 0, prepared.snapshot.latestRevision ?? 0)
+        latestFileDigest = prepared.snapshot.digest
         if let shown = prepared.snapshot.revision, let latest = latestRevision, latest > shown {
             update = .revision(latest)
         } else {
@@ -1112,13 +1135,19 @@ public final class ReaderModel {
             readerLog.notice("update available \(self.reference.key, privacy: .public) revision=\(latest, privacy: .public)")
             await followAvailableRevision()
         case .file:
-            if marker != snapshot.digest { update = .fileChanged }
+            guard marker != snapshot.digest else { return }
+            latestFileDigest = marker
+            update = .fileChanged
+            await followAvailableRevision()
         }
     }
 
     private func followAvailableRevision() async {
         guard !closed, followsNow, !interacting() else { return }
-        await load(revision: latestRevision, restore: .current, automatic: true)
+        switch reference {
+        case .stored: await load(revision: latestRevision, restore: .current, automatic: true)
+        case .file: await load(revision: nil, restore: .current, automatic: true)
+        }
     }
 
     // MARK: - Reading position

@@ -101,6 +101,7 @@ final class PaneHost {
     private func installSurface(_ model: ReaderModel) {
         surface?.removeFromSuperview()
         let next = ReaderSurface(model: model, state: state, workspace: workspace)
+        next.hostedInPane = true
         next.frame = content.bounds
         next.autoresizingMask = [.width, .height]
         next.onReturnFocus = { [weak self] in self?.releaseFocus() }

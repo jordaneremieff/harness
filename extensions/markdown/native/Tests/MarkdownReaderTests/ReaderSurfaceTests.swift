@@ -162,7 +162,7 @@ import Testing
                     const accepted = await receive(m);
                     if (m.type === 'document') {
                         window.reviewBeforeReceipt = await window.webkit.messageHandlers.reader.postMessage({
-                            v: 5, type: 'query', id: 'review', kind: 'reviewComments', documentKey: m.meta.documentKey
+                            v: 6, type: 'query', id: 'review', kind: 'reviewComments', documentKey: m.meta.documentKey
                         });
                     }
                     return accepted;
@@ -295,7 +295,7 @@ import Testing
                 const field = document.querySelector('#askcard textarea');
                 const doc = window.presentedDocument;
                 field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-                const accepted = await window.reader.receive({ v: 5, type: 'documentMetadata', presentation: doc.presentation,
+                const accepted = await window.reader.receive({ v: 6, type: 'documentMetadata', presentation: doc.presentation,
                     previousDocumentKey: doc.meta.documentKey, meta: { ...doc.meta, documentKey: nextKey } });
                 let errors = 0;
                 const onError = () => { errors++; };
@@ -436,7 +436,8 @@ import Testing
             }
             #expect(try await set(args)["status"] as? String == "stored")
             #expect(try await snapshot(b)["version"] as? Int == 0)
-            #expect(try await snapshot(local)["available"] as? Bool == false)
+            let localDraft = try await snapshot(local)
+            #expect(localDraft["available"] as? Bool == true && localDraft["version"] as? Int == 0)
             #expect(try await set(args)["status"] as? String == "stale")
             bind("ordinary:other")
             #expect(try await snapshot(a)["draft"] == nil)

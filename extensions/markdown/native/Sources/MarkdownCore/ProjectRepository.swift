@@ -278,15 +278,24 @@ public struct ProjectFileView: Sendable {
 
 public struct ProjectTreeEntry: Equatable, Sendable {
     public enum Kind: String, Sendable { case file, dir, link }
+    public enum Status: String, Sendable { case new, ignored }
     public var path: String
     public var kind: Kind
     public var size: Int?
-    /// True for an untracked file that is not ignored, and for a folder that only such files create.
-    public var new = false
+    /// `.new` for an untracked entry that is not ignored, `.ignored` for a gitignored entry, nil for tracked.
+    public var status: Status?
+    /// True for an ignored directory whose entries load on demand when opened.
+    public var lazy = false
+
+    public init(path: String, kind: Kind, size: Int? = nil, status: Status? = nil, lazy: Bool = false) {
+        self.path = path; self.kind = kind; self.size = size; self.status = status; self.lazy = lazy
+    }
+
     public var json: [String: Any] {
         var result: [String: Any] = ["path": path, "kind": kind.rawValue]
         if let size { result["size"] = size }
-        if new { result["status"] = "new" }
+        if let status { result["status"] = status.rawValue }
+        if lazy { result["lazy"] = true }
         return result
     }
 }
@@ -785,29 +794,29 @@ public struct ProjectRepository: Sendable {
         }
     }
 
-    /// The file tree: tracked files from the index with their folders, or a walk of the folder
-    /// without git. Sorted in tree order; at most `ProjectLimits.treeEntries` entries.
+    /// The file tree: tracked, untracked and gitignored entries with their folders, or a walk of
+    /// the folder without git. Small collapsed ignored directories are walked eagerly so their
+    /// files are immediately filterable; large ones are marked lazy and expanded on demand.
     public func tree() throws -> (entries: [ProjectTreeEntry], truncated: Bool) {
         var entries: [ProjectTreeEntry] = []
         var truncated = false
         if git != nil {
-            var folders: [String: Bool] = [:]
-            func addFolders(_ path: String, new: Bool) {
+            enum FolderState: Int { case tracked = 0, new = 1, ignored = 2 }
+            var folders: [String: FolderState] = [:]
+            func addFolders(_ path: String, state: FolderState) {
                 var parent = path
                 while let slash = parent.lastIndex(of: "/") {
                     parent = String(parent[..<slash])
-                    if let known = folders[parent] {
-                        if new || !known { break }
-                        folders[parent] = false
-                        continue
-                    }
-                    folders[parent] = new
+                    if let known = folders[parent], known.rawValue <= state.rawValue { break }
+                    folders[parent] = state
                 }
             }
-            let parts = try Self.parallel([{ try call(.indexEntries) }, { try call(.untracked) }])
+            let parts = try Self.parallel([{ try call(.indexEntries) }, { try call(.untracked) }, { try call(.ignored) }])
             let index = GitListing.indexEntries(parts[0]).filter { ProjectPath.isValid($0.key) }
+            var seen = Set<String>()
             for (path, entry) in index {
-                addFolders(path, new: false)
+                seen.insert(path)
+                addFolders(path, state: .tracked)
                 let kind: ProjectTreeEntry.Kind = entry.mode == "120000" ? .link : entry.mode == "160000" ? .dir : .file
                 entries.append(ProjectTreeEntry(path: path, kind: kind))
             }
@@ -815,25 +824,150 @@ public struct ProjectRepository: Sendable {
             for listed in GitListing.paths(parts[1]) {
                 let folder = listed.hasSuffix("/")
                 let path = folder ? String(listed.dropLast()) : listed
-                guard ProjectPath.isValid(path), index[path] == nil else { continue }
-                addFolders(path, new: true)
+                guard ProjectPath.isValid(path), seen.insert(path).inserted else { continue }
+                addFolders(path, state: .new)
                 var kind: ProjectTreeEntry.Kind = folder ? .dir : .file
                 var info = stat()
                 if !folder, lstat(root + "/" + path, &info) == 0, (info.st_mode & S_IFMT) == S_IFLNK { kind = .link }
-                entries.append(ProjectTreeEntry(path: path, kind: kind, new: true))
+                entries.append(ProjectTreeEntry(path: path, kind: kind, status: .new))
             }
-            let listed = Set(entries.map(\.path))
-            for (folder, new) in folders where !listed.contains(folder) {
-                entries.append(ProjectTreeEntry(path: folder, kind: .dir, new: new))
+            // Ignored files and collapsed ignored directories.
+            var ignoredDirs: [String] = []
+            for listed in GitListing.paths(parts[2]) {
+                if listed.hasSuffix("/") {
+                    let path = String(listed.dropLast())
+                    guard ProjectPath.isValid(path) else { continue }
+                    addFolders(path, state: .ignored)
+                    ignoredDirs.append(path)
+                    continue
+                }
+                guard ProjectPath.isValid(listed), seen.insert(listed).inserted else { continue }
+                addFolders(listed, state: .ignored)
+                var info = stat()
+                guard lstat(root + "/" + listed, &info) == 0 else { continue }
+                let kind: ProjectTreeEntry.Kind = (info.st_mode & S_IFMT) == S_IFLNK ? .link : .file
+                let size = (info.st_mode & S_IFMT) == S_IFREG ? Int(info.st_size) : nil
+                entries.append(ProjectTreeEntry(path: listed, kind: kind, size: size, status: .ignored))
+            }
+            var eagerBudget = min(ProjectLimits.eagerIgnoredTotal, max(0, ProjectLimits.treeEntries - entries.count))
+            for path in ignoredDirs {
+                // Skip directories that git already descended into (another entry has this path as ancestor).
+                if folders[path] != nil { continue }
+                guard seen.insert(path).inserted else { continue }
+                var info = stat()
+                guard lstat(root + "/" + path, &info) == 0 else { continue }
+                if (info.st_mode & S_IFMT) == S_IFLNK {
+                    entries.append(ProjectTreeEntry(path: path, kind: .link, status: .ignored))
+                    continue
+                }
+                guard (info.st_mode & S_IFMT) == S_IFDIR else { continue }
+                if let walked = walkIgnored(path, limit: ProjectLimits.eagerIgnoredEntries, budget: &eagerBudget) {
+                    entries.append(ProjectTreeEntry(path: path, kind: .dir, status: .ignored))
+                    for entry in walked where seen.insert(entry.path).inserted {
+                        entries.append(entry)
+                    }
+                } else {
+                    entries.append(ProjectTreeEntry(path: path, kind: .dir, status: .ignored, lazy: true))
+                }
+            }
+            for (folder, state) in folders where !seen.contains(folder) {
+                let status: ProjectTreeEntry.Status? = state == .tracked ? nil : (state == .new ? .new : .ignored)
+                entries.append(ProjectTreeEntry(path: folder, kind: .dir, status: status))
             }
         } else {
             (entries, truncated) = Self.walk(root)
         }
         entries.sort { ProjectPath.treeOrder($0.path, $1.path) }
         if entries.count > ProjectLimits.treeEntries {
-            entries = Array(entries.prefix(ProjectLimits.treeEntries)); truncated = true
+            entries = Self.capped(entries, limit: ProjectLimits.treeEntries)
+            truncated = true
         }
         return (entries, truncated)
+    }
+
+    /// The entries of a listing past the tree bound: tracked and untracked entries and their
+    /// folders stay, whatever their place in the order, and ignored entries fill the rest in tree
+    /// order, so ignored folders that sort first cannot evict tracked files.
+    static func capped(_ entries: [ProjectTreeEntry], limit: Int) -> [ProjectTreeEntry] {
+        let kept = entries.filter { $0.status != .ignored }
+        let ignored = entries.filter { $0.status == .ignored }
+        let out = kept.count > limit ? Array(kept.prefix(limit)) : kept + Array(ignored.prefix(limit - kept.count))
+        return out.sorted { ProjectPath.treeOrder($0.path, $1.path) }
+    }
+
+    /// Direct children of one directory under the root, for expanding a lazy ignored directory.
+    /// Every path component must be a real directory inside the root; symlinks are never followed.
+    public func children(of path: String) throws -> (entries: [ProjectTreeEntry], truncated: Bool) {
+        let absolute = try containedDirectory(path)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: absolute)) ?? []
+        var entries: [ProjectTreeEntry] = []
+        var truncated = false
+        let status: ProjectTreeEntry.Status? = git != nil ? .ignored : nil
+        for name in names.sorted() where name != ".git" {
+            let child = path + "/" + name
+            guard ProjectPath.isValid(child) else { continue }
+            guard entries.count < ProjectLimits.treeEntries else { truncated = true; break }
+            var info = stat()
+            guard lstat(root + "/" + child, &info) == 0 else { continue }
+            switch info.st_mode & S_IFMT {
+            case S_IFDIR: entries.append(ProjectTreeEntry(path: child, kind: .dir, status: status, lazy: true))
+            case S_IFLNK: entries.append(ProjectTreeEntry(path: child, kind: .link, status: status))
+            case S_IFREG: entries.append(ProjectTreeEntry(path: child, kind: .file, size: Int(info.st_size), status: status))
+            default: continue
+            }
+        }
+        entries.sort { ProjectPath.treeOrder($0.path, $1.path) }
+        return (entries, truncated)
+    }
+
+    /// Verifies that `path` resolves through real directories only and stays strictly inside `root`.
+    private func containedDirectory(_ path: String) throws -> String {
+        guard ProjectPath.isValid(path) else { throw ProjectError.invalidPath(path) }
+        var current = root
+        for part in path.split(separator: "/") {
+            current += "/" + part
+            var info = stat()
+            guard lstat(current, &info) == 0 else { throw ProjectError.notFound(path) }
+            if (info.st_mode & S_IFMT) == S_IFLNK { throw ProjectError.outsideRoot(path) }
+            guard (info.st_mode & S_IFMT) == S_IFDIR else { throw ProjectError.invalidPath(path) }
+        }
+        guard let resolved = Self.canonical(current), resolved.hasPrefix(root + "/") else {
+            throw ProjectError.outsideRoot(path)
+        }
+        return resolved
+    }
+
+    /// Walks one collapsed ignored directory up to `limit` entries and the shared `budget`.
+    /// Returns nil when either bound is exceeded so the caller marks the directory lazy instead,
+    /// and gives back the budget it took: whatever the order of the folders, a later small ignored
+    /// directory is still walked eagerly.
+    private func walkIgnored(_ folder: String, limit: Int, budget: inout Int) -> [ProjectTreeEntry]? {
+        guard limit > 0, budget > 0, (try? containedDirectory(folder)) != nil else { return nil }
+        let start = budget
+        var entries: [ProjectTreeEntry] = []
+        var pending = [folder]
+        while let current = pending.popLast() {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: root + "/" + current) else { continue }
+            for name in names.sorted() where name != ".git" {
+                let child = current + "/" + name
+                guard ProjectPath.isValid(child) else { continue }
+                guard budget > 0, entries.count < limit else { budget = start; return nil }
+                budget -= 1
+                var info = stat()
+                guard lstat(root + "/" + child, &info) == 0 else { continue }
+                switch info.st_mode & S_IFMT {
+                case S_IFDIR:
+                    entries.append(ProjectTreeEntry(path: child, kind: .dir, status: .ignored))
+                    pending.append(child)
+                case S_IFLNK:
+                    entries.append(ProjectTreeEntry(path: child, kind: .link, status: .ignored))
+                case S_IFREG:
+                    entries.append(ProjectTreeEntry(path: child, kind: .file, size: Int(info.st_size), status: .ignored))
+                default: continue
+                }
+            }
+        }
+        return entries
     }
 
     /// Lists a folder without git: `.git` is skipped, links are listed and not followed, and the

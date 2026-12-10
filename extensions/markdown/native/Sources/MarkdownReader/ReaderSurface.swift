@@ -12,6 +12,9 @@ final class ReaderSurface: NSView {
     private(set) var workspace: EditorWorkspace?
     var onWorkspace: ((EditorWorkspace) -> Void)?
     var onReturnFocus: (() -> Void)?
+    /// True when a terminal pane hosts this surface. A pane reader follows the latest revision, so
+    /// a local file it opens from a project follows the file on disk; a check window does not.
+    var hostedInPane = false
     /// Returns to the project that opened this document; false when no project did.
     var projectBack: (() -> Bool)?
     private var pendingAgent: (id: String, attempt: UUID, deadline: Task<Void, Never>, finish: (WebAgentApplyResult) -> Void)?

@@ -172,7 +172,7 @@ final class ProjectContainer: NSView {
         let workspace = document.ensureWorkspace()
         showDocument(fromProject: true)
         Task { @MainActor in
-            let result = await workspace.openReading(.file(path: path))
+            let result = await workspace.openReading(.file(path: path), followsLatest: document.hostedInPane)
             lastOpen = "\(result)"
             guard !showingProject else { return }
             switch result {

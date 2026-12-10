@@ -1,6 +1,53 @@
 import Foundation
 import Testing
+import AppKit
+import MarkdownCore
+import ReaderFeature
 @testable import MarkdownReader
+
+@MainActor
+struct ReviewDraftScopeTests {
+    private func platform() -> ReaderPlatform {
+        ReaderPlatform(copyText: { _ in }, openExternal: { _ in false },
+            returnToTerminal: { _ in TerminalReturnResult(pane: .unavailable("test"), application: .failed("test")) })
+    }
+
+    /// A draft save that a page finishes after navigation resolves its issued reference, also for a
+    /// local file: the pending batch stays bound to that document.
+    @Test func aPendingBatchOnALocalFileSurvivesANavigation() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("review-scope-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("notes.md")
+        try Data("# Notes\n".utf8).write(to: file)
+        let reference = DocumentReference.file(path: FileAccess.canonicalPath(file.path))
+        let model = ReaderModel(reference: reference, platform: platform(), state: ReadingStateStore(directory: nil))
+        let workspace = EditorWorkspace(directory: directory, store: nil)
+        workspace.webHostModel = model
+        workspace.reading = model
+        workspace.collaboration = CollaborationClient(configuration: CollaborationConfiguration(version: 1,
+            endpoint: URL(string: "http://127.0.0.1:1")!, token: String(repeating: "0", count: 64),
+            live: CollaborationConfiguration.paneProtocol, launchId: UUID().uuidString,
+            conversation: "conversation", hostPid: getpid()),
+            workspace: workspace.id, document: workspace.liveDocumentID) { _ in LiveResult(status: "error") }
+        defer { workspace.collaboration = nil }
+
+        let token = model.issueReference(reference)
+        let empty = try await workspace.reviewDraftPage(["documentKey": token])
+        #expect(empty["available"] as? Bool == true && empty["version"] as? Int == 0)
+        let draft: [String: Any] = ["comments": [], "overall": "Send this later."]
+        let stored = await workspace.reviewDraftSet(["documentKey": token, "expectedVersion": 0, "draft": draft])
+        #expect(stored["status"] as? String == "stored" && stored["version"] as? Int == 1)
+        // The page finishes the save after the workspace moved on to another document; the host
+        // model still resolves the issued reference.
+        workspace.reading = nil
+        let again = try await workspace.reviewDraftPage(["documentKey": token])
+        #expect(again["available"] as? Bool == true && again["version"] as? Int == 1)
+        #expect((again["draft"] as? [String: Any])?["overall"] as? String == "Send this later.")
+        await model.close()
+    }
+}
 
 struct ReviewDraftStoreTests {
     private let scope = ReviewScope(conversation: "launcher", document: "store/document")

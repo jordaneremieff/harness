@@ -28,7 +28,7 @@ import Testing
         ] {
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: bad) }
         }
-        for version in [4, 6] {
+        for version in [5, 7] {
             #expect(throws: ReaderBridgeError.version) {
                 try ReaderBridgeCodec.decode(body: ["v": version, "type": "ready"])
             }

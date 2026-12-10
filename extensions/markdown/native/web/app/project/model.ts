@@ -41,6 +41,7 @@
 		};
 		if (entry.size !== undefined) node.size = entry.size;
 		if (entry.status !== undefined) node.status = entry.status;
+		if (entry.lazy) node.lazy = true;
 		const index = attach(tree, node);
 		map.set(entry.path, index);
 		return index;

@@ -241,7 +241,11 @@ final class ProjectSurface: NSView {
             return await sendReview(message)
         case "projectTree":
             guard let repository else { throw Refusal("No project is open.") }
-            let tree = try await Task.detached { try repository.tree() }.value
+            let folder = message["path"] as? String
+            let tree = try await Task.detached {
+                if let folder { return try repository.children(of: folder) }
+                return try repository.tree()
+            }.value
             return ["entries": tree.entries.map(\.json), "truncated": tree.truncated]
         case "projectFile":
             guard let repository, let path = message["path"] as? String else { throw Refusal("No project is open.") }

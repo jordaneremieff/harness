@@ -8,7 +8,7 @@ function bridge() {
 	return scripts(["app/host/native.ts"]).reader as ReaderNamespace;
 }
 const project = (fields: Record<string, unknown> = {}) => ({
-	v: 5,
+	v: 6,
 	type: "project",
 	subject: { root: "/srv/p", view: "files", path: "src/a.ts", line: 3 },
 	title: "p",
@@ -29,7 +29,7 @@ test("project and projectNavigate carry a checked subject", () => {
 		}),
 	);
 	b.native({
-		v: 5,
+		v: 6,
 		type: "projectNavigate",
 		subject: { root: "/srv/p", view: "changes", compare: { kind: "branch", base: "main", head: "x" } },
 	});
@@ -65,6 +65,7 @@ test("page requests for a project are closed shapes", () => {
 	const { bridge: b } = bridge();
 	const ok = [
 		{ type: "projectTree" },
+		{ type: "projectTree", path: "vendor/lib" },
 		{ type: "projectLog" },
 		{ type: "projectFile", path: "a/b.ts" },
 		{ type: "projectFile", path: "a/b.ts", side: ID },
@@ -85,9 +86,11 @@ test("page requests for a project are closed shapes", () => {
 		{ type: "command", name: "openFolder", args: {} },
 		{ type: "command", name: "openProject", args: { root: "/srv/q" } },
 	];
-	for (const fields of ok) b.page({ v: 5, id: "r1", ...fields });
+	for (const fields of ok) b.page({ v: 6, id: "r1", ...fields });
 	const bad = [
 		{ type: "projectTree", extra: 1 },
+		{ type: "projectTree", path: "../x" },
+		{ type: "projectTree", path: "/etc" },
 		{ type: "projectFile", path: "../x" },
 		{ type: "projectFile", path: "a", side: "-x" },
 		{ type: "projectCompare", compare: { kind: "all" } },
@@ -104,12 +107,12 @@ test("page requests for a project are closed shapes", () => {
 		{ type: "command", name: "openProject", args: { root: "relative" } },
 		{ type: "command", name: "openFolder", args: { root: "/x" } },
 	];
-	for (const fields of bad) assert.throws(() => b.page({ v: 5, id: "r1", ...fields }), JSON.stringify(fields));
+	for (const fields of bad) assert.throws(() => b.page({ v: 6, id: "r1", ...fields }), JSON.stringify(fields));
 });
 
 async function answer(type: string, fields: Record<string, unknown>, replyFields: Record<string, unknown>) {
 	const api = bridge(),
-		host = api.createNativeHost((m) => ({ v: 5, type: "reply", id: m.id, ok: true, ...replyFields }));
+		host = api.createNativeHost((m) => ({ v: 6, type: "reply", id: m.id, ok: true, ...replyFields }));
 	try {
 		return (await host.request(type, fields)) as Record<string, unknown>;
 	} finally {
@@ -244,8 +247,27 @@ test("malformed project replies reject the request", async () => {
 
 test("new files, unavailable objects and the way back to a project validate", async () => {
 	await answer("projectTree", {}, { entries: [{ path: "n", kind: "file", status: "new" }], truncated: false });
+	await answer(
+		"projectTree",
+		{},
+		{
+			entries: [
+				{ path: "build.log", kind: "file", status: "ignored", size: 4 },
+				{ path: "vendor", kind: "dir", status: "ignored", lazy: true },
+			],
+			truncated: false,
+		},
+	);
+	await answer(
+		"projectTree",
+		{ path: "vendor" },
+		{ entries: [{ path: "vendor/a.js", kind: "file", status: "ignored" }], truncated: false },
+	);
 	await assert.rejects(
 		answer("projectTree", {}, { entries: [{ path: "n", kind: "file", status: "old" }], truncated: false }),
+	);
+	await assert.rejects(
+		answer("projectTree", {}, { entries: [{ path: "v", kind: "dir", lazy: false }], truncated: false }),
 	);
 	await answer(
 		"projectFile",
@@ -258,10 +280,10 @@ test("new files, unavailable objects and the way back to a project validate", as
 		{ rows: [], hunks: [], language: "", oldDigest: "", newDigest: DIGEST, state: "unavailable" },
 	);
 	const { bridge: b } = bridge();
-	b.page({ v: 5, id: "r1", type: "command", name: "back", args: {} });
-	assert.throws(() => b.page({ v: 5, id: "r1", type: "command", name: "back", args: { to: "x" } }));
+	b.page({ v: 6, id: "r1", type: "command", name: "back", args: {} });
+	assert.throws(() => b.page({ v: 6, id: "r1", type: "command", name: "back", args: { to: "x" } }));
 	const metadata = (back: unknown) => ({
-		v: 5,
+		v: 6,
 		type: "documentMetadata",
 		presentation: "p",
 		previousDocumentKey: "k",
@@ -338,7 +360,7 @@ test("a project names the key of its review", () => {
 test("a batch of comments on code is one prompt with checked lines and no generation", () => {
 	const { bridge: b } = bridge();
 	const batch = (fields: Record<string, unknown> = {}) => ({
-		v: 5,
+		v: 6,
 		type: "prompt",
 		id: "p",
 		requestId: "r",
@@ -375,14 +397,14 @@ test("a batch of comments on code is one prompt with checked lines and no genera
 test("the review sheet and draft of a project carry comments on code", () => {
 	const { bridge: b } = bridge();
 	assert.equal(
-		b.page({ v: 5, type: "query", id: "q", kind: "reviewComments", documentKey: KEY }).kind,
+		b.page({ v: 6, type: "query", id: "q", kind: "reviewComments", documentKey: KEY }).kind,
 		"reviewComments",
 	);
-	assert.equal(b.page({ v: 5, type: "query", id: "q", kind: "reviewDraft", documentKey: KEY }).kind, "reviewDraft");
+	assert.equal(b.page({ v: 6, type: "query", id: "q", kind: "reviewDraft", documentKey: KEY }).kind, "reviewDraft");
 	const state = { documentKey: KEY, commentId: "t:1", commentState: "closed", expectedVersion: 2 };
-	assert.equal(b.page({ v: 5, type: "command", name: "setReviewComment", args: state }).name, "setReviewComment");
+	assert.equal(b.page({ v: 6, type: "command", name: "setReviewComment", args: state }).name, "setReviewComment");
 	const draft = (comment: Record<string, unknown>) => ({
-		v: 5,
+		v: 6,
 		type: "command",
 		id: "d",
 		name: "setReviewDraft",
@@ -408,7 +430,7 @@ test("the review sheet and draft of a project carry comments on code", () => {
 	});
 	const sheet = (comment: unknown) =>
 		b.reply(
-			{ v: 5, type: "reply", id: "q", ok: true, available: true, revision: 1, comments: [comment] },
+			{ v: 6, type: "reply", id: "q", ok: true, available: true, revision: 1, comments: [comment] },
 			"q",
 			"query",
 			{

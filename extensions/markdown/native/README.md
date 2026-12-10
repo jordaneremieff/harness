@@ -10,7 +10,7 @@ See the [Markdown extension](../README.md) for document types, tools and setting
 ## Bridge and exact source
 
 The page calls one reply-capable script handler, `reader`. Native calls `reader.receive`
-in the page content world. JSON envelopes use `{v: 5, type, id?, ...}`. Unknown types and
+in the page content world. JSON envelopes use `{v: 6, type, id?, ...}`. Unknown types and
 oversized messages are refused. Each half also refuses an envelope of another version,
 because the page and the executable then come from different installs. The page shows
 one sentence in place of the reader: "The reader was updated. Close this pane, or quit
@@ -142,7 +142,9 @@ when one thread for that document is admitted or active.
 
 ### Review comment state
 
-A pending batch recovery file stores no request token, submitted review or reply.
+A pending batch recovery file stores no request token, submitted review or reply. A
+pending batch on a stored document or a local file stays bound to the reference the page
+was issued, so a save that the page finishes after a navigation reaches that document.
 Clearing the batch retains its version marker, not its text. Delivered comments live
 separately in `Reviews/`, keyed by stable conversation and document across panes and
 revisions. A local file uses its canonical reference; a scratchpad or private copy uses
@@ -415,7 +417,14 @@ Enter opens, and typing fills the filter above the tree. The filter takes path f
 any order and shows its matches with their folders open; clearing it restores the folders as
 they were. In Files, folders start closed; in a window too narrow for the panel beside the
 content, entering Files with no file open shows the panel over the content, since the tree
-is all there is to show. In Changes, the tree holds the changed files: folders start open,
+is all there is to show. Files lists every entry under the root: tracked ones, untracked
+ones marked `new`, and gitignored ones dimmed. An ignored folder that git reports whole is
+listed with its entries when it holds at most `ProjectLimits.eagerIgnoredEntries` of them and
+the listing's shared budget for such folders allows it; a larger one lists its direct
+entries when it first opens (`projectTree` with `path`), each subfolder again on opening.
+When a listing passes its entry bound, tracked and new entries stay and ignored ones fill the
+rest. A Markdown file that Files opens in a pane's reader follows the file on disk, so a change
+reloads it in place, as a stored document follows its latest revision. In Changes, the tree holds the changed files: folders start open,
 and a chain of folders with one child folder is one row (`a/b/c`). A file row has its status
 (A, M, D, R or T), its whole name, the added and removed counts in columns as wide as the
 widest text of the rows shown, and the Reviewed mark (Space toggles it); a renamed file sits
@@ -468,8 +477,11 @@ core.fsmonitor=false -c core.untrackedCache=false -C <root>`, in an environment 
 --end-of-options <name>^{commit}`, `--verify --quiet HEAD`), `merge-base`, `log -n <=50
 --no-show-signature`, `diff-files`, `diff-index [--cached]` and `diff-tree` (each `-z
 --name-status --no-renames`), `ls-files -z -o --exclude-standard`, `ls-files -z -s`,
-`ls-tree -r -z --full-tree` and `cat-file --batch`. `ls-files -o` lists untracked files that
-are not ignored, for Uncommitted and for the Files tree, which marks them new. A typed revision must match
+`ls-files -z -o -i --exclude-standard --directory`, `ls-tree -r -z --full-tree` and
+`cat-file --batch`. `ls-files -o` lists untracked files that are not ignored, for Uncommitted
+and for the Files tree, which marks them new; `ls-files -o -i --directory` lists ignored files
+and ignored folders, which the Files tree lists as ignored. The entries of an ignored folder
+come from a walk of the folder that never follows a link and never leaves the root. A typed revision must match
 `[A-Za-z0-9._/@^~{}-]{1,200}` and not start with `-`; it is resolved once to a full id, and
 every later call takes only full ids. The listings use git's stat data: for a racily clean
 entry git may read the file and run a clean filter that the person's own configuration

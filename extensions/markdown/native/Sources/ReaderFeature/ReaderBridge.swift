@@ -193,7 +193,7 @@ public struct ReaderBridgeMessage {
 public enum ReaderBridgeCodec {
     /// The version of every envelope between the page and the native shell. Each half refuses
     /// every other version.
-    public static let envelopeVersion = 5
+    public static let envelopeVersion = 6
     public static let messageLimit = 256 * 1024
     public static let sourceLimit = 2 * 1024 * 1024
     public static let renderedLimit = 16 * 1024 * 1024
@@ -351,7 +351,10 @@ public enum ReaderBridgeCodec {
             guard ProjectCompare(json: fields["compare"]) != nil else { throw ReaderBridgeError.invalid("compare") }
         }
         switch type {
-        case .projectTree, .projectLog:
+        case .projectTree:
+            try BridgeField.keys(fields, allowed: ["path"])
+            try path("path", optional: true)
+        case .projectLog:
             try BridgeField.keys(fields, allowed: [])
         case .projectFile:
             try BridgeField.keys(fields, allowed: ["path", "side"])

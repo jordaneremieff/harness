@@ -210,7 +210,7 @@
 	}
 	// The version of the envelope that the page and the native shell both speak. Each half refuses
 	// every other version, so a page and an executable from different installs never mix.
-	const ENVELOPE = 5;
+	const ENVELOPE = 6;
 	// An envelope of another version: the page and the native shell came from different installs.
 	function otherVersion(value: unknown) {
 		const v = value && typeof value === "object" ? (value as Fields).v : undefined;
@@ -913,7 +913,10 @@
 	});
 	const projectCompareRequest = (m: Fields) => projectCompare(m.compare);
 	Object.assign(pageValidators, {
-		projectTree: (m: Fields) => keys(m, ["v", "type", "id"]),
+		projectTree(m: Fields) {
+			keys(m, ["v", "type", "id", "path"]);
+			ensure(optional(m.path, relativePath));
+		},
 		projectLog: (m: Fields) => keys(m, ["v", "type", "id"]),
 		projectFile(m: Fields) {
 			keys(m, ["v", "type", "id", "path", "side"]);
@@ -972,8 +975,7 @@
 		for (const item of m.entries) {
 			const e = object(item);
 			ensure(relativePath(e.path) && one(e.kind, ["file", "dir", "link"]) && optional(e.size, integer));
-			// A file that git does not track and does not ignore.
-			ensure(optional(e.status, (v) => v === "new"));
+			ensure(optional(e.status, (v) => one(v, ["new", "ignored"])) && optional(e.lazy, (v) => v === true));
 		}
 	}
 	function fileReply(m: Fields, fields: Fields) {

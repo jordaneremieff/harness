@@ -141,4 +141,65 @@ private struct ObservedStore {
         #expect(model.phase == .ready)
         await model.close()
     }
+
+    @Test func aFollowedLocalFileReloadsAfterADiskChange() async throws {
+        let directory = try ReadingStateIntake.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("notes.md")
+        try Data("# Notes\n\nText.\n".utf8).write(to: file)
+        let model = model(.file(path: FileAccess.canonicalPath(file.path)))
+        let window = window(model)
+        defer { window.close() }
+        await model.open(origin: nil)
+        model.followsLatest = true
+        let first = model.snapshot?.digest
+        try Data("# Notes\n\nChanged on disk.\n".utf8).write(to: file, options: .atomic)
+        #expect(await wait { model.snapshot?.digest != first && (model.snapshot?.source ?? "").contains("Changed on disk.") })
+        #expect(model.update == nil && model.phase == .ready && model.failure == nil)
+        await model.close()
+    }
+
+    @Test func aFollowedLocalFileWaitsWhileTheReaderInteracts() async throws {
+        let directory = try ReadingStateIntake.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("notes.md")
+        try Data("# Notes\n\nText.\n".utf8).write(to: file)
+        let model = model(.file(path: FileAccess.canonicalPath(file.path)))
+        let window = window(model)
+        defer { window.close() }
+        await model.open(origin: nil)
+        model.followsLatest = true
+        let first = model.snapshot?.digest
+        model.findVisible = true
+        try Data("# Notes\n\nChanged on disk.\n".utf8).write(to: file, options: .atomic)
+        #expect(await wait { model.update == .fileChanged })
+        #expect(model.snapshot?.digest == first)
+        model.findVisible = false
+        await model.checkForUpdate()
+        #expect(await wait { model.snapshot?.digest != first })
+        await model.close()
+    }
+
+    @Test func aFailedAutomaticLoadStopsFollowingThatDigestOnly() async throws {
+        let directory = try ReadingStateIntake.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("notes.md")
+        try Data("# Notes\n\nText.\n".utf8).write(to: file)
+        let model = model(.file(path: FileAccess.canonicalPath(file.path)))
+        let window = window(model)
+        defer { window.close() }
+        await model.open(origin: nil)
+        model.followsLatest = true
+        let first = model.snapshot?.digest
+        // Bytes that are not UTF-8 change the file but cannot be shown.
+        try Data([0xFF, 0xFE, 0xFD]).write(to: file, options: .atomic)
+        #expect(await wait { model.failure != nil })
+        #expect(model.snapshot?.digest == first)
+        await model.checkForUpdate()
+        #expect(model.snapshot?.digest == first)
+        try Data("# Notes\n\nValid again.\n".utf8).write(to: file, options: .atomic)
+        #expect(await wait { model.snapshot?.digest != first && (model.snapshot?.source ?? "").contains("Valid again.") })
+        #expect(model.failure == nil)
+        await model.close()
+    }
 }

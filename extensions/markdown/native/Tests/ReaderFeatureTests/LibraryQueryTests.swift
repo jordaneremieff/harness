@@ -117,7 +117,7 @@ struct LibraryQueries {
         try store.publish(2, "# Report\n\nNew text.\n")
         let model = reader(ReadingStateStore(directory: nil))
         try await model.showSnapshot(DocumentLoader.load(store.reference))
-        let reply = try await model.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:5,type:'query',id:'stored-review',kind:'review',against:1});") as? [String: Any]
+        let reply = try await model.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:6,type:'query',id:'stored-review',kind:'review',against:1});") as? [String: Any]
         #expect(reply?["ok"] as? Bool == true)
         let summary = try #require(reply?["summary"] as? [String: Any])
         #expect(Set(summary.keys) == Set(["base", "target", "changedRegions", "addedLines", "removedLines", "assetChanges", "partial", "line"]))

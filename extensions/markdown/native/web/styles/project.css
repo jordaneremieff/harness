@@ -202,6 +202,8 @@
   .tree-row .name.changed { color: var(--changed-ink); }
   /* A file git does not track yet: a quiet word after its name. */
   .tree-row .tag-new { flex: none; font: 500 12px/20px var(--font); color: var(--path-dim); }
+  /* A file or folder that git ignores: listed, and dimmed. */
+  .tree-row[data-ignored] :is(.name, .tile) { opacity: .6; }
   /* The counts, the comment count and the Reviewed mark are one group at the right of the first
      line. Where they leave the name less than 8 characters, the group moves to a line of its own
      under the name, still at the right, so its columns stay aligned. Each column takes the width

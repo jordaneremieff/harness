@@ -30,6 +30,17 @@ import Testing
         #expect(throws: ReaderBridgeError.self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": "back", "args": ["to": "x"]])) }
     }
 
+    @Test func projectTreeTakesAnOptionalFolderPath() throws {
+        #expect(try ReaderBridgeCodec.decode(body: envelope("projectTree")).type == .projectTree)
+        #expect(try ReaderBridgeCodec.decode(body: envelope("projectTree", ["path": "vendor"])).type == .projectTree)
+        let refused: [[String: Any]] = [
+            envelope("projectTree", ["path": "../x"]),
+            envelope("projectTree", ["path": "/etc"]),
+            envelope("projectTree", ["path": "a", "extra": 1]),
+        ]
+        for message in refused { #expect(throws: ReaderBridgeError.self) { try ReaderBridgeCodec.decode(body: message) } }
+    }
+
     @Test func reviewedMarkTakesTheEmptyDigestOfAnAbsentSide() throws {
         let added = envelope("projectSetReviewed", ["compare": ["kind": "uncommitted"], "path": "new.ts",
             "oldDigest": "", "newDigest": "sha256:2", "reviewed": true])

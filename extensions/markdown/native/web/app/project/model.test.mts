@@ -67,6 +67,24 @@ test("a file git does not track keeps its new status in the tree", () => {
 	);
 });
 
+test("an ignored entry keeps its status, and a lazy ignored folder is marked", () => {
+	const marked = model.buildTree([
+		{ path: "build.log", kind: "file", status: "ignored" },
+		{ path: "vendor", kind: "dir", status: "ignored", lazy: true },
+		{ path: "cache", kind: "dir", status: "ignored" },
+		{ path: "cache/a.js", kind: "file", status: "ignored" },
+	]);
+	same(
+		marked.nodes.map((node) => [node.path, node.status ?? null, node.lazy ?? false]),
+		[
+			["build.log", "ignored", false],
+			["vendor", "ignored", true],
+			["cache", "ignored", false],
+			["cache/a.js", "ignored", false],
+		],
+	);
+});
+
 test("a listing cut at its limit still places a file under its folders", () => {
 	const cut = model.buildTree([{ path: "x/y/z.ts", kind: "file" }]);
 	same(

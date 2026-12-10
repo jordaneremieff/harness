@@ -8,6 +8,10 @@ public enum ProjectLimits {
     public static let listingBytes = 64 * 1024 * 1024
     /// Entries of the file tree, directories included.
     public static let treeEntries = 50_000
+    /// Ignored entries walked eagerly inside one collapsed ignored directory; larger ones load on demand.
+    public static let eagerIgnoredEntries = 200
+    /// Total ignored entries walked eagerly across all collapsed ignored directories in one listing.
+    public static let eagerIgnoredTotal = 2_000
     /// Bytes of one shown or compared file.
     public static let fileBytes = 2 * 1024 * 1024
     /// Leading bytes searched for a NUL byte to tell a binary file.
@@ -72,6 +76,7 @@ public enum GitRequest: Equatable, Sendable {
     case diffIndex(String)
     case diffTree(String, String)
     case untracked
+    case ignored
     case indexEntries
     case tree(String)
     case catFile
@@ -117,6 +122,7 @@ public enum GitRequest: Equatable, Sendable {
         case .diffIndex(let tree): tail = ["diff-index", "-z", "--name-status", "--no-renames", try id(tree)]
         case .diffTree(let a, let b): tail = ["diff-tree", "-z", "-r", "--name-status", "--no-renames", try id(a), try id(b)]
         case .untracked: tail = ["ls-files", "-z", "-o", "--exclude-standard"]
+        case .ignored: tail = ["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"]
         case .indexEntries: tail = ["ls-files", "-z", "-s"]
         case .tree(let tree): tail = ["ls-tree", "-r", "-z", "--full-tree", try id(tree)]
         case .catFile: tail = ["cat-file", "--batch"]

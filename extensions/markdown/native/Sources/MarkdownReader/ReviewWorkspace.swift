@@ -24,8 +24,7 @@ extension EditorWorkspace {
     /// A page can finish a queued draft save after navigation. Resolve its issued reference, never the currently selected title or revision.
     private func pendingReviewScope(key: String) -> ReviewScope? {
         guard UUID(uuidString: key) != nil, let conversation = collaboration?.conversation else { return nil }
-        guard let reference = webHostModel?.resolveReference(key) ?? reading?.resolveReference(key),
-              case .stored = reference else { return nil }
+        guard let reference = webHostModel?.resolveReference(key) ?? reading?.resolveReference(key) else { return nil }
         return ReviewScope(conversation: conversation, document: reference.key)
     }
 

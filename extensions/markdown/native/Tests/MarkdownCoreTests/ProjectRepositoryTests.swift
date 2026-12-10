@@ -296,24 +296,81 @@ private struct Fixture {
         #expect(diff.newDigest == "")
     }
 
-    @Test func treeListsNewFilesAndLeavesOutIgnored() throws {
+    @Test func treeListsNewAndIgnoredEntriesWithLazyIgnoredFolders() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
+        try fixture.write(".gitignore", "*.log\ncache/\nvendor/\n")
         try fixture.write("src/a.ts", "a\n")
         try fixture.commitAll("first")
         try fixture.write("src/b.ts", "b\n")
         try fixture.write("drafts/deep/c.md", "c\n")
         try fixture.write("build.log", "ignored\n")
-        try fixture.write(".git/info/exclude", "*.log\n")
+        try fixture.write("cache/one.js", "1\n")
+        for index in 0..<(ProjectLimits.eagerIgnoredEntries + 1) { try fixture.write("vendor/dep\(index).js", "d\n") }
         try FileManager.default.createSymbolicLink(atPath: fixture.root + "/link", withDestinationPath: "/srv/elsewhere")
-        let tree = try ProjectRepository.open(fixture.root, runner: fixture.runner).tree()
+        let repository = try ProjectRepository.open(fixture.root, runner: fixture.runner)
+        let tree = try repository.tree()
         let byPath = Dictionary(uniqueKeysWithValues: tree.entries.map { ($0.path, $0) })
-        #expect(tree.entries.map(\.path) == ["drafts", "drafts/deep", "drafts/deep/c.md", "link", "src", "src/a.ts", "src/b.ts"])
-        #expect(byPath["src"]?.new == false && byPath["src/a.ts"]?.new == false)
-        #expect(byPath["src/b.ts"]?.new == true && byPath["drafts"]?.new == true && byPath["drafts/deep/c.md"]?.new == true)
-        #expect(byPath["link"]?.kind == .link && byPath["link"]?.new == true)
+        #expect(tree.entries.map(\.path) == [".gitignore", "build.log", "cache", "cache/one.js",
+            "drafts", "drafts/deep", "drafts/deep/c.md", "link", "src", "src/a.ts", "src/b.ts", "vendor"])
+        #expect(tree.truncated == false)
+        #expect(byPath["src"]?.status == nil && byPath["src/a.ts"]?.status == nil && byPath["src/b.ts"]?.status == .new)
+        #expect(byPath["drafts"]?.status == .new && byPath["drafts/deep/c.md"]?.status == .new)
+        #expect(byPath["link"]?.kind == .link && byPath["link"]?.status == .new)
+        #expect(byPath["build.log"]?.status == .ignored && byPath["cache/one.js"]?.status == .ignored)
+        #expect(byPath["cache"]?.status == .ignored && byPath["cache"]?.json["lazy"] == nil)
+        #expect(byPath["vendor"]?.status == .ignored && byPath["vendor"]?.json["lazy"] as? Bool == true)
         #expect(byPath["src/b.ts"]?.json["status"] as? String == "new")
         #expect(byPath["src/a.ts"]?.json["status"] == nil)
+
+        // A lazy ignored folder loads its direct children on demand; every one is ignored and
+        // a subdirectory is lazy again. The reader never follows a link out of the root.
+        let children = try repository.children(of: "vendor")
+        #expect(children.truncated == false && children.entries.count == ProjectLimits.eagerIgnoredEntries + 1)
+        #expect(children.entries.first?.path == "vendor/dep0.js" && children.entries.allSatisfy { $0.status == .ignored && $0.lazy == false })
+        #expect(throws: ProjectError.self) { try repository.children(of: "../x") }
+        #expect(throws: ProjectError.self) { try repository.children(of: "link") }
+        #expect(try repository.children(of: "src").entries.map(\.path) == ["src/a.ts", "src/b.ts"])
+    }
+
+    @Test func aLazyWalkGivesBackItsBudgetSoALaterSmallIgnoredFolderStaysEager() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.write(".gitignore", (0..<10).map { "big-\($0)/\n" }.joined() + "tiny/\n")
+        try fixture.write("root.txt", "tracked\n")
+        try fixture.commitAll("first")
+        // Each big folder passes the per-folder bound, so its walk fails and it turns lazy; the
+        // shared budget must come back whole from every failed walk, whatever the order.
+        for folder in 0..<10 {
+            for index in 0..<(ProjectLimits.eagerIgnoredEntries + 1) { try fixture.write("big-\(folder)/dep\(index).js", "x\n") }
+        }
+        try fixture.write("tiny/one.js", "x\n")
+        let tree = try ProjectRepository.open(fixture.root, runner: fixture.runner).tree()
+        let byPath = Dictionary(uniqueKeysWithValues: tree.entries.map { ($0.path, $0) })
+        #expect((0..<10).allSatisfy { byPath["big-\($0)"]?.json["lazy"] as? Bool == true })
+        #expect(byPath["tiny"]?.status == .ignored && byPath["tiny"]?.json["lazy"] == nil)
+        #expect(byPath["tiny/one.js"]?.status == .ignored)
+    }
+
+    @Test func aTreeCutAtItsBoundKeepsTrackedEntriesOverIgnoredOnesThatSortEarlier() {
+        let entries = [
+            ProjectTreeEntry(path: "a", kind: .dir, status: .ignored, lazy: true),
+            ProjectTreeEntry(path: "a/g1.js", kind: .file, status: .ignored),
+            ProjectTreeEntry(path: "a/g2.js", kind: .file, status: .ignored),
+            ProjectTreeEntry(path: "z", kind: .dir),
+            ProjectTreeEntry(path: "z/kept0.ts", kind: .file),
+            ProjectTreeEntry(path: "z/kept1.ts", kind: .file),
+            ProjectTreeEntry(path: "z/kept2.ts", kind: .file),
+        ]
+        let capped = ProjectRepository.capped(entries, limit: 5)
+        #expect(capped.map(\.path) == ["a", "z", "z/kept0.ts", "z/kept1.ts", "z/kept2.ts"])
+        #expect(capped.last?.status == nil && capped.first?.status == .ignored)
+        // With no ignored entries, the cut keeps the first entries of the tree order as before.
+        let plain = ["b", "b/x", "c", "d"].map { ProjectTreeEntry(path: $0, kind: $0.contains("/") ? .file : .dir) }
+        #expect(ProjectRepository.capped(plain, limit: 2).map(\.path) == ["b", "b/x"])
+        // A listing of more tracked entries than the bound cuts the tracked entries themselves.
+        let many = (0..<4).map { ProjectTreeEntry(path: "k\($0).ts", kind: .file) }
+        #expect(ProjectRepository.capped(many + entries.prefix(2), limit: 3).map(\.path) == ["k0.ts", "k1.ts", "k2.ts"])
     }
 
     @Test func worktreeReadsNeverLeaveTheRoot() throws {
