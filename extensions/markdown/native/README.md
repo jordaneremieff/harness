@@ -238,6 +238,7 @@ MarkdownReader --verify [--out report.json] [--only <check name>] [--images <dir
 MarkdownReader --source-check [--out report.json] [--images <directory>]
 MarkdownReader --project-check [--out report.json] [--images <directory>]
 MarkdownReader --project-check --launch-file <cases.json> [--out report.json]
+MarkdownReader --library-check [--out report.json] [--images <directory>]
 MarkdownReader --export-image --out page.png [--width 900] [--max-height 6000] [--appearance light|dark]
                [--dark-theme frappe|macchiato|mocha] [--review previous|n]
                [--click <selector>] [--answer <answer.md>] <file.md | open request>
@@ -305,6 +306,15 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
   at the top of the view at 300% and within one line of its place after the return.
   `--project-check` adds an untracked file with a long name and probes its place line in
   Changes and Files.
+- `--library-check` builds a scratch store in a private temporary folder and drives the
+  Library page and a document opened from it with real key and mouse events: the Inbox,
+  Keep with Command-K, a bulk Keep, Move to Trash and Restore from the head and with
+  Command-Delete, a text search, Open, the document's Keep toggle and Back. For each
+  standing change it reads the document's `standing.json` and `document.json` from disk
+  before and after: `document.json` stays byte for byte the same and `standing.json`
+  holds exactly the new standing. `--images <directory>` saves PNGs at 820 and 420 px,
+  light and dark. Changing standing needs the bundled store writer, so run it from an
+  installed bundle.
 - `--project-check --launch-file` checks the launch contract end to end. The file is
   `{"cases": [{"name", "argv", "expect": {"view", "path"?, "compareKind"?, "placeState"?}}]}`,
   where `argv` is the whole argument list after the binary path, as a caller builds it.

@@ -63,6 +63,9 @@ enum LaunchMode {
     /// each `--project` argument list that the file names, as startup does, and reports what the
     /// page shows.
     case projectCheck(output: String?, images: String?, launchFile: String?)
+    /// Runs the Library journey on a scratch store with real events and writes one JSON report,
+    /// with PNG captures in `images`.
+    case libraryCheck(output: String?, images: String?)
     /// Opens one stored document offscreen as a live pane does, with the `--live` connection, and
     /// sends `text` from the Ask card with real key events. It reports what the card shows until the
     /// conversation answers or `seconds` pass.
@@ -169,10 +172,15 @@ enum LaunchMode {
                 return .usage("--project-check [--out report.json] [--images <directory>] [--launch-file <cases.json>]")
             }
             return .projectCheck(output: options["out"], images: options["images"], launchFile: options["launch-file"])
+        case "--library-check":
+            guard Set(options.keys).isSubset(of: ["out", "images"]), positional.isEmpty else {
+                return .usage("--library-check [--out report.json] [--images <directory>]")
+            }
+            return .libraryCheck(output: options["out"], images: options["images"])
         default:
             // An unknown option is an error, so that a caller that expects a newer mode never
             // starts an older mode in its place.
-            return .usage("unknown option \(first); options: --pane, --editor, --project, --library, --export-image, --verify, --source-check, --project-check, --ask-check, --code-ask-check")
+            return .usage("unknown option \(first); options: --pane, --editor, --project, --library, --export-image, --verify, --source-check, --project-check, --library-check, --ask-check, --code-ask-check")
         }
     }
 }
