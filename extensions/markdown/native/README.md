@@ -10,7 +10,7 @@ See the [Markdown extension](../README.md) for document types, tools and setting
 ## Bridge and exact source
 
 The page calls one reply-capable script handler, `reader`. Native calls `reader.receive`
-in the page content world. JSON envelopes use `{v: 6, type, id?, ...}`. Unknown types and
+in the page content world. JSON envelopes use `{v: 7, type, id?, ...}`. Unknown types and
 oversized messages are refused. Each half also refuses an envelope of another version,
 because the page and the executable then come from different installs. The page shows
 one sentence in place of the reader: "The reader was updated. Close this pane, or quit
@@ -51,8 +51,8 @@ The reader has one page zoom for the whole process. View > Bigger Text (Command-
 Smaller Text (Command--) and Default Text Size (Command-0) step it through fixed levels
 from 50% to 300%, and the zoom row in the page's **Aa** popover (minus, the level as a
 percentage that returns to 100% when clicked, plus) steps the same zoom. Every reader
-page in the process (documents in Read and Source, the editor, the project page and the
-Library) shows the same level as WebKit's page zoom, so everything scales together and the
+page in the process (documents in Read and Source, the editor, and the project page)
+shows the same level as WebKit's page zoom, so everything scales together and the
 width rules see a narrower page and reflow it. A page opened later takes the current
 level. The level is kept in the app's defaults across launches; check modes use a scratch
 suite that they empty at start. Image Actual Size and Zoom to Fit are a separate image
@@ -98,10 +98,14 @@ A linked image keeps its link behaviour. Image insertion prepares edits without 
 them; the page commits them as a person edit. Rendered Markdown code blocks and Ask
 replies use detached cmark rendering: no folder, assets or targetable fragment links.
 
-The private one-use live configuration uses `version: 1` and `live: 4`. Native consumes
-it and confirms startup with the host before it opens the document. A pane joins the
+The private one-use live configuration uses `version: 1` and `live: 5`. Native consumes
+it and confirms startup with the host before it opens the pane. A pane joins the
 connected inventory only after it confirms its first rendered view. The workspace and
-live document UUID identify the buffer, not a stored document.
+active tab's live document UUID identify the active handle (`<workspace>:<document>`).
+Each pane hosts one `PaneContainer` that keeps both `web/index.html` (document tabs and the
+empty state) and `web/project.html` (code and comparison tabs) alive and mirrors `pane`,
+`explorer`, `standing`, and presentation settings (`explorerWidth`, `explorerOpen`) across
+both pages.
 
 ### Ask transport
 
@@ -249,8 +253,11 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
 ```
 
 - `--verify --only <name>` runs one check after the page load, to repeat a diagnosis.
-- `--verify` checks content isolation, Find, code copy, locks, edits and recovery on the
-  production page offscreen. It emits a JSON report.
+- `--verify [--only <name>]` checks content isolation, Find, code copy, locks, edits,
+  recovery, tab lifecycle (`⌘W`, `⌃Tab`, `⇧⌘]`, `⌘1`, click, middle-click, All tabs menu,
+  preview replacement and promotion, empty state), live navigation and writing-lock refusal,
+  cross-page Explorer mirroring, and overflow across Explorer sections and 30 tabs on the
+  production pages offscreen. It emits a JSON report.
 - `--source-check` drives Read and Source with real key and mouse events in an offscreen
   panel: no click edit in Read, position across switches, typing with mixed line endings,
   no destination write without Save, Save, an agent edit beside a held passage, an outside
@@ -259,19 +266,22 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
   only to a private pasteboard. `--images <directory>` saves a PNG at each step. Saving a
   stored document needs the bundled writer, so run it from an installed bundle.
 - `--project-check` builds its own git repositories in a private temporary folder, with
-  `git init` and commits of its own, and drives the project page offscreen: every bridge
-  request, Files and Changes with real events, a Markdown file opened and Back, a commit
-  chosen in the comparison picker, the changed-file tree (folders, a chain of single folders,
-  sums, the filter, the next file through a closed folder, Refresh and names that wrap), unchanged lines in a
-  diff (Show 10 lines below and above with real clicks, the count, a short run, the file's
-  start and end, Show all and Collapse with the line that keeps its place, hunk steps, Refresh,
-  another file and back, Find in a hidden line, the same steps with wrapped lines, a diff
-  shorter than the view, two quick clicks during the first read, a copy across a gap row, Show
-  all on a file at the 20,000-line limit, Select All and copy of all its lines and the cost of
-  scrolling it in Changes and Files, and two Refreshes around a change of the file), a
-  file with CRLF line ends, the changed-file list of a 50,000-file checkout and the panel's
-  time to show 5,000 of them; the report records the seconds and milliseconds under
-  `measurements`. `--images <directory>` saves PNGs
+  `git init` and commits of its own, and drives Explorer > Files, Explorer > Changes, code
+  and comparison tabs, and Markdown file tabs offscreen: every bridge request, Files
+  (including tracked, untracked, dimmed gitignored entries, and lazy ignored folders) and
+  Changes with real events, a Markdown file opened in a tab, switched, and closed, launch
+  contract cases (`--pane --root --file`, `--pane --root --explorer library`, `--editor --root`,
+  `--project --root`), a commit chosen in the comparison picker, the changed-file tree
+  (folders, a chain of single folders, sums, the filter, the next file through a closed folder,
+  Refresh and names that wrap), unchanged lines in a diff (Show 10 lines below and above with
+  real clicks, the count, a short run, the file's start and end, Show all and Collapse with the
+  line that keeps its place, hunk steps, Refresh, another file and back, Find in a hidden line,
+  the same steps with wrapped lines, a diff shorter than the view, two quick clicks during the
+  first read, a copy across a gap row, Show all on a file at the 20,000-line limit, Select All
+  and copy of all its lines and the cost of scrolling it in Changes and Files, and two Refreshes
+  around a change of the file), a file with CRLF line ends, the changed-file list of a
+  50,000-file checkout and the panel's time to show 5,000 of them; the report records the
+  seconds and milliseconds under `measurements`. `--images <directory>` saves PNGs
   at 820 and 420 px, light and Frappé.
 - Each of `--verify`, `--source-check` and `--project-check` ends with one `overflow-grid`
   check. At every state the mode visits (each capture and named step; for `--verify`, each
@@ -308,24 +318,28 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
   at the top of the view at 300% and within one line of its place after the return.
   `--project-check` adds an untracked file with a long name and probes its place line in
   Changes and Files.
-- `--library-check` builds a scratch store in a private temporary folder and drives the
-  Library page and a document opened from it with real key and mouse events: the Inbox,
-  Keep with Command-K, a bulk Keep, Move to Trash and Restore from the head and with
-  Command-Delete, a text search, Open, the document's Keep toggle and Back. For each
-  standing change it reads the document's `standing.json` and `document.json` from disk
-  before and after: `document.json` stays byte for byte the same and `standing.json`
-  holds exactly the new standing. `--images <directory>` saves PNGs at 820 and 420 px,
-  light and dark. Changing standing needs the bundled store writer, so run it from an
-  installed bundle.
-- `--project-check --launch-file` checks the launch contract end to end. The file is
-  `{"cases": [{"name", "argv", "expect": {"view", "path"?, "compareKind"?, "placeState"?}}]}`,
-  where `argv` is the whole argument list after the binary path, as a caller builds it.
-  Each case goes through the parser that startup uses and opens offscreen as a project
-  pane does at startup, without a conversation; the report records what the page shows
-  for each case. A missing or invalid file is a usage error with exit status 2.
-  `node --test extensions/markdown/project-launch.test.mts` builds the cases with the
-  extension's own command and show code; with `PI_MARKDOWN_CHECK_APP` naming a built app, it
-  runs them through that app's `--launch-file` check.
+- `--library-check` builds a scratch store and repository in a private temporary folder and
+  drives Explorer > Library in a pane container with real key and mouse events: Inbox, Kept,
+  Drafts, Repository (`.pi/markdown/`, newest first, refusing Command-K and Command-Delete),
+  and Trash scopes, Keep with Command-K, bulk Keep, Move to Trash with Command-Delete and Undo,
+  Restore in Trash, text search, Escape clearing the filter, single-click preview in the
+  preview tab, Enter promoting to an ordinary tab, and the document bar's Keep toggle
+  updating Library counts and moving rows. For each standing change it reads the document's
+  `standing.json` and `document.json` from disk before and after: `document.json` stays byte
+  for byte the same and `standing.json` holds exactly the new standing. `--images <directory>`
+  saves PNGs at 820 and 420 px, light and dark. Changing standing needs the bundled store
+  writer, so run it from an installed bundle.
+- `--project-check --launch-file` checks the launch contract end to end for `--pane`,
+  `--editor`, and `--project` launches. The file is
+  `{"cases": [{"name", "argv", "expect": {"view", "path"?, "compareKind"?, "placeState"?, "explorerSection"?, "root"?}}]}`,
+  where `argv` is the whole argument list after the binary path, as a caller builds it, and
+  `view` is one of `files`, `changes`, `read`, or `empty`. Each case goes through the parser
+  that startup uses and opens offscreen in a pane container as startup does, without a
+  conversation; the report records what the page shows for each case. A missing or invalid file
+  is a usage error with exit status 2. `node --test extensions/markdown/project-launch.test.mts`
+  builds project cases with the extension's own command and show code; with
+  `PI_MARKDOWN_CHECK_APP` naming a built app, it runs them through that app's `--launch-file`
+  check.
 - `--export-image` captures a PNG of the page at 100% zoom. `--review`
   shows a stored revision comparison. `--click` opens a control by CSS selector before
   capture, such as `#b-view` or `#b-title`. `--answer` shows a Markdown file as the Ask
@@ -339,7 +353,7 @@ Offscreen checks do not activate the app or use the person's typing. They do not
 establish keyboard shortcut delivery in a live pane, input-method composition, VoiceOver,
 first click, focus return or visible typing latency.
 
-## Pane mode
+## Pane mode, tabs and Explorer
 
 See the [terminal pane convention](../../../docs/conventions/terminal-pane.md) for launch
 placement, [NativePane](../../../native-pane/README.md) for window placement, stacking
@@ -347,52 +361,75 @@ and focus, and [Reader in a terminal pane](../README.md#reader-in-a-terminal-pan
 keys, revision following and exit status. Top-level Escape returns focus to the terminal.
 
 ```text
-MarkdownReader --pane <open request path>
-MarkdownReader --pane --store <store root> [--revision <n> --digest <sha256:...>] <document ID>
+MarkdownReader --pane --root <absolute directory> [--store <store directory>] [--explorer files|library] [--origin <JSON>]
+               [<document ID> [--revision <n> --digest <sha256:...>] | --file <absolute path> | <open request.json>]
+MarkdownReader --editor --surface pane --store <absolute directory> --root <absolute directory>
+               --intent scratchpad|file|edit|copy [--origin <JSON>] [absolute input path]
 ```
 
-A pinned request displays its exact revision and digest. With direct arguments, supply
-both pin fields or neither. The reader verifies a pin before it changes the terminal.
-For a live connection, add `--live <absolute configuration path>` as offered by the host.
+Every pane requires `--root <absolute directory>` for its Explorer. `--pane` accepts at most
+one subject: a stored document (with optional `--revision` and `--digest` pin), `--file` for
+an existing regular Markdown file (which opens in Read and follows the file on disk), an open
+request JSON file, or no subject (opening with no tabs and the Explorer open on Files or, with
+`--explorer library`, Library). A pinned request displays its exact revision and digest. With
+direct arguments, supply both pin fields or neither. The reader verifies a pin before it
+changes the terminal. For a live connection, add `--live <absolute configuration path>` as
+offered by the host.
 
-## Library
+`build.json` records `pane: 2`, `editorOpen: 2`, `projectOpen: 1` and `paneProtocol: 5` (there
+is no separate `--library` mode or `library` manifest field).
 
-The Library is a place of its own page, `web/library.html`, over a pane's document: the
-documents of one store by standing (Inbox, Kept, Trash) and the reader's private Drafts.
-`build.json` records `library`, and the extension sends `--library` only when it is
-present. Shift-Command-L, the document's title menu, a `--library` launch and a pane
-whose last draft closes show it.
+**Tabs.** Both pages share the top tab row (`header.tabs`, role `tablist`) with an Explorer
+toggle (`#b-explorer`), tab buttons, an All tabs menu (`#b-all-tabs`) and a new scratchpad
+button (`#b-new-tab`). Each pane holds at most one preview tab (title in italic): a single
+click or arrow-key selection in Files or Library replaces the preview tab in place (Drafts
+rows select without previewing). Enter, double-click on the row or tab, typing an edit, a
+standing change from the document bar, a comment or question, or an agent navigation promotes
+it to an ordinary tab. Closing the last tab keeps the pane open and shows the empty state (`No
+open tabs` with the Explorer visible). Window and tab keys:
 
-```text
-MarkdownReader --library --store <store directory> [--origin <JSON>] [--live <configuration>]
-```
+- `⌘W`: Close Tab (leaving the empty state when none remain); `⌘Q`: Close Reader
+- `⌃Tab` / `⇧⌘]`: Show Next Tab; `⇧⌃Tab` / `⇧⌘[`: Show Previous Tab; `⌘1`–`⌘8`: Select Tab
+- `⌘N`: New Scratchpad tab; `⌘O`: Open… palette (ordinary tab)
+- `⌃⌘S`: Show or hide Explorer; `⇧⌘L`: Explorer > Library; `⇧⌘D`: Explorer > Library (Drafts)
+- `⌘K`: Keep or unkeep the active stored tab, or selected Library rows when Library has focus
+- `⌘⌫`: Move to Trash or Restore selected Library rows (Library list focus only)
+- `⌘[` / `⌘]`: Document History Back and Forward (no Back path to project or Library)
+
+## Library in Explorer
+
+The Library lives in Explorer > Library (`web/index.html` and `web/project.html` share
+`web/app/explorer/library.ts` over `LibraryService`; there is no separate `library.html` page
+or `--library` mode). It shows five scopes with counts: **Inbox**, **Kept**, **Drafts**
+(retained recovery drafts only; open drafts are tabs), **Repository** (`<main worktree
+root>/.pi/markdown/**/*.md`, newest first by modification time, read-only with no standing:
+⌘K and ⌘⌫ refuse with `"Repository documents are files. Move or delete them in the folder."`),
+and **Trash**.
 
 - A stored document's standing is `standing.json` beside its `document.json`; no file is
   the Inbox. The reader reads it and never writes it: Keep, Move to Trash and Restore go
   through the bundled store writer, and the reader reads each standing back from disk
   before it replies. A file that is too large, unreadable or not one of the two current
   shapes reads as the Inbox.
-- The page asks for a scope's rows (`query` `library`), searches source text
-  (`librarySearch`, newest first, at most 64 MiB of source per search, and says when it
-  stopped), and previews a document read-only (`libraryPreview`). Each row names its
-  kind, title, the last folder of the newest revision's working directory, its revision,
-  update time, the time this reader last opened it, and its standing.
-- Open shows the document in the pane. When the Library opened it with its place
-  (`openDocument` with `from`), the document's Back control and Command-[ return to that
-  scope, order and selection.
+- The Explorer queries rows (`query` `library`), searches source text (`librarySearch`, newest
+  first, at most 64 MiB of stored source per search, bounded to 500 rows for Drafts and
+  Repository), and mirrors selection, filter, sort and scope across both pages through
+  `ExplorerState`. Each stored row names its kind, title, the last folder of the newest
+  revision's working directory, its revision, update time, the time this reader last opened
+  it, and its standing.
 - A document page's `meta.standing` names the standing of a stored document and is null
-  for drafts and local files. When the standing changes, from a Keep toggle, the Library
-  or another process, the directory watcher wakes the reader, which sends `standing` to
-  the document page and to an open Library page.
-- The Open palette lists the Inbox and Kept by the time last read, and Drafts, from the
-  same query; it never lists the Trash.
+  for drafts and local files. When the standing changes, from a Keep toggle, Explorer > Library
+  or another process, the reader sends `standing` to both pages and Explorer > Library refreshes
+  its counts and rows.
+- The Open palette (`⌘O`) lists Inbox and Kept by the time last read, and Drafts, from the
+  same query; it never lists Trash.
 
-## Project
+## Project and unified Explorer
 
-A project pane shows a folder on disk, usually a git checkout: Files (the tree and
-one file as numbered source) and Changes (a comparison, its changed files and one file's
-difference). The page is `web/project.html`; `build.json` records `projectOpen`, and the
-extension offers project subjects only when it is present.
+A pane shares one Explorer (`aside.explorer#explorer`) across both pages with sections **Files**,
+**Changes**, **Library**, and (on document tabs) **Contents** (`#outline`), collapsing into a
+drawer below 680 px of page width (`@media (width < 680px)`). The project page (`web/project.html`)
+shows code tabs from Files and comparison tabs from Changes:
 
 ```text
 MarkdownReader --project --surface pane --store <store directory> [--origin <JSON>]
@@ -401,13 +438,13 @@ MarkdownReader --project --surface pane --store <store directory> [--origin <JSO
                [--live <configuration>]
 ```
 
-Without `--live` the pane has no conversation. With it, the pane connects as an editor
-pane does and reports a view of kind `project`; a navigation can name a project or a stored
-document, and the pane swaps between them. File > Open Folder… (Shift-Command-O) shows the
-chosen folder in the pane; the page's title menu offers the ten most recent roots, kept in
-`Projects/recent.json` in the reader's state directory.
+Without `--live` the pane has no conversation. With it, the pane connects and reports tabs in
+`view.tabs` and the Explorer root in `view.root`; agent `show` opens or activates tabs in the
+one agent pane (`newPane` does not exist). File > Open Folder… (Shift-Command-O) re-roots the
+pane's Explorer; the title menu offers the ten most recent roots, kept in `Projects/recent.json`
+in the reader's state directory.
 
-**The panel tree.** Files and Changes show their panel as one folder tree: folders before
+**The Explorer trees.** Files and Changes show their panels as folder trees: folders before
 files, each by name, an indent per level and a twisty on each folder. A name never elides:
 one too long for its line wraps onto more lines at any character, and its row grows, while
 the other cells of the row stay on its first line. Where the counts and the Reviewed mark
@@ -415,16 +452,13 @@ would leave a name less than 8 characters, they move to a line under the name, a
 Up and Down move, Right opens a folder or enters it, Left closes it or goes to its parent,
 Enter opens, and typing fills the filter above the tree. The filter takes path fragments in
 any order and shows its matches with their folders open; clearing it restores the folders as
-they were. In Files, folders start closed; in a window too narrow for the panel beside the
-content, entering Files with no file open shows the panel over the content, since the tree
-is all there is to show. Files lists every entry under the root: tracked ones, untracked
+they were. In Files, folders start closed and every entry under the root is listed: tracked ones, untracked
 ones marked `new`, and gitignored ones dimmed. An ignored folder that git reports whole is
 listed with its entries when it holds at most `ProjectLimits.eagerIgnoredEntries` of them and
-the listing's shared budget for such folders allows it; a larger one lists its direct
-entries when it first opens (`projectTree` with `path`), each subfolder again on opening.
+the listing's shared budget for such folders allows it; a larger one lists its direct entries
+when it first opens (`projectTree` with `path`), each subfolder again on opening.
 When a listing passes its entry bound, tracked and new entries stay and ignored ones fill the
-rest. A Markdown file that Files opens in a pane's reader follows the file on disk, so a change
-reloads it in place, as a stored document follows its latest revision. In Changes, the tree holds the changed files: folders start open,
+rest. Opening a Markdown file in Files opens a `.file` document tab that follows the file on disk. In Changes, the tree holds the changed files: folders start open,
 and a chain of folders with one child folder is one row (`a/b/c`). A file row has its status
 (A, M, D, R or T), its whole name, the added and removed counts in columns as wide as the
 widest text of the rows shown, and the Reviewed mark (Space toggles it); a renamed file sits
@@ -436,9 +470,8 @@ and the files a sum leaves out. Folders closed in a comparison stay closed for t
 across Refresh and a return to the comparison, even when they hold the shown file; a file
 that a refresh adds opens the folders above it. Option-Command-Down and Up move to the next
 and previous file in the tree's order, among the filter's matches, and open the folders
-above it; the row of the shown file stays selected and in view. The panel opens wide enough
-for a name of about 24 characters four folders deep to keep to one line; drag its edge to
-change the width, down to 240 px, and double-click the edge to restore it. A change of width
+above it; the row of the shown file stays selected and in view. Drag the Explorer edge (`#grip`) to
+change the width between 200 and 460 px, and double-click the edge to restore the default 280 px. A change of width
 keeps the row at the top of the tree in place.
 
 **Unchanged lines in a diff.** A diff shows each change with three unchanged lines around it.
@@ -473,7 +506,7 @@ runs the folder's content. Git runs as `/usr/bin/git` with a fixed argument list
 through a shell, and every call starts with `--no-pager --literal-pathspecs -c
 core.fsmonitor=false -c core.untrackedCache=false -C <root>`, in an environment of
 `GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat GIT_NO_LAZY_FETCH=1 LC_ALL=C`,
-`PATH=/usr/bin:/bin` and the person's `HOME`. The calls are `rev-parse` (`--show-toplevel`, `--verify
+`PATH=/usr/bin:/bin` and the person's `HOME`. The calls are `rev-parse` (`--show-toplevel`, `--path-format=absolute --git-common-dir`, `--verify
 --end-of-options <name>^{commit}`, `--verify --quiet HEAD`), `merge-base`, `log -n <=50
 --no-show-signature`, `diff-files`, `diff-index [--cached]` and `diff-tree` (each `-z
 --name-status --no-renames`), `ls-files -z -o --exclude-standard`, `ls-files -z -s`,
@@ -497,9 +530,8 @@ it and may try to fetch; the 5 s deadline then ends the call. An object that is 
 locally (`cat-file` reports it missing) shows as "Not available locally": the file and
 difference replies carry the state `unavailable` and an empty digest for that side.
 
-A Markdown file of the project opens in the same pane as a local-file document. Its bar
-then has a Back control (the document's `meta.back`, answered by the host command `back`),
-and ⌘[ and Escape in a pane also return to the project at that file.
+A Markdown file of the project opens in a `.file` document tab in the same pane and follows
+the file on disk.
 
 An exact rename is a removed path and an added path with equal blob ids; for a working-tree
 addition the reader computes the blob id of the bytes on disk. Sides that differ only in

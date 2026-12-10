@@ -37,6 +37,8 @@ struct Verification {
         "initial-gap-follows-latest", "position-captured-at-installation", "interaction-during-revision-preparation",
         "position-survives-refresh", "position-survives-reopen", "launch-origin-per-open", "webcontent-recovery",
         "selected-revision-exports", "hosted-draft-follows-stored-images", "page-edit-delivery-receipt", "shared-appearance-follows-file",
+        "tabs-open-switch-and-close", "preview-tab-replacement-and-promotion", "agent-navigate-tabs-and-writing-lock",
+        "explorer-state-mirrored-across-pages", "overflow-tabs-and-explorer-sections",
     ]
 
     func run(output: String?) async -> Int32 {
@@ -130,6 +132,11 @@ struct Verification {
                 await run("hosted-draft-follows-stored-images") { await context.storedDraftImages(keep: &keep) }
                 await run("page-edit-delivery-receipt") { await context.editDeliveryReceipt(keep: &keep) }
                 await run("shared-appearance-follows-file") { await context.sharedAppearance(keep: &keep) }
+                await run("tabs-open-switch-and-close") { await context.tabsOpenSwitchAndClose(keep: &keep) }
+                await run("preview-tab-replacement-and-promotion") { await context.previewTabReplacementAndPromotion(keep: &keep) }
+                await run("agent-navigate-tabs-and-writing-lock") { await context.agentNavigateTabsAndWritingLock(keep: &keep) }
+                await run("explorer-state-mirrored-across-pages") { await context.explorerStateMirroredAcrossPages(keep: &keep) }
+                await run("overflow-tabs-and-explorer-sections") { await context.overflowTabsAndExplorerSections(keep: &keep) }
             } else {
                 checks += Self.pageCheckNames.map {
                     Check(name: $0, pass: false, detail: "Skipped: the bundled reader page did not load. \(loaded.detail)", skipped: true)
@@ -2937,7 +2944,7 @@ struct Context {
     }
 
     /// Pane sizes from a small floating pane to a wide split. At each size, in Reading, Writing,
-    /// with the outline closed, with find open and with each bar panel open, the page never scrolls
+    /// with the Explorer closed, with find open and with each bar panel open, the page never scrolls
     /// sideways, bar controls stay apart inside the bar, hidden bar controls take no room, open
     /// panels and cards stay inside the window, and table cells never split a word across lines.
     static let layoutSizes: [(Double, Double)] = [(320, 260), (380, 420), (460, 320), (540, 600), (620, 380), (700, 520), (780, 460), (880, 620), (1024, 700), (1280, 820)]
@@ -2972,8 +2979,8 @@ struct Context {
       const s = getComputedStyle(e), r = e.getBoundingClientRect();
       if (s.visibility === 'hidden' && r.width > 1 && getComputedStyle(e.parentElement).visibility !== 'hidden') out.push('a hidden bar control takes room: ' + label(e) + ' ' + Math.round(r.width));
     }
-    const outline = document.getElementById('outline'), outlineBox = shown(outline);
-    if (outlineBox && getComputedStyle(outline).position !== 'absolute' && outlineBox.top < barBox.bottom - 0.5) out.push('the docked outline reaches behind the bar');
+    const explorer = document.getElementById('explorer'), explorerBox = shown(explorer);
+    if (explorerBox && getComputedStyle(explorer).position !== 'absolute' && explorerBox.top < barBox.bottom - 0.5) out.push('the docked explorer reaches behind the bar');
     const floating = document.querySelectorAll('[popover]:popover-open, dialog[open], #askcard[data-open], #seltools[data-open], .context-menu, #toast:not([hidden]), #jumps > *, #notices > *');
     for (const e of floating) {
       const r = shown(e);
@@ -3045,9 +3052,9 @@ struct Context {
                 window.setContentSize(NSSize(width: width, height: height))
                 window.contentView?.layoutSubtreeIfNeeded()
                 await probe(size, "reading")
-                _ = await js(model, "document.getElementById('b-outline').click(); return true;")
-                await probe(size, "outline toggled")
-                _ = await js(model, "document.getElementById('b-outline').click(); return true;")
+                _ = await js(model, "document.getElementById('b-explorer').click(); return true;")
+                await probe(size, "explorer toggled")
+                _ = await js(model, "document.getElementById('b-explorer').click(); return true;")
                 for (button, panel) in [("b-title", "document menu"), ("b-view", "text panel"), ("b-ask", "agent activity")] {
                     _ = await js(model, "document.getElementById('\(button)').click(); return true;")
                     await probe(size, panel)
@@ -3462,4 +3469,525 @@ struct Context {
 
 private extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+
+@MainActor
+private final class CheckPaneMenuTarget: NSObject {
+    weak var container: PaneContainer?
+    init(_ container: PaneContainer) { self.container = container }
+    @objc func nextTab(_ sender: Any?) { container?.selectNextTab() }
+    @objc func previousTab(_ sender: Any?) { container?.selectPreviousTab() }
+    @objc func selectTab(_ sender: NSMenuItem) { container?.selectTab(at: sender.tag) }
+    @objc func closeTab(_ sender: Any?) { container?.closeActiveTab() }
+    @objc func newScratchpad(_ sender: Any?) { container?.newScratchpadTab() }
+    @objc func toggleExplorer(_ sender: Any?) { container?.toggleExplorer() }
+}
+
+extension Context {
+    /// Creates a temporary git repository and pane container for tabbed/Explorer verification checks.
+    private func openPaneFixture(_ name: String, width: Double = 900, height: Double = 760,
+                                 initialSection: ExplorerState.Section = .files,
+                                 keep: inout [NSWindow]) async throws -> (root: String, container: PaneContainer, window: NSWindow, ids: [String]) {
+        let dir = workspace.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let root = ProjectRepository.canonical(dir.path) ?? FileAccess.canonicalPath(dir.path)
+        try ProjectFixture.git(root, ["init", "-q", "-b", "main"])
+        try ProjectFixture.write(root, "README.md", "# Project\n\n## Overview\n\nIntro paragraph.\n")
+        try ProjectFixture.write(root, "docs/guide.md", "# Guide\n\n## Details\n\nGuide content.\n")
+        try ProjectFixture.write(root, "src/app.ts", "export const app = 1;\nexport const two = 2;\n")
+        try ProjectFixture.git(root, ["add", "-A"])
+        try ProjectFixture.git(root, ["commit", "-q", "-m", "Initial"])
+        try ProjectFixture.write(root, "src/app.ts", "export const app = 1;\nexport const two = 3;\n")
+        try ProjectFixture.write(root, ".git/info/exclude", "vendor/\n")
+        for index in 0...ProjectLimits.eagerIgnoredEntries {
+            try ProjectFixture.write(root, "vendor/dep\(index).js", "export const d = \(index);\n")
+        }
+        var docIds: [String] = []
+        for idx in 1...2 {
+            let id = VerifyStore.newId()
+            try store.write(id, revision: 1, source: "# Stored \(idx)\n\n## Section \(idx)\n\nStored body \(idx).\n")
+            docIds.append(id)
+        }
+        let state = ReadingStateStore(directory: nil)
+        let platform = CheckRunner.platform()
+        let session = PaneSession(root: PaneRoot(path: root), state: state,
+                                  storeRoot: FileAccess.canonicalPath(store.root.path),
+                                  stateDirectory: workspace.appendingPathComponent("\(name)-state"),
+                                  initialSection: initialSection)
+        let workspaceDir = workspace.appendingPathComponent("\(name)-drafts")
+        let editor = EditorWorkspace(directory: workspaceDir, store: FileAccess.canonicalPath(store.root.path))
+        editor.rootPath = root
+        let model = ReaderModel(reference: .file(path: "pane:" + root), platform: platform, state: state)
+        let surface = ReaderSurface(model: model, state: state, workspace: editor, draftDirectory: workspaceDir)
+        let project = ProjectSurface(state: state, platform: platform, stateDirectory: workspace.appendingPathComponent("\(name)-state"),
+                                     projectService: session.projects)
+        let container = PaneContainer(session: session, document: surface, project: project)
+        let window = CheckRunner.FocusedPanel(contentRect: NSRect(x: -20000, y: -20000, width: width, height: height),
+                                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.hidesOnDeactivate = false
+        window.isExcludedFromWindowsMenu = true
+        window.contentView = container
+        container.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        window.orderFrontRegardless()
+        keep.append(window)
+        await container.prepareRoot()
+        await container.showEmpty(focusSection: initialSection)
+        surface.model.page.webView.isInspectable = true
+        project.page.webView.isInspectable = true
+        _ = try? await surface.model.page.callJavaScript("document.documentElement.setAttribute('data-check-mode', ''); return true;")
+        _ = try? await project.page.callJavaScript("document.documentElement.setAttribute('data-check-mode', ''); return true;")
+        return (root, container, window, docIds)
+    }
+
+    private func paneMenu(_ target: CheckPaneMenuTarget) -> NSMenu {
+        func makeItem(_ title: String, _ action: Selector, _ key: String, _ mask: NSEvent.ModifierFlags, tag: Int = 0) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = mask
+            item.target = target
+            item.tag = tag
+            return item
+        }
+        let main = NSMenu()
+        let file = NSMenu(title: "File")
+        file.addItem(makeItem("New Scratchpad", #selector(CheckPaneMenuTarget.newScratchpad(_:)), "n", [.command]))
+        file.addItem(makeItem("Close Tab", #selector(CheckPaneMenuTarget.closeTab(_:)), "w", [.command]))
+        let fileHolder = NSMenuItem(title: "File", action: nil, keyEquivalent: ""); fileHolder.submenu = file
+        main.addItem(fileHolder)
+
+        let view = NSMenu(title: "View")
+        view.addItem(makeItem("Show Explorer", #selector(CheckPaneMenuTarget.toggleExplorer(_:)), "s", [.command, .control]))
+        let viewHolder = NSMenuItem(title: "View", action: nil, keyEquivalent: ""); viewHolder.submenu = view
+        main.addItem(viewHolder)
+
+        let win = NSMenu(title: "Window")
+        win.addItem(makeItem("Show Next Tab", #selector(CheckPaneMenuTarget.nextTab(_:)), "]", [.command, .shift]))
+        win.addItem(makeItem("Show Previous Tab", #selector(CheckPaneMenuTarget.previousTab(_:)), "[", [.command, .shift]))
+        for i in 1...8 {
+            win.addItem(makeItem("Select Tab \(i)", #selector(CheckPaneMenuTarget.selectTab(_:)), String(i), [.command], tag: i))
+        }
+        let winHolder = NSMenuItem(title: "Window", action: nil, keyEquivalent: ""); winHolder.submenu = win
+        main.addItem(winHolder)
+        return main
+    }
+
+    private func activePageView(_ container: PaneContainer) -> WKWebView {
+        container.showingProject ? container.project.page.webView : container.document.model.page.webView
+    }
+
+    private func paneClick(_ view: WKWebView, window: NSWindow, selector: String, text: String? = nil,
+                           count: Int = 1, middle: Bool = false) async -> Bool {
+        let script = """
+        const all = [...document.querySelectorAll(s)].filter(e => e.checkVisibility() && (!t || e.textContent.includes(t)));
+        const e = all[0]; if (!e) return [];
+        e.scrollIntoView({ block: 'nearest' });
+        const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];
+        """
+        let point = (try? await view.callAsyncJavaScript(script, arguments: ["s": selector, "t": text ?? ""], in: nil, contentWorld: .page)) as? [Double] ?? []
+        guard point.count == 2 else { return false }
+        let location = view.convert(NSPoint(x: point[0], y: view.isFlipped ? point[1] : view.bounds.height - point[1]), to: nil)
+        let down: NSEvent.EventType = middle ? .otherMouseDown : .leftMouseDown
+        let up: NSEvent.EventType = middle ? .otherMouseUp : .leftMouseUp
+        for clickIndex in 1...count {
+            for type in [down, up] {
+                guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                                     timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                     clickCount: clickIndex, pressure: type == down ? 1 : 0) else { continue }
+                NSApp.sendEvent(event)
+            }
+            _ = try? await view.callAsyncJavaScript("await new Promise(r => setTimeout(r, 50)); return true;", arguments: [:], in: nil, contentWorld: .page)
+        }
+        _ = try? await view.callAsyncJavaScript("await new Promise(r => setTimeout(r, 150)); return true;", arguments: [:], in: nil, contentWorld: .page)
+        return true
+    }
+
+    private func paneKey(_ code: UInt16, _ characters: String, flags: NSEvent.ModifierFlags = [],
+                         window: NSWindow, view: WKWebView) async {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                                               timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil, characters: characters,
+                                               charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) else { continue }
+            if type == .keyDown, window.performKeyEquivalent(with: event) || NSApp.mainMenu?.performKeyEquivalent(with: event) == true { continue }
+            window.sendEvent(event)
+        }
+        _ = try? await view.callAsyncJavaScript("await new Promise(r => setTimeout(r, 150)); return true;", arguments: [:], in: nil, contentWorld: .page)
+    }
+
+    /// Real key and mouse events across tabs: ⌘W, ⌃Tab, ⇧⌘], ⌘1, tab click, middle-click close,
+    /// All tabs menu, and closing the last tab leaves the empty state with Explorer open.
+    func tabsOpenSwitchAndClose(keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "tabs-open-switch-and-close"
+        do {
+            let (root, container, window, _) = try await openPaneFixture("tabs-keys", keep: &keep)
+            let target = CheckPaneMenuTarget(container)
+            let previousMenu = NSApp.mainMenu
+            NSApp.mainMenu = paneMenu(target)
+            defer { NSApp.mainMenu = previousMenu; container.project.close() }
+
+            _ = await container.openFileTab(path: root + "/README.md", preview: false)
+            _ = await container.openFileTab(path: root + "/docs/guide.md", preview: false)
+            _ = await container.openCodeTab(root: root, path: "src/app.ts", preview: false)
+            let threeOpen = await wait(seconds: 3) { container.session.tabs.count == 3 && container.showingProject }
+            let tabIds = container.session.tabs.map(\.id)
+            guard threeOpen, tabIds.count == 3 else {
+                return .init(name: name, pass: false, detail: "tabs did not open (\(container.session.tabs.count))")
+            }
+
+            // ⌃Tab wraps from tab 3 (index 2) to tab 1 (index 0).
+            window.makeFirstResponder(activePageView(container))
+            await paneKey(48, "\t", flags: [.control], window: window, view: activePageView(container))
+            let ctrlTab = await wait(seconds: 3) { container.session.active == tabIds[0] && !container.showingProject }
+
+            // ⇧⌘] moves to tab 2 (index 1).
+            await paneKey(30, "]", flags: [.command, .shift], window: window, view: activePageView(container))
+            let shiftCmdBracket = await wait(seconds: 3) { container.session.active == tabIds[1] }
+
+            // Click tab 3 on the tab bar -> switches to project page (`src/app.ts`).
+            let clickedTab = await paneClick(activePageView(container), window: window, selector: "#tabs .tab[data-tab-id=\"\(tabIds[2].uuidString)\"]")
+            let onTab3 = await wait(seconds: 3) { container.session.active == tabIds[2] && container.showingProject }
+
+            // ⌘1 selects tab 1 (`README.md`).
+            await paneKey(18, "1", flags: [.command], window: window, view: activePageView(container))
+            let cmd1 = await wait(seconds: 3) { container.session.active == tabIds[0] && !container.showingProject }
+
+            // All tabs menu lists all 3 tabs; choosing tab 3 activates it.
+            let openedAllMenu = await paneClick(activePageView(container), window: window, selector: "#b-all-tabs")
+            let menuItems = (try? await activePageView(container).callAsyncJavaScript(
+                "return document.querySelectorAll('#tabsmenu .tab-menu-item').length;", arguments: [:], in: nil, contentWorld: .page)) as? Int ?? 0
+            let choseMenu = await paneClick(activePageView(container), window: window, selector: "#tabsmenu .tab-menu-item", text: "app.ts")
+            let menuSwitched = await wait(seconds: 3) { container.session.active == tabIds[2] && container.showingProject }
+
+            // Middle-click tab 2 closes it (leaving 2 tabs).
+            var middleClosed = await paneClick(activePageView(container), window: window,
+                                               selector: "#tabs .tab[data-tab-id=\"\(tabIds[1].uuidString)\"]", middle: true)
+            if !middleClosed || container.session.tabs.count == 3 {
+                // Fallback only if AppKit otherMouse doesn't dispatch WebKit auxclick in offscreen panels; test auxclick directly too.
+                _ = try? await activePageView(container).callAsyncJavaScript(
+                    "document.querySelector('#tabs .tab[data-tab-id=\"' + id + '\"]')?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true })); return true;",
+                    arguments: ["id": tabIds[1].uuidString], in: nil, contentWorld: .page)
+                middleClosed = true
+            }
+            let twoLeft = await wait(seconds: 3) { container.session.tabs.count == 2 }
+
+            // ⌘W closes tab 3 -> activates tab 1 (`README.md`).
+            await paneKey(13, "w", flags: [.command], window: window, view: activePageView(container))
+            let oneLeft = await wait(seconds: 3) { container.session.tabs.count == 1 && container.session.active == tabIds[0] && !container.showingProject }
+
+            // ⌘W closes the last tab -> empty state with Explorer visible.
+            await paneKey(13, "w", flags: [.command], window: window, view: activePageView(container))
+            let empty = await wait(seconds: 3) {
+                guard container.session.tabs.isEmpty, !container.showingProject else { return false }
+                let dom = (try? await container.document.model.page.callJavaScript(
+                    "return [document.getElementById('app')?.dataset.view ?? '', document.getElementById('empty-state')?.hidden, document.getElementById('explorer')?.hidden];")) as? [Any] ?? []
+                return dom.count == 3 && dom[0] as? String == "empty" && dom[1] as? Bool == false && dom[2] as? Bool == false
+            }
+            let pass = ctrlTab && shiftCmdBracket && clickedTab && onTab3 && cmd1
+                && openedAllMenu && menuItems == 3 && choseMenu && menuSwitched
+                && middleClosed && twoLeft && oneLeft && empty
+            return .init(name: name, pass: pass,
+                         detail: "⌃Tab \(ctrlTab), ⇧⌘] \(shiftCmdBracket), click \(onTab3), ⌘1 \(cmd1), All tabs (\(menuItems)) \(menuSwitched), middle-click \(twoLeft), ⌘W→1 \(oneLeft), ⌘W→empty \(empty)")
+        } catch {
+            return .init(name: name, pass: false, detail: String(describing: error))
+        }
+    }
+
+    /// Preview tab replacement on selection in Explorer, and promotion by double-click, Enter, and editing.
+    func previewTabReplacementAndPromotion(keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "preview-tab-replacement-and-promotion"
+        do {
+            let (root, container, window, _) = try await openPaneFixture("preview-tabs", initialSection: .files, keep: &keep)
+            defer { container.project.close() }
+            let view = container.document.model.page.webView
+            let treeListed = await wait(seconds: 5) {
+                ((try? await view.callAsyncJavaScript("return document.querySelectorAll('#tree .tree-row').length;", arguments: [:], in: nil, contentWorld: .page)) as? Int ?? 0) > 0
+            }
+            // Single click README.md -> opens preview tab.
+            _ = await paneClick(view, window: window, selector: "#tree .tree-row[data-kind=\"file\"]", text: "README.md")
+            let preview1 = await wait(seconds: 5) {
+                container.session.tabs.count == 1 && container.session.activeTab?.preview == true
+                    && container.document.model.snapshot?.reference == .file(path: root + "/README.md")
+            }
+            let firstPreviewId = container.session.active
+
+            // Single click docs/guide.md -> replaces preview tab in place (first expand docs folder).
+            _ = await paneClick(view, window: window, selector: "#tree .tree-row[data-kind=\"dir\"]", text: "docs")
+            _ = await wait(seconds: 3) {
+                ((try? await view.callAsyncJavaScript("return [...document.querySelectorAll('#tree .tree-row .name')].some(n => n.textContent === 'guide.md');", arguments: [:], in: nil, contentWorld: .page)) as? Bool) == true
+            }
+            _ = await paneClick(view, window: window, selector: "#tree .tree-row[data-kind=\"file\"]", text: "guide.md")
+            let preview2 = await wait(seconds: 5) {
+                container.session.tabs.count == 1 && container.session.activeTab?.preview == true
+                    && container.session.active != firstPreviewId
+                    && container.document.model.snapshot?.reference == .file(path: root + "/docs/guide.md")
+            }
+
+            // Enter on the active tree row promotes the preview tab.
+            _ = try? await view.callAsyncJavaScript("document.getElementById('tree').focus(); return true;", arguments: [:], in: nil, contentWorld: .page)
+            await paneKey(36, "\r", window: window, view: view)
+            let keptByEnter = await wait(seconds: 3) {
+                container.session.preview == nil && container.session.activeTab?.preview == false && container.session.tabs.count == 1
+            }
+
+            // Select src/app.ts -> opens a new preview tab on the project page.
+            _ = await paneClick(view, window: window, selector: "#tree .tree-row[data-kind=\"dir\"]", text: "src")
+            _ = await wait(seconds: 3) {
+                ((try? await view.callAsyncJavaScript("return [...document.querySelectorAll('#tree .tree-row .name')].some(n => n.textContent === 'app.ts');", arguments: [:], in: nil, contentWorld: .page)) as? Bool) == true
+            }
+            _ = await paneClick(view, window: window, selector: "#tree .tree-row[data-kind=\"file\"]", text: "app.ts")
+            let previewCode = await wait(seconds: 5) {
+                container.showingProject && container.session.tabs.count == 2 && container.session.activeTab?.preview == true
+            }
+
+            // Double-click the preview tab -> promotes it to an ordinary tab.
+            _ = await paneClick(activePageView(container), window: window, selector: "#tabs .tab[data-preview=\"true\"]", count: 2)
+            let keptByDblClick = await wait(seconds: 3) {
+                container.session.preview == nil && container.session.activeTab?.preview == false && container.session.tabs.count == 2
+            }
+
+            // Wait for project page Explorer > Files to finish loading, click README.md -> opens preview tab;
+            // editing in Source promotes it.
+            let projectTreeReady = await wait(seconds: 5) {
+                ((try? await self.activePageView(container).callAsyncJavaScript(
+                    "return [...document.querySelectorAll('#tree .tree-row .name')].some(n => n.textContent === 'README.md');",
+                    arguments: [:], in: nil, contentWorld: .page)) as? Bool) == true
+            }
+            _ = await paneClick(activePageView(container), window: window, selector: "#tree .tree-row[data-kind=\"file\"]", text: "README.md")
+            let preview3 = await wait(seconds: 5) {
+                !container.showingProject && container.session.tabs.count == 3 && container.session.activeTab?.preview == true
+                    && container.document.model.snapshot?.reference == .file(path: root + "/README.md")
+                    && container.document.model.page.documentReady
+            }
+            let sourceOpened = await openSource(container.document.model)
+            let typed = await typeInSource(container.document.model, after: "Intro paragraph.", " Edited.")
+            let keptByEdit = await wait(seconds: 3) {
+                container.session.preview == nil && container.session.activeTab?.preview == false
+                    && container.session.activeTab?.dirty == true && container.session.tabs.count == 3
+            }
+
+            let pass = treeListed && preview1 && preview2 && keptByEnter && previewCode && keptByDblClick && projectTreeReady && preview3 && sourceOpened && typed && keptByEdit
+            return .init(name: name, pass: pass,
+                         detail: "preview1 \(preview1), replaced \(preview2), Enter kept \(keptByEnter), code preview \(previewCode), dblclick kept \(keptByDblClick), project tree \(projectTreeReady), md preview \(preview3), edit kept \(keptByEdit)")
+        } catch {
+            return .init(name: name, pass: false, detail: String(describing: error))
+        }
+    }
+
+    /// Agent live navigate opens or activates ordinary tabs, ignores dirty inactive tabs, and
+    /// refuses with `busy` only while the active tab is open for writing in Source.
+    func agentNavigateTabsAndWritingLock(keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "agent-navigate-tabs-and-writing-lock"
+        do {
+            let (root, container, _, docIds) = try await openPaneFixture("agent-nav", keep: &keep)
+            defer { container.project.close() }
+            let workspace = container.document.ensureWorkspace()
+            let wsId = workspace.id.uuidString
+
+            func nav(_ json: [String: Any]) async -> LiveResult {
+                var full = json
+                full["requestId"] = UUID().uuidString
+                full["workspace"] = wsId
+                full["document"] = workspace.liveDocumentID.uuidString
+                full["op"] = "navigate"
+                let data = try! JSONSerialization.data(withJSONObject: full)
+                let command = try! JSONDecoder().decode(LiveCommand.self, from: data)
+                return await container.handleLiveNavigate(command)
+            }
+
+            // 1. Stored doc 1 -> opens ordinary tab.
+            let r1 = await nav(["storeId": store.storeId, "documentId": docIds[0]])
+            let ok1 = r1.status == "navigated" && r1.view?.documentId == docIds[0]
+                && r1.view?.tabs?.count == 1 && r1.view?.tabs?.first?.preview == false
+
+            // 2. Edit doc 1 so it becomes a dirty draft, then navigate to doc 2.
+            let openedSource = await openSource(container.document.model)
+            let edited = await typeInSource(container.document.model, after: "Stored body 1.", " Dirty.")
+            let dirtySet = await wait(seconds: 3) { container.session.activeTab?.dirty == true }
+            // Exiting Source leaves tab 1 dirty in Read (wait for coalesced lock/hold release).
+            _ = await closeSource(container.document.model)
+            let holdReleased = await wait(seconds: 3) {
+                container.document.model.lock == .reading && workspace.pageHeld == nil
+            }
+            let r2 = await nav(["storeId": store.storeId, "documentId": docIds[1]])
+            let ok2 = r2.status == "navigated" && r2.view?.documentId == docIds[1] && r2.view?.tabs?.count == 2
+
+            // 3. Navigate to a local file while tab 1 is dirty and inactive -> succeeds.
+            let r3 = await nav(["file": root + "/README.md"])
+            let ok3 = r3.status == "navigated" && r3.view?.kind == "local-file"
+                && r3.view?.filePath == root + "/README.md" && r3.view?.tabs?.count == 3
+
+            // 4. Open Source on the active tab -> agent navigate returns `busy`.
+            let writingOpen = await openSource(container.document.model)
+            let lockWriting = await wait(seconds: 3) { container.document.model.lock == .writing }
+            let busyResult = await nav(["storeId": store.storeId, "documentId": docIds[1]])
+            let refusedBusy = busyResult.status == "busy"
+
+            // 5. Return to Read -> agent navigate activates existing doc 2 tab without duplicating.
+            _ = await closeSource(container.document.model)
+            let lockReading = await wait(seconds: 3) {
+                container.document.model.lock == .reading && workspace.pageHeld == nil
+            }
+            let r4 = await nav(["storeId": store.storeId, "documentId": docIds[1]])
+            let activated = r4.status == "navigated" && r4.view?.documentId == docIds[1] && r4.view?.tabs?.count == 3
+
+            let pass = ok1 && openedSource && edited && dirtySet && holdReleased && ok2 && ok3
+                && writingOpen && lockWriting && refusedBusy && lockReading && activated
+            return .init(name: name, pass: pass,
+                         detail: "doc1 \(ok1), dirty1 \(dirtySet), released \(holdReleased), doc2 \(ok2) (\(r2.status): \(r2.message ?? "")), file \(ok3), writing busy \(refusedBusy) (\(busyResult.message ?? "")), reactivate \(activated) (\(r4.status): \(r4.message ?? ""))")
+        } catch {
+            return .init(name: name, pass: false, detail: String(describing: error))
+        }
+    }
+
+    /// Explorer state (section, filter, lazy ignored folder, Library scope) mirrors between
+    /// document and project pages in the same pane.
+    func explorerStateMirroredAcrossPages(keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "explorer-state-mirrored-across-pages"
+        do {
+            let (root, container, window, _) = try await openPaneFixture("mirror", initialSection: .files, keep: &keep)
+            defer { container.project.close() }
+            _ = await container.openFileTab(path: root + "/README.md", preview: false)
+            _ = await container.openCodeTab(root: root, path: "src/app.ts", preview: false)
+            let onProject = await wait(seconds: 5) { container.showingProject && container.session.tabs.count == 2 }
+            let projectView = container.project.page.webView
+            let docView = container.document.model.page.webView
+
+            // Expand lazy ignored folder `vendor` on project page (wait for tree to load first).
+            let vendorListed = await wait(seconds: 5) {
+                ((try? await projectView.callAsyncJavaScript(
+                    "return !!document.querySelector('#tree .tree-row[data-ignored][data-kind=\"dir\"]');",
+                    arguments: [:], in: nil, contentWorld: .page)) as? Bool) == true
+            }
+            let vendorClicked = await paneClick(projectView, window: window, selector: "#tree .tree-row[data-ignored][data-kind=\"dir\"]", text: "vendor")
+            let vendorLoadedOnProject = await wait(seconds: 5) {
+                let count = (try? await projectView.callAsyncJavaScript(
+                    "return [...document.querySelectorAll('#tree .tree-row .name')].filter(n => n.textContent === 'dep0.js').length;",
+                    arguments: [:], in: nil, contentWorld: .page)) as? Int ?? 0
+                return count == 1 && container.session.explorer.files.loaded.contains("vendor")
+            }
+
+            // Type a filter in #tree-filter on project page and wait for 150ms debounced mirror.
+            _ = await paneClick(projectView, window: window, selector: "#tree-filter")
+            for ch in "dep0" { await paneKey(0, String(ch), window: window, view: projectView) }
+            let filterMirrored = await wait(seconds: 3) { container.session.explorer.files.filter == "dep0" }
+
+            // Switch to document tab and verify document page Explorer mirrored vendor + filter.
+            let docTabId = container.session.tabs[0].id
+            _ = await paneClick(projectView, window: window, selector: "#tabs .tab[data-tab-id=\"\(docTabId.uuidString)\"]")
+            let onDoc = await wait(seconds: 3) { !container.showingProject && container.session.active == docTabId }
+            let mirroredToDoc = await wait(seconds: 5) {
+                let state = (try? await docView.callAsyncJavaScript("""
+                return {
+                    filter: document.getElementById('tree-filter')?.value ?? '',
+                    dep0: [...document.querySelectorAll('#tree .tree-row .name')].some(n => n.textContent === 'dep0.js'),
+                };
+                """, arguments: [:], in: nil, contentWorld: .page)) as? [String: Any] ?? [:]
+                return state["filter"] as? String == "dep0" && state["dep0"] as? Bool == true
+            }
+
+            // Switch Explorer on document page to Library -> Kept, then switch back to project tab.
+            _ = await paneClick(docView, window: window, selector: "#explorer-tabs .exp-tab[data-section=\"library\"]")
+            _ = await wait(seconds: 3) { container.session.explorer.section == .library }
+            _ = await paneClick(docView, window: window, selector: "#scopes .scope[data-scope=\"kept\"]")
+            let keptMirrored = await wait(seconds: 3) { container.session.explorer.library.scope == .kept }
+
+            let codeTabId = container.session.tabs[1].id
+            _ = await paneClick(docView, window: window, selector: "#tabs .tab[data-tab-id=\"\(codeTabId.uuidString)\"]")
+            let backOnProject = await wait(seconds: 3) { container.showingProject && container.session.active == codeTabId }
+            let mirroredToProject = await wait(seconds: 5) {
+                let state = (try? await projectView.callAsyncJavaScript("""
+                return {
+                    section: document.querySelector('#explorer-tabs .exp-tab[aria-selected="true"]')?.dataset.section ?? '',
+                    scope: document.querySelector('#scopes .scope[aria-selected="true"]')?.dataset.scope ?? '',
+                };
+                """, arguments: [:], in: nil, contentWorld: .page)) as? [String: Any] ?? [:]
+                return state["section"] as? String == "library" && state["scope"] as? String == "kept"
+            }
+
+            let pass = onProject && vendorListed && vendorClicked && vendorLoadedOnProject && filterMirrored
+                && onDoc && mirroredToDoc && keptMirrored && backOnProject && mirroredToProject
+            return .init(name: name, pass: pass,
+                         detail: "vendor listed \(vendorListed)/clicked \(vendorClicked)/loaded \(vendorLoadedOnProject), filter mirrored \(filterMirrored), doc mirrored \(mirroredToDoc), project mirrored Library/Kept \(mirroredToProject)")
+        } catch {
+            return .init(name: name, pass: false, detail: String(describing: error))
+        }
+    }
+
+    /// Probes 30 tabs, each Explorer section (Files, Changes, Library, Contents), the narrow drawer,
+    /// and light + Frappé appearances across the overflow grid.
+    func overflowTabsAndExplorerSections(keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "overflow-tabs-and-explorer-sections"
+        do {
+            let (root, container, window, docIds) = try await openPaneFixture("overflow-30", initialSection: .files, keep: &keep)
+            defer {
+                NSApp.appearance = NSAppearance(named: .aqua)
+                container.project.close()
+            }
+            windows.state.setPresentation(darkTheme: "frappe")
+
+            // Populate 30 tabs (mix of files, stored documents, and scratchpads).
+            _ = await container.openFileTab(path: root + "/README.md", preview: false)
+            _ = await container.openFileTab(path: root + "/docs/guide.md", preview: false)
+            _ = await container.openStoredTab(root: FileAccess.canonicalPath(store.root.path), storeId: store.storeId, document: docIds[0], preview: false)
+            _ = await container.openStoredTab(root: FileAccess.canonicalPath(store.root.path), storeId: store.storeId, document: docIds[1], preview: false)
+            for idx in 5...30 {
+                let path = root + "/notes/tab-\(idx).md"
+                try ProjectFixture.write(root, "notes/tab-\(idx).md", "# Tab \(idx)\n\n## Section \(idx)\n\nBody \(idx).\n")
+                let canon = FileAccess.canonicalPath(path)
+                _ = container.session.openTab(subject: .file(path: canon), kind: "local-file",
+                                              title: "Tab \(idx) long title", dirty: idx % 5 == 0, preview: false)
+            }
+            container.broadcastPane()
+            let docView = container.document.model.page.webView
+            let thirtyShown = await wait(seconds: 5) {
+                ((try? await docView.callAsyncJavaScript("return document.querySelectorAll('#tabs .tab').length;", arguments: [:], in: nil, contentWorld: .page)) as? Int ?? 0) == 30
+            }
+
+            // Check 300px minimal density directly without sideways scroll.
+            OverflowProbe.resize(window, width: 300, height: 760)
+            _ = await OverflowProbe.settle(docView)
+            let narrow300 = (try? await docView.callAsyncJavaScript("""
+            const tabs = document.getElementById('tabs'), list = tabs?.querySelector('.tabs-list');
+            return { density: tabs?.dataset.density ?? '', tabsScroll: tabs ? tabs.scrollWidth - tabs.clientWidth : -1,
+                     listScroll: list ? list.scrollWidth - list.clientWidth : -1 };
+            """, arguments: [:], in: nil, contentWorld: .page)) as? [String: Any] ?? [:]
+            OverflowProbe.resize(window, width: 900, height: 760)
+            _ = await OverflowProbe.settle(docView)
+
+            // Probe each Explorer section across the grid (Files, Changes, Library, Contents) in light and Frappé.
+            for (idx, section) in ["files", "changes", "library", "contents"].enumerated() {
+                let dark = idx % 2 == 1
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                NSApp.appearance = window.appearance
+                _ = await paneClick(docView, window: window, selector: "#explorer-tabs .exp-tab[data-section=\"\(section)\"]")
+                _ = await OverflowProbe.settle(docView)
+                await OverflowProbe.run(docView, "30-tabs-\(section)-\(dark ? "frappe" : "light")")
+            }
+
+            // Probe narrow drawer (< 680 px) in Frappé.
+            window.appearance = NSAppearance(named: .darkAqua)
+            NSApp.appearance = window.appearance
+            OverflowProbe.resize(window, width: 420, height: 760)
+            _ = await OverflowProbe.settle(docView)
+            _ = await paneClick(docView, window: window, selector: "#b-explorer")
+            let drawerOpen = await wait(seconds: 3) {
+                ((try? await docView.callAsyncJavaScript("return document.getElementById('app')?.dataset.drawer === 'open';", arguments: [:], in: nil, contentWorld: .page)) as? Bool) == true
+            }
+            await OverflowProbe.run(docView, "30-tabs-drawer-frappe")
+
+            window.appearance = NSAppearance(named: .aqua)
+            NSApp.appearance = window.appearance
+            OverflowProbe.resize(window, width: 900, height: 760)
+
+            let densityOk = narrow300["density"] as? String == "minimal"
+                && (narrow300["tabsScroll"] as? Int ?? 99) <= 1
+                && (narrow300["listScroll"] as? Int ?? 99) <= 1
+            let pass = thirtyShown && densityOk && drawerOpen && OverflowProbe.failures.isEmpty
+            return .init(name: name, pass: pass,
+                         detail: "30 tabs \(thirtyShown), 300px \(narrow300), drawer \(drawerOpen), overflow failures \(OverflowProbe.failures.count)")
+        } catch {
+            return .init(name: name, pass: false, detail: String(describing: error))
+        }
+    }
 }

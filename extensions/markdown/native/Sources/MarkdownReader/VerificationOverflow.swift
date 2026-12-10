@@ -323,10 +323,11 @@ enum OverflowProbe {
       for (const child of e.children) visit(child);
     };
     visit(app ?? document.body);
-    for (const bar of document.querySelectorAll('.bar')) {
+    for (const bar of document.querySelectorAll('.bar, .tabs')) {
       if (!bar.checkVisibility()) continue;
       const br = bar.getBoundingClientRect();
-      const controls = [...bar.querySelectorAll('button, input, select, [role="button"], .title, .status')]
+      const selector = bar.classList.contains('tabs') ? '#b-explorer, #b-all-tabs, #b-new-tab, .tab' : 'button, input, select, [role="button"], .title, .status';
+      const controls = [...bar.querySelectorAll(selector)]
         .filter(c => c.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
         .map(c => [c, c.getBoundingClientRect()]).filter(([, r]) => r.width >= 1 && r.height >= 1);
       for (const [c, r] of controls) {

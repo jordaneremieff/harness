@@ -28,6 +28,7 @@ struct ProjectVerification {
             checks += await session.bridgeChecks()
             checks += await session.pageJourney(images: images)
             checks += await session.codeCommentChecks(images: images)
+            checks += await session.launchContractChecks(in: workspace)
             checks.append(await session.zoomKeysAndRow(zoom: windows.zoom))
             await session.longUntrackedName()
             let wrapping = try ProjectFixture.makeWrapping(in: workspace.appendingPathComponent("wrapping"))
@@ -487,8 +488,8 @@ final class ProjectCheckSession {
         state.setPresentation(darkTheme: "frappe")
         window.makeFirstResponder(page.webView)
 
-        // Files: filter in any order, open with Enter, numbered and highlighted source.
-        _ = await click("#b-files")
+        // Explorer > Files: filter in any order, open with Enter, numbered and highlighted source.
+        _ = await click("#explorer-tabs .exp-tab[data-section=\"files\"]")
         let listed = await wait(seconds: 5) { await number("return document.querySelectorAll('#tree .tree-row').length;") > 0 }
         _ = await click("#tree-filter")
         await type("src ctrl")
@@ -535,35 +536,54 @@ final class ProjectCheckSession {
             pass: ignoredNames.contains("debug.log") && ignoredNames.contains("vendor") && dim == "0.6" && vendorClicked && vendorListed && vendorOpen == "true",
             detail: "ignored rows [\(ignoredNames)]; opacity \(dim); clicked \(vendorClicked); entries listed \(vendorListed); expanded \(vendorOpen); images \(ignoredImages)"))
 
-        // A Markdown file in Files, then the reader with Back.
-        _ = await navigate(ProjectSubject(root: fixture.root, view: .files, path: "docs/guide.md"))
-        let markdown = await wait(seconds: 5) { await number("return document.querySelectorAll('#files-lines .ln').length;") == 3 }
-        let entry = await number("const b = document.getElementById('b-open-reader'); return b && !b.hidden && b.getClientRects().length ? 1 : 0;") == 1
-        let markdownImages = await self.images("files-markdown", to: images)
-        var clicked = false
-        if entry { clicked = await click("#b-open-reader") }
-        if !clicked { clicked = (await request("projectOpenFile", ["path": "docs/guide.md"]))["ok"] as? Bool == true }
+        // A Markdown file in Explorer > Files opens in a document tab, switches back, and closes.
+        let removedControls = await js("""
+        return !document.getElementById('b-files') && !document.getElementById('b-changes')
+            && !document.getElementById('b-open-reader') && !document.getElementById('b-back');
+        """) as? Bool == true
+        let removedRequest = (await request("projectOpenFile", ["path": "docs/guide.md"]))["ok"] as? Bool != true
+        _ = await click("#tree-filter")
+        await type("guide.md")
+        let guideMatched = await wait(seconds: 3) {
+            await text("return [...document.querySelectorAll('#tree .tree-row .name')].map(n => n.textContent).join(',');").contains("guide.md")
+        }
+        await key(36, "\r")
         let guide = DocumentReference.file(path: fixture.root + "/docs/guide.md")
         let reader = await wait(seconds: 8) {
             !container.showingProject && container.document.model.snapshot?.reference == guide && container.document.model.page.documentReady
         }
-        // Check mode stops the page's transitions, which offscreen windows never advance.
         _ = try? await container.document.model.page.callJavaScript("document.documentElement.setAttribute('data-check-mode', ''); await new Promise(r => setTimeout(r, 400)); " + CheckRunner.settleFrame)
-        let backShown = await wait(seconds: 3) {
-            ((try? await container.document.model.page.callJavaScript("const b = document.getElementById('b-back'); return !!b && !b.hidden && b.getClientRects().length > 0;")) as? Bool) == true
-        }
-        let floating = ((try? await container.document.model.page.callJavaScript("return [...document.querySelectorAll('[data-role=\"notice\"]')].some(n => n.textContent.includes('Opened from'));")) as? Bool) ?? true
+        let docTabState = try? await container.document.model.page.callJavaScript("""
+        return {
+            hasBack: !!document.getElementById('b-back'),
+            tabs: document.querySelectorAll('#tabs .tab').length,
+            activeKind: document.querySelector('#tabs .tab[aria-selected="true"]')?.dataset.kind ?? '',
+        };
+        """) as? [String: Any]
+        let noBack = (docTabState?["hasBack"] as? Bool) == false
+        let tabCount = (docTabState?["tabs"] as? NSNumber)?.intValue ?? 0
+        let activeKind = docTabState?["activeKind"] as? String ?? ""
         let readerImage = await capture("project-files-markdown-reader-820-light", view: container.document.model.page.webView, images: images)
-        let backClicked = await click("#b-back", document: true)
-        let returned = await wait(seconds: 3) { container.showingProject }
+        let switchedToCode = await click("#tabs .tab[data-kind=\"code\"]", document: true)
+        let onCode = await wait(seconds: 3) {
+            guard container.showingProject else { return false }
+            return (await text(Self.location)).contains("controller.ts")
+        }
+        let switchedToDoc = await click("#tabs .tab[data-kind=\"file\"]")
+        let onDoc = await wait(seconds: 3) { !container.showingProject && container.document.model.snapshot?.reference == guide }
+        let closedDoc = await click("#tabs .tab[data-kind=\"file\"] .tab-close", document: true)
+        let returned = await wait(seconds: 3) { container.showingProject && container.session.tabs.count == 1 }
         let stillThere = await text(Self.location)
-        await PlaceLineProbe.run(page.webView, "step markdown-opens-in-reader-and-back-returns")
-        checks.append(.init(name: "markdown-opens-in-reader-and-back-returns",
-            pass: markdown && entry && clicked && reader && backShown && !floating && backClicked && returned && stillThere.contains("guide.md"),
-            detail: "lines \(markdown); entry button \(entry); reader \(reader); #b-back shown \(backShown); floating notice \(floating); back \(backClicked) → \(returned) at \(stillThere); images \(markdownImages) \(readerImage)"))
+        _ = await click("#tree-filter")
+        await key(53, "\u{1b}")
+        await PlaceLineProbe.run(page.webView, "step markdown-opens-in-tab-switch-and-close")
+        checks.append(.init(name: "markdown-opens-in-tab-switch-and-close",
+            pass: removedControls && removedRequest && guideMatched && reader && noBack && tabCount == 2 && activeKind == "file"
+                && switchedToCode && onCode && switchedToDoc && onDoc && closedDoc && returned && stillThere.contains("controller.ts"),
+            detail: "removed old controls/request \(removedControls)/\(removedRequest); guide matched \(guideMatched), opened \(reader), no #b-back \(noBack), tabs \(tabCount) kind \(activeKind); switch to code \(switchedToCode)→\(onCode); back to doc \(switchedToDoc)→\(onDoc); closed \(closedDoc)→\(returned) at \(stillThere); image \(readerImage)"))
 
-        // Changes, Uncommitted: modified, untracked, deleted and an exact rename.
-        _ = await click("#b-changes")
+        // Explorer > Changes, Uncommitted: modified, untracked, deleted and an exact rename.
+        _ = await click("#explorer-tabs .exp-tab[data-section=\"changes\"]")
         let four = await wait(seconds: 5) { await number(Self.changeRows) == 4 }
         let statuses = await text("return [...document.querySelectorAll('#changes-list .tree-row[data-kind=\"file\"] .tile')].map(t => t.dataset.status).sort().join('');")
         await panelSettled()
@@ -671,9 +691,9 @@ final class ProjectCheckSession {
         let tree = await changesTree(images: images)
         checks += tree.checks
 
-        // Narrow: the panel is a drawer, opened by the panel button and closed by Escape.
+        // Narrow: Explorer is a drawer, opened by the Explorer toggle and closed by Escape.
         await width(420)
-        let drawerOpened = await click("#b-outline")
+        let drawerOpened = await click("#b-explorer")
         let open = await text("return document.getElementById('app').dataset.drawer ?? '';") == "open"
         var drawerImages: [String] = []
         if images != nil {
@@ -698,7 +718,6 @@ final class ProjectCheckSession {
         checks += sticky.checks
 
         var written: [String] = sourceImages
-        written += markdownImages
         written += uncommittedImages
         written += commitImages
         written += refreshImages
@@ -875,7 +894,7 @@ final class ProjectCheckSession {
             }
         }
         await width(420)
-        _ = await click("#b-outline")
+        _ = await click("#b-explorer")
         for dark in [false, true] {
             await appearance(dark: dark)
             written.append(await capture("project-tree-\(name)-drawer-420-\(dark ? "dark" : "light")", images: directory))
@@ -942,7 +961,7 @@ final class ProjectCheckSession {
         await panelSettled()
         let cutWide = await text(Self.cutNames)
         await width(420)
-        _ = await click("#b-outline")
+        _ = await click("#b-explorer")
         await panelSettled()
         let cutDrawer = await text(Self.cutNames)
         await key(53, "\u{1b}")
@@ -1072,7 +1091,7 @@ final class ProjectCheckSession {
         let firstLine = await text(Self.firstLineCells)
         written += await treeImages("wrapped", to: images)
         await width(420)
-        _ = await click("#b-outline")
+        _ = await click("#b-explorer")
         await panelSettled()
         let drawerWhole = await text(Self.cutNames)
         let drawerFirstLine = await text(Self.firstLineCells)
@@ -1109,20 +1128,20 @@ final class ProjectCheckSession {
         _ = await js("document.getElementById('changes-list').scrollTop = 0; return true;")
         var narrow: [String] = []
         var narrowOk = true
-        for target in [180.0, 200.0, 220.0] {
+        for target in [160.0, 180.0, 200.0] {
             await dragGrip(to: target)
-            let panelWidth = await number("return Math.round(document.getElementById('panel').getBoundingClientRect().width);")
+            let panelWidth = await number("return Math.round(document.getElementById('explorer').getBoundingClientRect().width);")
             await panelSettled()
             let geometry = await text(Self.rowGeometry), whole = await text(Self.cutNames)
-            narrowOk = narrowOk && panelWidth == 240 && geometry.hasPrefix("ok") && whole.hasPrefix("none")
-            narrow.append("grip to \(Int(target)): panel \(panelWidth) px, \(geometry), names \(whole)")
+            narrowOk = narrowOk && panelWidth == 200 && geometry.hasPrefix("ok") && whole.hasPrefix("none")
+            narrow.append("grip to \(Int(target)): explorer \(panelWidth) px, \(geometry), names \(whole)")
         }
         let deepest = await text("""
         const r = [...document.querySelectorAll('#changes-list .tree-row')].find(r => r.querySelector('.name')?.textContent === 'the-deepest-file-of-the-tree.ts');
         return r ? r.getAttribute('aria-level') : 'missing';
         """)
-        written.append(await capture("project-tree-narrow-240-light", images: images))
-        _ = await js("document.getElementById('app').style.removeProperty('--outline-w'); return true;")
+        written.append(await capture("project-tree-narrow-200-light", images: images))
+        _ = await js("document.getElementById('app').style.removeProperty('--explorer-w'); return true;")
         await panelSettled()
         checks.append(.init(name: "changes-tree-narrow-panel-keeps-names-whole",
             pass: narrowOk && deepest == "13", detail: "\(narrow.joined(separator: " || ")); the deepest file at level \(deepest)"))
@@ -1187,13 +1206,13 @@ final class ProjectCheckSession {
         }
         for target in [260.0, 460.0, 200.0, 340.0] {
             await dragGrip(to: target)
-            let panelWidth = await number("return Math.round(document.getElementById('panel').getBoundingClientRect().width);")
-            await note("grip to \(Int(target)) (panel \(panelWidth) px)")
+            let panelWidth = await number("return Math.round(document.getElementById('explorer').getBoundingClientRect().width);")
+            await note("grip to \(Int(target)) (explorer \(panelWidth) px)")
         }
-        _ = await js("document.getElementById('app').style.removeProperty('--outline-w'); return true;")
+        _ = await js("document.getElementById('app').style.removeProperty('--explorer-w'); return true;")
         await note("default width")
         await width(420)
-        _ = await click("#b-outline")
+        _ = await click("#b-explorer")
         await note("420 px drawer")
         await key(53, "\u{1b}")
         await width(820)
@@ -1931,15 +1950,15 @@ final class ProjectCheckSession {
 
     /// "tree" when the drawer is open and on screen with tree rows in it; else what is missing.
     static let treeInDrawer = """
-    const app = document.getElementById('app'), panel = document.getElementById('panel').getBoundingClientRect();
+    const app = document.getElementById('app'), panel = document.getElementById('explorer').getBoundingClientRect();
     const rows = [...document.querySelectorAll('#tree .tree-row')].filter(r => { const b = r.getBoundingClientRect(); return b.width && b.left >= panel.left - 0.5 && b.right <= panel.right + 0.5 && b.top < innerHeight; });
     if (app.dataset.drawer !== 'open') return 'drawer closed';
-    if (panel.left < -0.5 || panel.right <= 0) return `panel off screen at ${panel.left.toFixed(0)}`;
+    if (panel.left < -0.5 || panel.right <= 0) return `explorer off screen at ${panel.left.toFixed(0)}`;
     return rows.length ? 'tree' : 'no rows in view';
     """
 
-    /// At 820 px and a page zoom of 150% the panel is a drawer. Files with no file open opens the
-    /// drawer on its tree at launch and on a switch back to Files; choosing a file closes it.
+    /// At 820 px and a page zoom of 150% the Explorer is a drawer (< 680 px). Opening it shows
+    /// the tree; switching sections stays in the drawer; choosing a file opens it and closes the drawer.
     func drawerOnEntry(images: URL?) async -> (check: Verification.Check, images: [String]) {
         let root = URL(fileURLWithPath: fixture.root).deletingLastPathComponent().appendingPathComponent("drawer-entry")
         try? ProjectFixture.write(root.path, "notes/plan.md", "# Plan\n")
@@ -1962,15 +1981,14 @@ final class ProjectCheckSession {
         _ = await js("await new Promise(r => setTimeout(r, 300)); return true;")
         let narrow = await number("return document.getElementById('app').clientWidth;")
         _ = await navigate(ProjectSubject(root: canonical, view: .files))
+        _ = await zoomedClick("#b-explorer")
         let atLaunch = await wait(seconds: 5) { await text(Self.treeInDrawer) == "tree" }
         let launchState = await text(Self.treeInDrawer)
         var written: [String] = []
         written.append(await capture("project-drawer-entry-820-zoom150-light", images: images))
-        await key(53, "\u{1b}")
-        _ = await zoomedClick("#b-changes")
-        let inChanges = await wait(seconds: 5) { await text(Self.viewName) == "changes" }
-        let changesClosed = await text("return document.getElementById('app').dataset.drawer ?? '';").isEmpty
-        _ = await zoomedClick("#b-files")
+        _ = await zoomedClick("#explorer-tabs .exp-tab[data-section=\"changes\"]")
+        let inChanges = await wait(seconds: 5) { await text("return document.querySelector('#explorer-tabs [data-section=\"changes\"]')?.getAttribute('aria-selected') ?? '';") == "true" }
+        _ = await zoomedClick("#explorer-tabs .exp-tab[data-section=\"files\"]")
         let onSwitch = await wait(seconds: 5) { await text(Self.treeInDrawer) == "tree" }
         _ = await zoomedClick("#tree .tree-row[data-kind=\"file\"]", text: "main.ts")
         let chosen = await wait(seconds: 5) {
@@ -1982,8 +2000,8 @@ final class ProjectCheckSession {
         _ = await js("await new Promise(r => setTimeout(r, 300)); return true;")
         await PlaceLineProbe.run(page.webView, "step files-drawer-on-entry")
         return (.init(name: "files-drawer-opens-on-entry-without-a-file",
-            pass: narrow < 560 && atLaunch && inChanges && changesClosed && onSwitch && chosen,
-            detail: "page \(narrow) px wide at 150%; at launch \(launchState); Changes \(inChanges) leaves it closed \(changesClosed); back to Files \(onSwitch); a chosen file shows and closes it \(chosen)"), written)
+            pass: narrow < 680 && atLaunch && inChanges && onSwitch && chosen,
+            detail: "page \(narrow) px wide at 150%; drawer opened \(launchState); Changes section \(inChanges); back to Files \(onSwitch); a chosen file shows and closes it \(chosen)"), written)
     }
 
     // MARK: - Sticky columns and the narrow place line
@@ -2185,12 +2203,45 @@ final class ProjectCheckSession {
                       detail: String(format: "first %.3f s, warm %.3f s, %d changed; tree %.3f s for %d entries %@", first, warm, files, treeTime, entries, detail)),
                 measurements)
     }
+    /// Exercises the launch parser and offscreen container startup for `--pane`, `--editor`, and `--project` forms.
+    func launchContractChecks(in workspace: URL) async -> [Verification.Check] {
+        do {
+            let store = try VerifyStore(root: workspace.appendingPathComponent("launch-store"))
+            let scratchRoot = workspace.appendingPathComponent("launch-cases")
+            let mdFile = fixture.root + "/docs/guide.md"
+            let cases: [ProjectLaunchVerification.Cases.Case] = [
+                .init(name: "launch-pane-root-file",
+                      argv: ["--pane", "--root", fixture.root, "--file", mdFile],
+                      expect: .init(view: "read", path: mdFile, explorerSection: "files", root: fixture.root)),
+                .init(name: "launch-pane-root-explorer-library",
+                      argv: ["--pane", "--root", fixture.root, "--store", store.root.path, "--explorer", "library"],
+                      expect: .init(view: "empty", explorerSection: "library", root: fixture.root)),
+                .init(name: "launch-editor-root-scratchpad",
+                      argv: ["--editor", "--surface", "pane", "--store", store.root.path, "--root", fixture.root, "--intent", "scratchpad"],
+                      expect: .init(view: "read", explorerSection: "files", root: fixture.root)),
+                .init(name: "launch-project-root-files",
+                      argv: ["--project", "--surface", "pane", "--store", store.root.path, "--root", fixture.root, "--view", "files", "--path", "src/core/store.ts"],
+                      expect: .init(view: "files", path: "src/core/store.ts", explorerSection: "files", root: fixture.root)),
+                .init(name: "launch-project-root-empty",
+                      argv: ["--project", "--surface", "pane", "--store", store.root.path, "--root", fixture.root],
+                      expect: .init(view: "empty", explorerSection: "files", root: fixture.root)),
+            ]
+            var results: [Verification.Check] = []
+            for (index, item) in cases.enumerated() {
+                let (check, _) = await ProjectLaunchVerification.execute(item, state: scratchRoot.appendingPathComponent(String(index)))
+                results.append(check)
+            }
+            return results
+        } catch {
+            return [.init(name: "launch-contract-cases", pass: false, detail: String(describing: error))]
+        }
+    }
 }
 
 /// `--project-check --launch-file <cases.json>`: the launch contract end to end. Each case is the
 /// argument list after the binary path, exactly as a caller builds it. The check parses it with
-/// the parser that startup uses, opens it in an offscreen project window as startup does (without
-/// a conversation), and reports the view, file, comparison and place state that the page shows.
+/// the parser that startup uses, opens it in an offscreen pane container as startup does (without
+/// a conversation), and reports the view, file, comparison, Explorer section, and place state.
 @MainActor
 struct ProjectLaunchVerification {
     let launchFile: String
@@ -2201,6 +2252,8 @@ struct ProjectLaunchVerification {
             var path: String?
             var compareKind: String?
             var placeState: String?
+            var explorerSection: String?
+            var root: String?
         }
         struct Case: Decodable {
             var name: String
@@ -2211,17 +2264,17 @@ struct ProjectLaunchVerification {
     }
 
     private struct Invalid: Error, CustomStringConvertible {
-        var description: String { "it names no case, a case without a name, or a view other than files or changes" }
+        var description: String { "it names no case, a case without a name, or a view other than files, changes, read, or empty" }
     }
 
-    static let usage = "--project-check --launch-file <cases.json> [--out report.json]; the file holds {\"cases\":[{\"name\", \"argv\":[...], \"expect\":{\"view\", \"path\"?, \"compareKind\"?, \"placeState\"?}}]}"
+    static let usage = "--project-check --launch-file <cases.json> [--out report.json]; the file holds {\"cases\":[{\"name\", \"argv\":[...], \"expect\":{\"view\", \"path\"?, \"compareKind\"?, \"placeState\"?, \"explorerSection\"?, \"root\"?}}]}"
 
     func run(output: String?) async -> Int32 {
         let cases: Cases
         do {
             let data = try FileAccess.readRegularFile(URL(fileURLWithPath: launchFile), limit: 4 * 1024 * 1024, missing: .notFound(launchFile))
             cases = try JSONDecoder().decode(Cases.self, from: data)
-            guard !cases.cases.isEmpty, cases.cases.allSatisfy({ !$0.name.isEmpty && ["files", "changes"].contains($0.expect.view) }) else {
+            guard !cases.cases.isEmpty, cases.cases.allSatisfy({ !$0.name.isEmpty && ["files", "changes", "read", "empty"].contains($0.expect.view) }) else {
                 throw Invalid()
             }
         } catch {
@@ -2233,11 +2286,12 @@ struct ProjectLaunchVerification {
         var checks: [Verification.Check] = []
         var reports: [[String: Any]] = []
         for item in cases.cases {
-            let (check, actual) = await run(item, state: state.appendingPathComponent(String(reports.count)))
+            let (check, actual) = await Self.execute(item, state: state.appendingPathComponent(String(reports.count)))
             checks.append(check)
             var report: [String: Any] = ["name": item.name, "pass": check.pass, "actual": actual, "detail": check.detail]
             var expected: [String: Any] = ["view": item.expect.view]
             expected["path"] = item.expect.path; expected["compareKind"] = item.expect.compareKind; expected["placeState"] = item.expect.placeState
+            expected["explorerSection"] = item.expect.explorerSection; expected["root"] = item.expect.root
             report["expect"] = expected
             reports.append(report)
         }
@@ -2247,25 +2301,48 @@ struct ProjectLaunchVerification {
         return pass ? 0 : 1
     }
 
-    private func run(_ item: Cases.Case, state directory: URL) async -> (Verification.Check, [String: Any]) {
+    static func execute(_ item: Cases.Case, state directory: URL) async -> (Verification.Check, [String: Any]) {
         let launch = NativeLaunch.parse(item.argv)
-        guard case .project(let project) = launch.mode else {
-            let reason: String = if case .usage(let text) = launch.mode { text } else { "not a --project launch" }
-            return (.init(name: item.name, pass: false, detail: "parse: \(reason)"), ["parsed": false])
-        }
         guard launch.livePath == nil else {
             return (.init(name: item.name, pass: false, detail: "this mode opens launches without a conversation; remove --live"), ["parsed": true])
         }
-        guard ProjectRepository.canonical(project.subject.root) != nil else {
-            return (.init(name: item.name, pass: false, detail: "\(project.subject.root) is not a folder"), ["parsed": true])
+        let rootPath: String
+        let storeRoot: String?
+        let initialSection: ExplorerState.Section
+        var projectOrigin: LaunchOrigin?
+        switch launch.mode {
+        case .project(let project):
+            rootPath = project.subject.root
+            storeRoot = project.store
+            initialSection = (project.subject.compare != nil || project.subject.view == .changes) ? .changes : .files
+            projectOrigin = project.origin
+        case .pane(let pane):
+            rootPath = pane.root
+            storeRoot = pane.store
+            initialSection = pane.explorer == .library ? .library : .files
+        case .editor(let editor):
+            rootPath = editor.root
+            storeRoot = editor.store
+            initialSection = .files
+        case .usage(let text):
+            return (.init(name: item.name, pass: false, detail: "parse: \(text)"), ["parsed": false])
+        default:
+            return (.init(name: item.name, pass: false, detail: "not a --pane, --editor, or --project launch"), ["parsed": false])
         }
+        guard let canonicalRoot = ProjectRepository.canonical(rootPath) else {
+            return (.init(name: item.name, pass: false, detail: "\(rootPath) is not a folder"), ["parsed": true])
+        }
+
         let state = ReadingStateStore(directory: nil)
         let platform = CheckRunner.platform()
-        let session = PaneSession(root: PaneRoot(path: project.subject.root), state: state, storeRoot: project.store, stateDirectory: directory)
-        let model = ReaderModel(reference: .file(path: "project:" + project.subject.root), platform: platform, state: state)
-        let surface = ReaderSurface(model: model, state: state, draftDirectory: directory.appendingPathComponent("Drafts"))
+        let session = PaneSession(root: PaneRoot(path: canonicalRoot), state: state, storeRoot: storeRoot,
+                                  stateDirectory: directory, initialSection: initialSection)
+        let workspace = EditorWorkspace(directory: directory.appendingPathComponent("Drafts"), store: storeRoot)
+        workspace.rootPath = canonicalRoot
+        let model = ReaderModel(reference: .file(path: "launch:" + canonicalRoot), platform: platform, state: state)
+        let surface = ReaderSurface(model: model, state: state, workspace: workspace, draftDirectory: directory.appendingPathComponent("Drafts"))
         let projectSurface = ProjectSurface(state: state, platform: platform, stateDirectory: directory, projectService: session.projects)
-        projectSurface.origin = project.origin
+        projectSurface.origin = projectOrigin
         let container = PaneContainer(session: session, document: surface, project: projectSurface)
         let window = CheckRunner.FocusedPanel(contentRect: NSRect(x: -20000, y: -20000, width: 820, height: 760),
                                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -2276,37 +2353,137 @@ struct ProjectLaunchVerification {
         container.frame = NSRect(x: 0, y: 0, width: 820, height: 760)
         window.orderFrontRegardless()
         defer { projectSurface.close(); window.close(); withExtendedLifetime(surface) {} }
-        let accepted = await container.showProject(project.subject)
+
+        await container.prepareRoot()
+        var accepted = false
+        switch launch.mode {
+        case .project(let project):
+            if project.subject.path == nil, project.subject.compare == nil, project.subject.view == .files, item.expect.view == "empty" {
+                await container.showEmpty(focusSection: nil)
+                accepted = true
+            } else {
+                accepted = await container.showProject(project.subject)
+            }
+        case .pane(let pane):
+            switch pane.subject {
+            case .file(let path):
+                if case .shown = await container.openFileTab(path: path, preview: false) { accepted = true }
+            case .document(let storePath, let document, let pin):
+                if let storeId = try? DirectoryStore(root: URL(fileURLWithPath: storePath)).storeId {
+                    let tabPin = pin.map { TabSubject.Pin(revision: $0.revision, digest: $0.digest) }
+                    if case .shown = await container.openStoredTab(root: FileAccess.canonicalPath(storePath), storeId: storeId,
+                                                                   document: document, pin: tabPin, preview: false) {
+                        accepted = true
+                    }
+                }
+            case .request(let path):
+                if case .stored(let store, let req, let file) = try? OpenIntake.classify(URL(fileURLWithPath: path)),
+                   (try? OpenIntake.accept(store, req, requestFile: file)) != nil {
+                    let pin = TabSubject.Pin(revision: req.revision, digest: req.digest)
+                    if case .shown = await container.openStoredTab(root: FileAccess.canonicalPath(store.root.path), storeId: store.storeId,
+                                                                   document: req.document, pin: pin, preview: false) {
+                        accepted = true
+                    }
+                }
+            case .empty:
+                await container.showEmpty(focusSection: pane.explorer == .library ? .library : nil)
+                accepted = true
+            }
+        case .editor(let editor):
+            if let (record, origin) = try? editor.load() {
+                workspace.launchOrigin = origin
+                workspace.add(record)
+                if let draft = workspace.active {
+                    container.registerDraftTab(draft)
+                    accepted = true
+                }
+            }
+        default:
+            break
+        }
         _ = try? await projectSurface.page.callJavaScript("document.documentElement.setAttribute('data-check-mode', ''); return true;")
+        _ = try? await surface.model.page.callJavaScript("document.documentElement.setAttribute('data-check-mode', ''); return true;")
 
         func observe() async -> [String: Any] {
-            let dom = (try? await projectSurface.page.callJavaScript("""
-            return [document.getElementById('app')?.dataset.view ?? '', (document.getElementById('place-state')?.textContent ?? '').trim(),
-                    (document.getElementById('location')?.textContent ?? '').trim(),
-                    String(document.querySelectorAll('#files-lines .ln').length), String(document.querySelectorAll('#changes-lines .dl').length)];
-            """)) as? [String] ?? []
-            var actual: [String: Any] = ["accepted": accepted, "view": dom.first ?? "", "placeState": dom.count > 1 ? dom[1] : "",
-                                         "location": dom.count > 2 ? dom[2] : "",
-                                         "fileLines": Int(dom.count > 3 ? dom[3] : "") ?? 0, "diffRows": Int(dom.count > 4 ? dom[4] : "") ?? 0]
-            let shown = projectSurface.view?.project
-            actual["path"] = shown?.path
-            actual["compareKind"] = shown?.compare?.kind
+            var actual: [String: Any] = [
+                "accepted": accepted,
+                "root": session.root.path,
+                "explorerSection": session.explorer.section.rawValue,
+                "tabs": session.tabs.count,
+            ]
+            if container.showingProject {
+                let dom = (try? await projectSurface.page.callJavaScript("""
+                return [document.getElementById('app')?.dataset.view ?? '', (document.getElementById('place-state')?.textContent ?? '').trim(),
+                        (document.getElementById('location')?.textContent ?? '').trim(),
+                        String(document.querySelectorAll('#files-lines .ln').length), String(document.querySelectorAll('#changes-lines .dl').length),
+                        document.querySelector('#explorer-tabs .exp-tab[aria-selected="true"]')?.dataset.section ?? ''];
+                """)) as? [String] ?? []
+                actual["view"] = dom.first ?? ""
+                actual["placeState"] = dom.count > 1 ? dom[1] : ""
+                actual["location"] = dom.count > 2 ? dom[2] : ""
+                actual["fileLines"] = Int(dom.count > 3 ? dom[3] : "") ?? 0
+                actual["diffRows"] = Int(dom.count > 4 ? dom[4] : "") ?? 0
+                if dom.count > 5, !dom[5].isEmpty { actual["domExplorer"] = dom[5] }
+                let shown = projectSurface.view?.project
+                actual["path"] = shown?.path
+                actual["compareKind"] = shown?.compare?.kind
+            } else {
+                let dom = (try? await surface.model.page.callJavaScript("""
+                return [document.getElementById('app')?.dataset.view ?? '', document.getElementById('app')?.dataset.surface ?? '',
+                        (document.getElementById('location')?.textContent ?? '').trim(),
+                        document.querySelector('#explorer-tabs .exp-tab[aria-selected="true"]')?.dataset.section ?? '',
+                        document.getElementById('empty-state')?.hidden === false ? 'empty-shown' : 'doc-shown'];
+                """)) as? [String] ?? []
+                let dataView = dom.first ?? ""
+                let dataSurface = dom.count > 1 ? dom[1] : ""
+                actual["view"] = dataView == "empty" ? "empty" : dataSurface
+                actual["location"] = dom.count > 2 ? dom[2] : ""
+                if dom.count > 3, !dom[3].isEmpty { actual["domExplorer"] = dom[3] }
+                actual["emptyState"] = dom.count > 4 ? dom[4] : ""
+                actual["documentReady"] = surface.model.page.documentReady
+                if case .file(let path) = surface.model.snapshot?.reference {
+                    actual["path"] = path
+                } else if case .stored(_, _, let docId) = surface.model.snapshot?.reference {
+                    actual["path"] = docId
+                }
+            }
             return actual
         }
+
         func matches(_ actual: [String: Any]) -> Bool {
-            // The page has settled once it states its place.
-            guard actual["accepted"] as? Bool == true, actual["view"] as? String == item.expect.view,
-                  !(actual["placeState"] as? String ?? "").isEmpty else { return false }
-            if let path = item.expect.path {
-                guard actual["path"] as? String == path else { return false }
-                // The page shows the file, not only the native record of it.
-                let shown = item.expect.view == "files" ? (actual["fileLines"] as? Int ?? 0) : (actual["diffRows"] as? Int ?? 0)
-                guard shown > 0 else { return false }
+            guard actual["accepted"] as? Bool == true else { return false }
+            if let root = item.expect.root, let expectedRoot = ProjectRepository.canonical(root),
+               actual["root"] as? String != expectedRoot { return false }
+            if let section = item.expect.explorerSection {
+                guard actual["explorerSection"] as? String == section,
+                      actual["domExplorer"] as? String == section else { return false }
             }
-            if let kind = item.expect.compareKind, actual["compareKind"] as? String != kind { return false }
-            if let words = item.expect.placeState, actual["placeState"] as? String != words { return false }
-            return true
+            guard actual["view"] as? String == item.expect.view else { return false }
+            switch item.expect.view {
+            case "files", "changes":
+                guard !(actual["placeState"] as? String ?? "").isEmpty else { return false }
+                if let path = item.expect.path {
+                    guard actual["path"] as? String == path else { return false }
+                    let shown = item.expect.view == "files" ? (actual["fileLines"] as? Int ?? 0) : (actual["diffRows"] as? Int ?? 0)
+                    guard shown > 0 else { return false }
+                }
+                if let kind = item.expect.compareKind, actual["compareKind"] as? String != kind { return false }
+                if let words = item.expect.placeState, actual["placeState"] as? String != words { return false }
+                return true
+            case "read":
+                guard actual["documentReady"] as? Bool == true else { return false }
+                if let path = item.expect.path {
+                    let canonical = ProjectRepository.canonicalFile(path) ?? path
+                    guard actual["path"] as? String == canonical else { return false }
+                }
+                return true
+            case "empty":
+                return actual["emptyState"] as? String == "empty-shown" && (actual["tabs"] as? Int ?? -1) == 0
+            default:
+                return false
+            }
         }
+
         var actual = await observe()
         let deadline = Date().addingTimeInterval(8)
         while !matches(actual), Date() < deadline {
@@ -2314,7 +2491,7 @@ struct ProjectLaunchVerification {
             actual = await observe()
         }
         let pass = matches(actual)
-        let detail = ["view", "path", "compareKind", "placeState", "location", "fileLines", "diffRows"]
+        let detail = ["view", "root", "explorerSection", "domExplorer", "path", "compareKind", "placeState", "location", "fileLines", "diffRows", "emptyState"]
             .map { "\($0) \(actual[$0].map { "\($0)" } ?? "none")" }.joined(separator: "; ")
         return (.init(name: item.name, pass: pass, detail: detail), actual)
     }
