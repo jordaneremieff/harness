@@ -11,7 +11,7 @@
 		draft: "Draft",
 	};
 	const fold = (text: string) => text.toLocaleLowerCase("en-AU");
-	const stored = (row: LibraryRow): row is LibraryStoredRow => row.kind !== "draft";
+	const stored = (row: LibraryRow): row is LibraryStoredRow => row.kind !== "draft" && row.kind !== "repository";
 	const key = (row: LibraryRow | LibrarySearchRow) => ("id" in row ? row.id : row.ref);
 	const time = (iso: string | null) => (iso ? Date.parse(iso) : Number.NaN);
 	/** Indices of the entries that are rows of documents, which a selection may hold. */
@@ -63,7 +63,8 @@
 		stored,
 		age,
 		meta(row) {
-			if (!stored(row)) return row.subtitle || KINDS.draft;
+			if (row.kind === "draft") return row.subtitle || KINDS.draft;
+			if (row.kind === "repository") return row.path;
 			const where = row.folder ?? KINDS[row.kind];
 			return `${where} · revision ${row.revision}`;
 		},

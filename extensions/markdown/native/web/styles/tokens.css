@@ -103,8 +103,11 @@
     /* The edge of a floating surface: a hairline that reads on the page in both appearances. */
     --edge: 0 0 0 1px light-dark(rgb(76 79 105 / .14), rgb(255 255 255 / .07));
 
-    --bar-h: 46px;
-    --outline-w: 252px;
+    --tabs-h: 36px;
+    --cmd-h: 46px;
+    --place-h: 30px;
+    --bar-h: calc(var(--tabs-h) + var(--cmd-h) + var(--place-h));
+    --explorer-w: 280px;
     /* Prose keeps a reading measure. A code block or table that needs more room takes the free width
        beside it, up to the wide measure: about 120 columns of code. */
     --measure: 38rem;

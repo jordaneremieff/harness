@@ -413,8 +413,12 @@ declare global {
 		title?(node: ProjectTreeNode, row: ProjectTreeRow): string;
 		/** The path of the file the view shows, whose row is selected. */
 		selected(): string | undefined;
-		/** Opens a file: Enter or a click on its row. */
+		/** Selects a file on single click or arrow-key navigation (for preview or comparison). */
+		select?(path: string, reason: "click" | "key"): void;
+		/** Opens a file: Enter or double-click on its row (or single click when `select` is absent). */
 		open(path: string): void;
+		/** Called when the user filters or toggles folders in the tree. */
+		onStateChange?(fromFilter: boolean): void;
 		/** Called with the rows before they are drawn, each time they change. */
 		onRows?(rows: readonly ProjectTreeRow[]): void;
 		/** A key of the view's own, on the active row; true when it handled the key. */
@@ -434,6 +438,8 @@ declare global {
 		redraw(): void;
 		/** Redraws after the view's own data changed: `onRows` runs again first. */
 		refresh(): void;
+		/** Re-applies the current filter input value without emitting a user state change. */
+		syncFilter(): void;
 		focusFilter(text?: string): void;
 		/** Empties the filter and forgets the folders closed under it. */
 		clear(): void;
@@ -476,6 +482,7 @@ declare global {
 		host: ReaderHost;
 		model: ProjectModelAPI;
 		syntax: ProjectSyntax;
+		explorer: ExplorerController;
 		request<T>(type: string, fields?: Record<string, unknown>): Promise<T>;
 		hostCommand(name: string, args?: Record<string, unknown>): Promise<unknown>;
 		toast(text: string, action?: { label: string; run: () => void }): void;
@@ -510,7 +517,8 @@ declare global {
 		check(): Promise<void>;
 		refresh(): Promise<void>;
 		place(): void;
-		focusPanel(): void;
+		scrollPos(): { scrollTop: number; scrollLeft: number };
+		restoreScroll(pos: { scrollTop: number; scrollLeft: number }): void;
 		reset(): void;
 		/** Draws comment counts and comments again after the review changed. */
 		comments(): void;
@@ -518,15 +526,11 @@ declare global {
 	interface ProjectFilesPart extends ProjectViewPart {
 		show(path?: string, line?: number): Promise<void>;
 		shownPath(): string | undefined;
-		focusFilter(text?: string): void;
-		/** Opens a Markdown file in the document reader: the focused tree row's, else the shown one. */
-		edit(): Promise<void>;
 		/** Marks files that the shown comparison changed. */
 		setChanged(paths: Set<string>): void;
 	}
 	interface ProjectChangesPart extends ProjectViewPart {
 		show(compare?: ProjectCompare, path?: string): Promise<void>;
-		focusFilter(text?: string): void;
 		shownPath(): string | undefined;
 		changedPaths(): Set<string>;
 		hunk(direction: 1 | -1): void;

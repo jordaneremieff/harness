@@ -13,7 +13,7 @@
 			localFile: "Local file",
 			published: "Published document",
 		})[kind] ?? "Document";
-	api.createViewsUI = (ctx, navigation) => {
+	api.createViewsUI = (ctx, navigation, options = {}) => {
 		const { controller, host, app } = ctx,
 			menu = get("#docmenu"),
 			panel = get("#viewpanel"),
@@ -73,8 +73,7 @@
 		}
 		function openRow(row: LibraryRow) {
 			palette.close();
-			if (api.libraryModel.stored(row)) void ctx.hostCommand("openDocument", { document: row.id });
-			else void ctx.hostCommand("open", { ref: row.ref });
+			void ctx.hostCommand("open", { ref: row.ref });
 		}
 		function fillHeadings(query: string) {
 			items = ctx
@@ -152,7 +151,7 @@
 						"span",
 						{ class: "meta" },
 						api.libraryModel.age(
-							api.libraryModel.stored(item.row) ? (item.row.readAt ?? item.row.updatedAt) : item.row.age,
+							item.row.kind === "draft" ? item.row.age : (item.row.readAt ?? item.row.updatedAt),
 							Date.now(),
 						),
 					),
@@ -451,7 +450,6 @@
 					...standingItems(),
 					el("div", { class: "sep" }),
 					item("Open…", "open", () => views.open(), "cmd+O"),
-					item("Library", "library", () => void ctx.hostCommand("showLibrary"), "cmd+shift+L"),
 					item("New draft", "new", () => {
 						void ctx.hostCommand("newDraft");
 					}),
@@ -553,7 +551,7 @@
 							"library",
 							() => {
 								palette.close();
-								void ctx.hostCommand("showLibrary");
+								options.focusLibrary?.();
 							},
 							{ className: "link" },
 						),

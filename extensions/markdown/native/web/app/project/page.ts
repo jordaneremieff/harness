@@ -3,8 +3,6 @@
 	const api = root.reader;
 	const { element: el, icon, get } = api.uiDOM;
 	const BRANCH = "M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M18 9a9 9 0 0 1-9 9";
-	const OPEN_READER = "M6 3h8l5 5v4 M14 3v6h5 M6 3v18h5 M13 21l1-3 6-6 2 2-6 6z";
-	const NARROW = 560;
 	const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 	function glyph(path: string) {
@@ -12,7 +10,6 @@
 		svg.querySelector("path")?.setAttribute("d", path);
 		return svg;
 	}
-	/** An icon-only bar control. Its hover help names the action and its key. */
 	function barButton(label: string, image: string, key: string, run: () => void) {
 		const b = el(
 			"button",
@@ -32,8 +29,10 @@
 		let info: ProjectInfo | null = null,
 			subject: ProjectSubject = { root: "/", view: "files" },
 			zoom: ReaderZoom = { level: 1, canIn: true, canOut: true },
+			activeTabId: string | null = null,
 			toastTimer: ReturnType<typeof setTimeout> | undefined,
 			checking = false;
+		const tabScrolls = new Map<string, { scrollTop: number; scrollLeft: number }>();
 
 		function listen(target: EventTarget, type: string, handler: EventListener) {
 			target.addEventListener(type, handler);
@@ -49,6 +48,10 @@
 				box.hidden = true;
 			}, 2400);
 		}
+		function notice(text: string, tone = "info", actions: { label: string; run: () => void }[] = []) {
+			if (actions.length) toast(text, actions[0]);
+			else if (tone === "warn") toast(text);
+		}
 		async function hostCommand(name: string, args: Record<string, unknown> = {}) {
 			try {
 				return await host.request("command", { name, args });
@@ -63,9 +66,6 @@
 			path = get("#location"),
 			state = get("#place-state");
 		let placed: string | null = null;
-		// Refit when the line's width, the zoom or the state's words change the room the path has.
-		// The refit changes the sizes it observes, so it runs in the next task, outside the observer's
-		// delivery, which would otherwise report a loop on each width or zoom change.
 		let refit: ReturnType<typeof setTimeout> | undefined;
 		const fit = new ResizeObserver(() => {
 			clearTimeout(refit);
@@ -76,10 +76,10 @@
 		});
 		fit.observe(location.parentElement ?? location);
 		fit.observe(state);
-		for (const glyph of location.querySelectorAll(".copy-glyph")) fit.observe(glyph);
+		for (const item of location.querySelectorAll(".copy-glyph")) fit.observe(item);
+		off.push(() => fit.disconnect());
 		function place(absolute: string | null, words: string) {
 			placed = absolute;
-			readerButton.hidden = !(subject.view === "files" && absolute && model.isMarkdown(subject.path ?? ""));
 			const { head, end } = model.elide(absolute ?? info?.rootDisplay ?? "");
 			location.hidden = !absolute && !info;
 			location.disabled = !absolute;
@@ -87,7 +87,6 @@
 			location.title = "Copy path (⌥⌘C)";
 			state.replaceChildren(subject.view === "changes" ? glyph(BRANCH) : "", el("span", {}, words));
 			state.dataset.view = subject.view;
-			// Last, once the state's words and the copy glyph take their room.
 			api.uiDOM.fitPath(path, head, end);
 		}
 		async function copyPath(absolute: string) {
@@ -96,39 +95,6 @@
 		location.addEventListener("click", () => {
 			if (placed) void copyPath(placed);
 		});
-
-		// The panel is docked beside the content, and a drawer over it in a narrow window.
-		const narrow = () => app.clientWidth < NARROW;
-		function togglePanel() {
-			if (!narrow()) app.dataset.outline = app.dataset.outline === "closed" ? "open" : "closed";
-			else if (!closeDrawer()) openDrawer();
-			panelButton.setAttribute("aria-pressed", String(panelShown()));
-		}
-		function openDrawer() {
-			app.dataset.drawer = "open";
-			part().focusPanel();
-		}
-		/**
-		 * Files with no file open has only its tree to show: in a narrow window, entering it opens
-		 * the drawer on the tree rather than an empty page. Changes always shows a file or says why
-		 * it has none.
-		 */
-		function offerTree() {
-			if (subject.view !== "files" || files.shownPath() || !narrow() || app.dataset.drawer === "open") return;
-			openDrawer();
-			panelButton.setAttribute("aria-pressed", String(panelShown()));
-		}
-		function panelShown() {
-			return narrow() ? app.dataset.drawer === "open" : app.dataset.outline !== "closed";
-		}
-		// A closed drawer hands the focus to the content it covered.
-		function closeDrawer() {
-			if (app.dataset.drawer !== "open") return false;
-			delete app.dataset.drawer;
-			panelButton.setAttribute("aria-pressed", String(panelShown()));
-			get(subject.view === "files" ? "#files-scroll" : "#changes-scroll").focus({ preventScroll: true });
-			return true;
-		}
 
 		// Comments on code: one review per project, shown under the lines of Files and Changes.
 		const review = api.createProjectReview(
@@ -156,6 +122,31 @@
 			},
 		);
 		off.push(() => review.dispose());
+
+		let tabs: ReaderTabsUI | undefined;
+		const explorer = api.createExplorer({
+			host,
+			app,
+			hasContents: false,
+			toast,
+			notice,
+			hostCommand,
+			commentCount: (filePath) => review.count(filePath),
+			onChangedPaths: (paths) => files.setChanged(paths),
+			onSync(open, available) {
+				tabs?.syncExplorer(open, available);
+			},
+			onFocusReturn() {
+				get(subject.view === "files" ? "#files-scroll" : "#changes-scroll").focus({ preventScroll: true });
+			},
+		});
+		tabs = api.createTabs({
+			host,
+			hostCommand,
+			onToggleExplorer: () => explorer.toggle(),
+		});
+		tabs.syncExplorer(explorer.state.open, explorer.available);
+
 		async function openCode(code: { subject: "file" | "compare"; compare?: ProjectCompare; path: string }) {
 			if (code.subject === "file") {
 				setView("files");
@@ -172,6 +163,7 @@
 			review,
 			model,
 			syntax: api.syntax,
+			explorer,
 			request: <T>(type: string, fields: Record<string, unknown> = {}) => host.request(type, fields) as Promise<T>,
 			hostCommand,
 			toast,
@@ -183,7 +175,7 @@
 				subject = next as unknown as ProjectSubject;
 			},
 			place,
-			closeDrawer,
+			closeDrawer: () => explorer.closeDrawer(),
 			changed: (paths) => files.setChanged(paths),
 			async showFiles(path, line) {
 				setView("files");
@@ -197,11 +189,6 @@
 			copyPath,
 		};
 
-		// The bar: panel, title and its menu, Files | Changes, Find, View and Ask.
-		const panelButton = barButton("Files panel", "outline", "⌃⌘S", togglePanel);
-		panelButton.id = "b-outline";
-		panelButton.setAttribute("aria-controls", "panel");
-		panelButton.setAttribute("aria-pressed", "true");
 		const title = el(
 			"button",
 			{
@@ -219,29 +206,6 @@
 			drawMenu();
 			get("#docmenu").togglePopover();
 		});
-		const filesButton = el(
-				"button",
-				{ type: "button", class: "seg-b", id: "b-files", "aria-pressed": "true", "aria-keyshortcuts": "Meta+1" },
-				"Files",
-			),
-			changesButton = el(
-				"button",
-				{ type: "button", class: "seg-b", id: "b-changes", "aria-pressed": "false", "aria-keyshortcuts": "Meta+2" },
-				"Changes",
-			),
-			switcher = el(
-				"div",
-				{ class: "seg", id: "surface-switch", role: "group", "aria-label": "View" },
-				filesButton,
-				changesButton,
-			);
-		filesButton.addEventListener("click", () => void enter("files"));
-		changesButton.addEventListener("click", () => void enter("changes"));
-		// A Markdown file in Files opens in the document reader; for any other file the action is hidden.
-		const readerButton = barButton("Open in reader", "doc", "⌘E", () => void files.edit());
-		readerButton.id = "b-open-reader";
-		readerButton.replaceChildren(glyph(OPEN_READER));
-		readerButton.hidden = true;
 		const findButton = barButton("Find", "search", "⌘F", () => openFind());
 		findButton.id = "b-find";
 		const viewButton = barButton("Text and appearance", "text", "", () => {
@@ -253,7 +217,6 @@
 		askButton.id = "b-ask";
 		askButton.classList.add("agent");
 
-		// Find: a literal search of the shown lines, without case.
 		const findInput = el("input", {
 				type: "search",
 				"aria-label": "Find",
@@ -273,7 +236,6 @@
 			matchIndex = -1,
 			searchTicket = 0;
 		const part = () => (subject.view === "files" ? files : changes);
-		/** Matches in the lines the view searches; a later search wins over one still reading its lines. */
 		async function search() {
 			const ticket = ++searchTicket,
 				shown = part(),
@@ -323,17 +285,7 @@
 				closeFind();
 			}
 		});
-		bar.append(
-			panelButton,
-			title,
-			findBar,
-			el("span", { class: "spacer" }),
-			switcher,
-			readerButton,
-			findButton,
-			viewButton,
-			askButton,
-		);
+		bar.append(title, findBar, el("span", { class: "spacer" }), findButton, viewButton, askButton);
 
 		function drawAsk() {
 			const reason = info?.capabilities.live === true ? "" : api.projectReviewModel.notConnected;
@@ -356,14 +308,13 @@
 			return b;
 		}
 		function drawMenu() {
-			const items: Node[] = [menuItem("Open Folder…", "open", () => void hostCommand("openFolder"), "⇧⌘O")];
-			// The panel's own bar button gives way in a narrow window; the menu always reaches it.
-			items.push(
+			const items: Node[] = [
+				menuItem("Open Folder…", "open", () => void hostCommand("openFolder"), "⇧⌘O"),
 				menuItem("Text and appearance…", "text", () => {
 					drawViewPanel();
 					get("#viewpanel").showPopover();
 				}),
-			);
+			];
 			const recent = (info?.recent ?? []).filter((item) => item.root !== subject.root);
 			if (recent.length) items.push(el("div", { class: "sep" }), el("div", { class: "sec" }, "Recent"));
 			for (const item of recent)
@@ -377,7 +328,6 @@
 			get("#docmenu").replaceChildren(...items);
 		}
 
-		// Text and appearance, saved through the host like the reader's own settings.
 		function applySettings(patch: Record<string, unknown>) {
 			const html = document.documentElement;
 			if (patch.zoom) {
@@ -466,28 +416,29 @@
 			ctx.update({ view });
 			app.dataset.view = view;
 			app.dataset.surface = view;
-			filesButton.setAttribute("aria-pressed", String(view === "files"));
-			changesButton.setAttribute("aria-pressed", String(view === "changes"));
-		}
-		async function enter(view: ProjectSubject["view"]) {
-			setView(view);
-			await part().enter();
-			offerTree();
 		}
 		function reset() {
 			files.reset();
 			changes.reset();
+			tabScrolls.clear();
 			closeFind();
+		}
+		function restoreTabScroll(tabId: string | null, hasLine: boolean) {
+			if (!tabId || hasLine) return;
+			const saved = tabScrolls.get(tabId);
+			if (saved) part().restoreScroll(saved);
 		}
 		function navigate(next: ProjectSubject) {
 			if (next.root !== subject.root) reset();
 			subject = { ...next };
 			setView(next.view);
+			const tabId = activeTabId;
+			const hasLine = next.line !== undefined;
 			const shown =
 				next.view === "files"
-					? files.show(next.path, next.line).then(offerTree)
+					? files.show(next.path, next.line)
 					: changes.show(next.compare ?? { kind: "uncommitted" }, next.path);
-			void shown.catch((error) => toast(message(error)));
+			void shown.then(() => restoreTabScroll(tabId, hasLine)).catch((error) => toast(message(error)));
 		}
 		function receiveProject(message: ProjectInfo) {
 			if (info && info.subject.root !== message.subject.root) reset();
@@ -498,6 +449,14 @@
 			review.show(message);
 			navigate(message.subject);
 		}
+		function handlePane(pane: PaneMessage) {
+			if (activeTabId) tabScrolls.set(activeTabId, part().scrollPos());
+			const liveIds = new Set(pane.tabs.map((tab) => tab.id));
+			for (const id of tabScrolls.keys()) if (!liveIds.has(id)) tabScrolls.delete(id);
+			const active = pane.tabs.find((tab) => tab.active && (tab.kind === "code" || tab.kind === "comparison"));
+			activeTabId = active?.id ?? null;
+			tabs?.update(pane.tabs, pane.explorerAvailable);
+		}
 		function command(name: string, args: Record<string, unknown>) {
 			const actions: Record<string, () => unknown> = {
 				applySettings: () => applySettings(args),
@@ -507,12 +466,12 @@
 				selectAll,
 				findNext: () => step(1),
 				findPrevious: () => step(-1),
-				toggleOutline: togglePanel,
 				escape: escapeKey,
 			};
 			actions[name]?.();
 		}
 		off.push(
+			host.on("pane", (m) => handlePane(m as unknown as PaneMessage)),
 			host.on("project", (m) => receiveProject(m as unknown as ProjectInfo)),
 			host.on("projectNavigate", (m) => navigate((m as { subject: ProjectSubject }).subject)),
 			host.on("command", (m) => {
@@ -521,20 +480,16 @@
 			}),
 		);
 
-		// Keys. Typing in a field stays there; the command keys work everywhere.
 		function escapeKey() {
-			if (closeFind() || closeDrawer()) return;
+			if (closeFind() || explorer.closeDrawer()) return;
 			if (document.querySelector(":popover-open")) return;
 			if (review.close()) return;
 			void hostCommand("returnFocus");
 		}
-		/** The modifiers and key of an event as one name, such as "alt+meta+ArrowDown". */
 		function chord(event: KeyboardEvent) {
 			const mods = [event.ctrlKey && "ctrl", event.altKey && "alt", event.shiftKey && "shift", event.metaKey && "meta"];
 			return [...mods.filter(Boolean), keyName(event)].join("+");
 		}
-		// Letters and digits go by the character, except with Option, which composes another
-		// character: then the physical key names them.
 		function keyName(event: KeyboardEvent) {
 			if (event.altKey && /^(Key|Digit)/u.test(event.code)) return event.code;
 			if (/^[a-z]$/iu.test(event.key)) return `Key${event.key.toUpperCase()}`;
@@ -542,8 +497,8 @@
 		}
 		const inChanges = (run: () => unknown) => () => (subject.view === "changes" ? run() : false);
 		const inField = () => !!document.activeElement?.closest("input, textarea, select");
-		/** Select All in a field selects its text; elsewhere it selects every line of the shown view. */
 		function selectAll() {
+			if (explorer.library.selectAll()) return;
 			const field = document.activeElement;
 			if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) return field.select();
 			const range = document.createRange(),
@@ -560,15 +515,15 @@
 			"alt+meta+ArrowUp": inChanges(() => changes.file(-1)),
 			"alt+meta+KeyO": inChanges(() => changes.openInFiles()),
 			"alt+meta+KeyA": inChanges(() => changes.toggleAll()),
-			"ctrl+meta+KeyS": togglePanel,
+			"ctrl+meta+KeyS": () => explorer.toggle(),
 			"shift+meta+KeyO": () => hostCommand("openFolder"),
-			"meta+Digit1": () => enter("files"),
-			"meta+Digit2": () => enter("changes"),
 			"meta+KeyR": () => part().refresh(),
-			"meta+KeyE": () => (subject.view === "files" ? files.edit() : false),
 			"meta+KeyD": () => review.askSelection(),
 			"alt+meta+KeyM": () => review.askWhole(),
-			"meta+KeyF": openFind,
+			"meta+KeyF": () => {
+				if (document.activeElement?.closest("#explorer")) explorer.focusFilter();
+				else openFind();
+			},
 			"meta+KeyA": () => (inField() ? false : selectAll()),
 			"meta+KeyG": () => step(1),
 			"shift+meta+KeyG": () => step(-1),
@@ -582,18 +537,14 @@
 		}
 		function typeToFilter(event: KeyboardEvent) {
 			const target = event.target as HTMLElement | null;
-			// A key with Command, Control or Option is a command, which the View menu or the keys above own.
 			const command = event.metaKey || event.ctrlKey || event.altKey;
 			if (command || event.key.length !== 1 || event.key === " ") return false;
-			if (target?.closest("input, textarea, select, [popover], [role=tree]")) return false;
-			part().focusFilter(event.key);
+			if (target?.closest("input, textarea, select, [popover], [role=tree], #library-list")) return false;
+			explorer.focusFilter(event.key);
 			return true;
 		}
 		listen(document, "keydown", key as EventListener);
 
-		// Each text field keeps its own Undo and Redo. WebKit's one history for the page would undo
-		// typing in whichever field had it, also a field the page has since cleared, such as the
-		// overall comment of a sent batch.
 		const fieldHistory = api.createFieldHistory();
 		function textField(target: EventTarget | null) {
 			if (target instanceof HTMLTextAreaElement) return target;
@@ -611,8 +562,6 @@
 			if (focused) fieldHistory.step(focused, event.inputType === "historyUndo" ? "undo" : "redo");
 		}) as EventListener);
 
-		// A changed file on disk shows the refresh notice when the window comes back; the content
-		// stays until Refresh.
 		async function check() {
 			if (checking || !info) return;
 			checking = true;
@@ -624,41 +573,6 @@
 		}
 		listen(window, "focus", () => void check());
 
-		get("#scrim").addEventListener("click", () => closeDrawer());
-		const grip = get("#grip"),
-			// The panel's default width is the stylesheet's; a double click on the grip returns to it.
-			panelWidth = Number.parseFloat(getComputedStyle(app).getPropertyValue("--outline-w"));
-		grip.setAttribute("aria-valuenow", String(panelWidth));
-		grip.setAttribute("aria-valuemin", "240");
-		function setWidth(width: number) {
-			const value = Math.round(Math.max(240, Math.min(460, width)));
-			app.style.setProperty("--outline-w", `${value}px`);
-			grip.setAttribute("aria-valuenow", String(value));
-		}
-		let dragging: number | null = null;
-		grip.addEventListener("pointerdown", (event) => {
-			// A drag of the edge moves it; it selects no text in the panel.
-			event.preventDefault();
-			dragging = event.pointerId;
-			grip.setPointerCapture(event.pointerId);
-			app.toggleAttribute("data-resizing", true);
-		});
-		grip.addEventListener("pointermove", (event) => {
-			if (dragging === event.pointerId) setWidth(event.clientX - app.getBoundingClientRect().left);
-		});
-		const stop = () => {
-			dragging = null;
-			app.removeAttribute("data-resizing");
-		};
-		grip.addEventListener("pointerup", stop);
-		grip.addEventListener("pointercancel", stop);
-		grip.addEventListener("dblclick", () => setWidth(panelWidth));
-		grip.addEventListener("keydown", (event) => {
-			if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-			event.preventDefault();
-			setWidth(Number(grip.getAttribute("aria-valuenow")) + (event.key === "ArrowRight" ? 16 : -16));
-		});
-
 		setView("files");
 		place(null, "");
 		drawAsk();
@@ -666,8 +580,11 @@
 		return {
 			host,
 			dispose() {
+				clearTimeout(toastTimer);
 				for (const fn of off) fn();
 				off.length = 0;
+				tabs?.dispose();
+				explorer.dispose();
 				host.dispose();
 			},
 		};

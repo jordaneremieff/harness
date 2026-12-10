@@ -1,14 +1,14 @@
 /* ------------------------------------------------------------------ bar */
 @layer components {
   .bar {
-    position: absolute; z-index: 6; top: 0; left: 0; right: 0;
-    height: var(--bar-h);
+    position: absolute; z-index: 6; top: var(--tabs-h); left: 0; right: 0;
+    height: var(--cmd-h);
     display: flex; align-items: center; gap: 4px;
     padding: 0 10px 0 8px;
     border-bottom: 1px solid transparent;
     transition: background .18s, border-color .18s;
   }
-  #app[data-scrolled] .bar, #app:has(.outline:hover) .bar {
+  #app[data-scrolled] .bar, #app:has(.explorer:hover) .bar {
     background: color-mix(in oklch, var(--paper) 94%, transparent);
     backdrop-filter: blur(18px) saturate(1.6);
     -webkit-backdrop-filter: blur(18px) saturate(1.6);
@@ -456,8 +456,8 @@
     position: absolute; z-index: 5; top: calc(var(--bar-h) + 6px); left: 0; right: 0; display: grid; gap: 6px; padding: 0 12px; pointer-events: none;
     max-height: calc(100% - var(--bar-h) - 12px); overflow-y: auto; overscroll-behavior: contain;
   }
-  #app:not([data-outline="closed"]) .notices { left: var(--outline-w); }
-  @media (width < 1100px) { #app:not([data-outline="closed"]) .notices { left: 0; } }
+  #app:not([data-explorer="closed"]) .notices { left: var(--explorer-w); }
+  @media (width < 680px) { #app:not([data-explorer="closed"]) .notices { left: 0; } }
   .notice {
     pointer-events: auto;
     justify-self: center; width: min(var(--measure), 100%);
@@ -533,8 +533,6 @@
 
 @layer states {
   [hidden] { display: none !important; }
-  /* The way back to the view that opened the document keeps its size beside the title. */
-  .bar > #b-back { flex-shrink: 0; }
   /* Keep is filled when the document is kept. */
   .btn-i.keep[aria-pressed="true"] { color: var(--accent-text); }
   .btn-i.keep[aria-pressed="true"] .i { fill: currentColor; }
@@ -561,8 +559,8 @@
   /* While find is open, the bar's own Find control is redundant and the find section takes the
      spacer's room; the controls after it stay at the right edge. */
   #app[data-find] #b-find, #app[data-find] .bar .spacer { display:none; }
-  #jumps { position:absolute; bottom:18px; left:calc(var(--outline-w) + 18px); z-index:9; display:flex; gap:6px; }
-  #app[data-outline="closed"] #jumps { left:18px; }
+  #jumps { position:absolute; bottom:18px; left:calc(var(--explorer-w) + 18px); z-index:9; display:flex; gap:6px; }
+  #app[data-explorer="closed"] #jumps { left:18px; }
   .back { display:flex; align-items:center; gap:5px; height:var(--ctl); padding:0 12px; border-radius:var(--r); background:var(--raised); box-shadow:var(--shadow),var(--edge); color:var(--ink-2); font:500 12.5px/1.2 var(--font); }
   .back:hover { color:var(--heading); background:color-mix(in oklch,var(--hover) 50%,var(--raised)); }
   .back .i { width:14px; height:14px; }
@@ -626,12 +624,10 @@
   .image-stage { min-height:240px;max-height:60vh;overflow:auto;display:grid;place-items:center;background:var(--sunk);border-radius:var(--r-l);padding:16px; }
   .image-stage[data-zoom="fit"] img { max-width:100%;max-height:55vh;width:auto;height:auto;object-fit:contain; }.image-stage[data-zoom="actual"] { display:block; }.image-stage[data-zoom="actual"] img { max-width:none; }
   @media (width < 860px) {
-    #jumps { left:12px; }
     /* Replace opens as a second row of the bar, so the find field keeps its room. The place line
        and the content move down by that row, and the first row keeps its controls where they were. */
-    #app[data-find][data-replace] { --bar-h:calc(88px + var(--place-h)); }
-    #app[data-find][data-replace] .place-line { top:88px; }
-    #app[data-find][data-replace] .bar { height:88px; align-items:flex-start; padding-block:7px; }
+    #app[data-find][data-replace] { --cmd-h: 88px; }
+    #app[data-find][data-replace] .bar { align-items:flex-start; padding-block:7px; }
     #app[data-find][data-replace] .bar > .find { flex-wrap:wrap; row-gap:4px; }
     #app[data-find][data-replace] .find .field:not(.replace) { flex-basis:0; }
     #app[data-find][data-replace] .find .replace {
@@ -656,8 +652,11 @@
     .seltools { max-width:calc(100cqw - 16px); }.seltools .copy-selection { font-size:0;gap:0; }
     #app[data-find] .bar :is(.status[data-state="saved"],.history-controls,#b-ask) { display:none; }
   }
+  @media (width < 680px) {
+    #jumps { left:12px; }
+  }
   @media (width < 420px) {
-    #app[data-find] .bar :is(#b-outline,#b-edit,#b-back) { display:none; }
+    #app[data-find] .bar #b-edit { display:none; }
   }
   /* Find keeps its controls and count in the narrowest bar: smaller buttons, a tighter field. */
   @media (width < 360px) {

@@ -210,7 +210,7 @@
 	}
 	// The version of the envelope that the page and the native shell both speak. Each half refuses
 	// every other version, so a page and an executable from different installs never mix.
-	const ENVELOPE = 6;
+	const ENVELOPE = 7;
 	// An envelope of another version: the page and the native shell came from different installs.
 	function otherVersion(value: unknown) {
 		const v = value && typeof value === "object" ? (value as Fields).v : undefined;
@@ -298,14 +298,15 @@
 	function settings(value: unknown, complete = false) {
 		const s = object(value);
 		if (complete)
-			ensure(["zoom", "codeWrap", "appearance", "outlineWidth", "outlineOpen"].every((key) => s[key] !== undefined));
+			ensure(["zoom", "codeWrap", "appearance", "explorerWidth", "explorerOpen"].every((key) => s[key] !== undefined));
 		ensure(
 			optional(s.zoom, zoom) &&
 				optional(s.codeWrap, (v) => typeof v === "boolean") &&
 				optional(s.appearance, (v) => one(v, ["system", "light", "dark"])) &&
 				optional(s.darkTheme, (v) => one(v, ["frappe", "macchiato", "mocha"])),
 		);
-		ensure(optional(s.outlineWidth, number) && optional(s.outlineOpen, (v) => typeof v === "boolean"));
+		ensure(optional(s.explorerWidth, number) && optional(s.explorerOpen, (v) => typeof v === "boolean"));
+		ensure(s.outlineWidth === undefined && s.outlineOpen === undefined);
 	}
 	// The place of the document on disk, or the reason that it has none. The shape is closed.
 	function location(value: unknown) {
@@ -332,12 +333,7 @@
 				typeof m.capturedSource === "boolean",
 		);
 		if (m.location !== undefined) location(m.location);
-		// A document opened from a project names the way back to it.
-		if (m.back !== undefined) {
-			const b = object(m.back);
-			keys(b, ["label"]);
-			ensure(string(b.label, 200));
-		}
+		ensure(m.back === undefined);
 		// A stored document has a standing in the person's Library; a draft or a local file has none.
 		ensure((!complete && m.standing === undefined) || m.standing === null || one(m.standing, STANDINGS));
 		ensure(Array.isArray(m.revisions));
@@ -384,6 +380,7 @@
 		ensure(optional(m.label, (v) => string(v, 80, true)));
 		for (const item of m.ranges) range(item);
 	}
+	const EXPLORER_SECTIONS = ["files", "changes", "library", "contents"];
 	const pageCommands = [
 		"back",
 		"forward",
@@ -393,7 +390,8 @@
 		"findNext",
 		"findPrevious",
 		"replace",
-		"toggleOutline",
+		"toggleExplorer",
+		"focusExplorer",
 		"askSelection",
 		"askDocument",
 		"copyMarkdown",
@@ -417,6 +415,11 @@
 		if (m.name === "applySettings") settings(args);
 		if (m.name === "imageZoom") ensure(one(args.mode, ["fit", "actual"]));
 		if (m.name === "inspectImage") ensure(integer(args.index) && optional(args.zoom, (v) => one(v, ["fit", "actual"])));
+		if (m.name === "toggleExplorer") keys(args, []);
+		if (m.name === "focusExplorer") {
+			keys(args, ["section"]);
+			ensure(one(args.section, EXPLORER_SECTIONS));
+		}
 	}
 	function native(value: unknown) {
 		const m = envelope(value);
@@ -512,7 +515,14 @@
 		"setReviewComment",
 		"setReviewDraft",
 		"save",
-		"back",
+		"tabActivate",
+		"tabClose",
+		"tabKeep",
+		"tabNew",
+		"explorerOpenPath",
+		"explorerOpenChange",
+		"explorerOpenLibrary",
+		"toggleExplorer",
 	];
 	function hostCommand(m: Fields) {
 		ensure(one(m.name, hostCommands));
@@ -543,15 +553,43 @@
 		open: (a) => ensure(string(a.ref, 8192)),
 		showRevision: (a) => ensure(integer(a.n)),
 		showLatest: (a) => ensure(Object.keys(a).length === 0),
-		back: (a) => keys(a, []),
+		tabActivate: (a) => {
+			keys(a, ["id"]);
+			ensure(string(a.id, 200));
+		},
+		tabClose: (a) => {
+			keys(a, ["id"]);
+			ensure(string(a.id, 200));
+		},
+		tabKeep: (a) => {
+			keys(a, ["id"]);
+			ensure(string(a.id, 200));
+		},
+		tabNew: (a) => keys(a, []),
+		explorerOpenPath: (a) => {
+			keys(a, ["path", "preview"]);
+			ensure(relativePath(a.path) && typeof a.preview === "boolean");
+		},
+		explorerOpenChange: (a) => {
+			keys(a, ["compare", "path"]);
+			projectCompare(a.compare);
+			ensure(relativePath(a.path));
+		},
+		explorerOpenLibrary: (a) => {
+			keys(a, ["ref", "preview"]);
+			ensure(string(a.ref, 8192) && typeof a.preview === "boolean");
+		},
+		toggleExplorer: (a) => keys(a, []),
 		pickImage(a) {
 			ensure(integer(a.generation));
 			range(a.range);
 		},
 		// The page zoom never changes through saved settings: the host owns it, and Zoom asks it for a step.
 		saveSettings(a) {
-			settings(a.patch);
-			ensure(object(a.patch).zoom === undefined);
+			keys(a, ["patch"]);
+			const patch = object(a.patch);
+			keys(patch, ["codeWrap", "appearance", "darkTheme", "explorerWidth", "explorerOpen"]);
+			settings(patch);
 		},
 		zoom(a) {
 			keys(a, ["step"]);
@@ -789,7 +827,6 @@
 		review: "html",
 		markdown: "html",
 		library: "rows",
-		libraryPreview: "blocks",
 	};
 	function replyBody(kind: string, fields: Fields) {
 		if (kind === "render") return "blocks";
@@ -931,10 +968,6 @@
 			ensure(relativePath(m.path) && optional(m.oldPath, relativePath));
 			ensure(optional(m.context, (v) => v === "full" || integer(v, 100000)));
 		},
-		projectOpenFile(m: Fields) {
-			keys(m, ["v", "type", "id", "path", "line"]);
-			ensure(relativePath(m.path) && optional(m.line, (v) => integer(v) && v > 0));
-		},
 		projectSetReviewed(m: Fields) {
 			keys(m, ["v", "type", "id", "compare", "path", "oldDigest", "newDigest", "reviewed"]);
 			projectCompare(m.compare);
@@ -1050,7 +1083,6 @@
 		projectDiff: diffReply,
 		projectToken: (m) => ensure(string(m.token, 8192, true)),
 		projectLog: logReply,
-		projectOpenFile() {},
 		projectReviewed: reviewedReply,
 		projectSetReviewed: (m) => ensure(typeof m.stored === "boolean"),
 	};
@@ -1077,18 +1109,15 @@
 		if (Object.hasOwn(projectReplies, kind)) projectReplies[kind](m, fields);
 		return m;
 	}
-	// The Library: the stored documents of the person's store by standing, and his drafts.
+	// The Library: the stored documents of the person's store by standing, drafts, and repository documents.
 	const STANDINGS = ["inbox", "kept", "trash"],
-		SCOPES = ["inbox", "kept", "drafts", "trash"],
+		SCOPES = ["inbox", "kept", "drafts", "repository", "trash"],
 		SORTS = ["updated", "read"],
 		STORED = ["published", "response", "file"],
-		LIBRARY_QUERIES = ["library", "librarySearch", "libraryPreview"],
+		LIBRARY_QUERIES = ["library", "librarySearch"],
 		LIBRARY_ROWS = 2000;
 	function documentId(value: unknown): value is string {
 		return typeof value === "string" && /^md-[0-9a-f]{20}$/u.test(value);
-	}
-	function libraryPlace(m: Fields) {
-		ensure(one(m.scope, SCOPES) && one(m.sort, SORTS) && (m.selected === null || documentId(m.selected)));
 	}
 	const libraryQueries: Record<string, (m: Fields) => void> = {
 		library(m) {
@@ -1099,16 +1128,12 @@
 			keys(m, ["v", "type", "id", "kind", "scope", "text"]);
 			ensure(one(m.scope, SCOPES) && string(m.text, 200) && m.text.trim());
 		},
-		libraryPreview(m) {
-			keys(m, ["v", "type", "id", "kind", "document"]);
-			ensure(documentId(m.document));
-		},
 	};
 	const isoTime = (v: unknown) => string(v, 64) && !Number.isNaN(Date.parse(v));
 	function storedRow(value: unknown) {
 		const r = object(value);
-		keys(r, ["id", "kind", "title", "folder", "revision", "updatedAt", "readAt", "standing"]);
-		ensure(documentId(r.id) && one(r.kind, STORED) && string(r.title, 8192, true));
+		keys(r, ["id", "ref", "kind", "title", "folder", "revision", "updatedAt", "readAt", "standing"]);
+		ensure(documentId(r.id) && string(r.ref, 8192) && one(r.kind, STORED) && string(r.title, 8192, true));
 		ensure((r.folder === null || string(r.folder, 4096)) && revision(r.revision) && isoTime(r.updatedAt));
 		ensure((r.readAt === null || isoTime(r.readAt)) && one(r.standing, STANDINGS));
 	}
@@ -1119,54 +1144,53 @@
 		ensure(string(r.subtitle, 8192, true) && isoTime(r.age));
 		if (match) excerpt(r.excerpt);
 	}
+	function repositoryRow(value: unknown, match = false) {
+		const r = object(value);
+		if (match) {
+			keys(r, ["ref", "kind", "path", "title", "excerpt"]);
+			ensure(string(r.ref, 8192) && r.kind === "repository" && relativePath(r.path) && string(r.title, 8192, true));
+			return excerpt(r.excerpt);
+		}
+		keys(r, ["ref", "kind", "path", "title", "updatedAt", "readAt"]);
+		ensure(string(r.ref, 8192) && r.kind === "repository" && relativePath(r.path) && string(r.title, 8192, true));
+		ensure(isoTime(r.updatedAt) && (r.readAt === null || isoTime(r.readAt)));
+	}
 	function excerpt(value: unknown) {
 		const e = object(value);
 		keys(e, ["line", "text"]);
 		ensure(integer(e.line) && e.line > 0 && string(e.text, 8192, true));
 	}
+	function libraryRowByScope(scope: unknown, row: unknown, match = false) {
+		if (scope === "drafts") return draftRow(row, match);
+		if (scope === "repository") return repositoryRow(row, match);
+		if (!match) return storedRow(row);
+		const r = object(row);
+		keys(r, ["id", "ref", "kind", "title", "standing", "excerpt"]);
+		ensure(
+			documentId(r.id) &&
+				string(r.ref, 8192) &&
+				one(r.kind, STORED) &&
+				string(r.title, 8192, true) &&
+				one(r.standing, STANDINGS),
+		);
+		excerpt(r.excerpt);
+	}
 	const libraryReplies: Record<string, (m: Fields, fields: Fields) => void> = {
 		library(m, fields) {
 			keys(m, ["v", "type", "id", "ok", "rows", "counts", "shown", "total", "bounded", "store"]);
 			const c = object(m.counts);
-			keys(c, ["inbox", "kept", "drafts", "trash"]);
+			keys(c, ["inbox", "kept", "drafts", "repository", "trash"]);
 			ensure(SCOPES.every((scope) => integer(c[scope])));
 			ensure(integer(m.shown) && integer(m.total) && m.shown <= m.total && typeof m.bounded === "boolean");
 			store(m.store);
 			ensure(Array.isArray(m.rows) && m.rows.length <= LIBRARY_ROWS && m.rows.length <= m.shown);
-			for (const row of m.rows) {
-				if (fields.scope === "drafts") draftRow(row);
-				else storedRow(row);
-			}
+			for (const row of m.rows) libraryRowByScope(fields.scope, row, false);
 		},
-		// A match in Drafts is a draft row with its excerpt; elsewhere a stored document's.
 		librarySearch(m, fields) {
 			keys(m, ["v", "type", "id", "ok", "rows", "searched", "candidates", "complete"]);
 			ensure(integer(m.searched) && integer(m.candidates) && typeof m.complete === "boolean");
 			ensure(Array.isArray(m.rows) && m.rows.length <= LIBRARY_ROWS);
-			for (const item of m.rows) {
-				if (fields.scope === "drafts") {
-					draftRow(item, true);
-					continue;
-				}
-				const r = object(item);
-				keys(r, ["id", "kind", "title", "standing", "excerpt"]);
-				ensure(documentId(r.id) && one(r.kind, STORED) && string(r.title, 8192, true) && one(r.standing, STANDINGS));
-				excerpt(r.excerpt);
-			}
-		},
-		libraryPreview(m) {
-			keys(m, ["v", "type", "id", "ok", "document", "blocks", "headings"]);
-			const d = object(m.document);
-			keys(d, ["id", "kind", "title", "revision", "standing", "path"]);
-			ensure(documentId(d.id) && one(d.kind, STORED) && string(d.title, 8192, true) && revision(d.revision));
-			ensure(one(d.standing, STANDINGS) && absolutePath(d.path));
-			blocks(m.blocks, SOURCE, true);
-			ensure(Array.isArray(m.headings) && m.headings.length <= 100000);
-			for (const item of m.headings) {
-				const h = object(item);
-				ensure(integer(h.level, 6) && h.level > 0 && string(h.text, META, true) && string(h.anchor, 1000, true));
-				ensure(integer(h.start, SOURCE));
-			}
+			for (const item of m.rows) libraryRowByScope(fields.scope, item, true);
 		},
 	};
 	function standingReply(m: Fields, fields: Fields) {
@@ -1183,37 +1207,115 @@
 			ensure(asked.includes(String(r.document)) && one(r.standing, STANDINGS) && typeof r.changed === "boolean");
 		}
 	}
+	const TAB_KINDS = ["published", "response", "file", "scratchpad", "copy", "local-file", "code", "comparison"];
+	const TAB_KEYS = [
+		"id",
+		"kind",
+		"title",
+		"dirty",
+		"active",
+		"preview",
+		"documentId",
+		"path",
+		"filePath",
+		"repositoryPath",
+		"compare",
+	];
+	function paneTab(value: unknown) {
+		const t = object(value);
+		keys(t, TAB_KEYS);
+		ensure(
+			string(t.id, 200) &&
+				one(t.kind, TAB_KINDS) &&
+				string(t.title, META, true) &&
+				typeof t.dirty === "boolean" &&
+				typeof t.active === "boolean" &&
+				typeof t.preview === "boolean",
+		);
+		ensure(
+			optional(t.documentId, (v) => wireText(v, PATH)) &&
+				optional(t.path, relativePath) &&
+				optional(t.filePath, absolutePath) &&
+				optional(t.repositoryPath, relativePath),
+		);
+		if (t.compare !== undefined) projectCompare(t.compare);
+		return t;
+	}
+	function paneMessage(m: Fields) {
+		keys(m, ["v", "type", "tabs", "root", "explorerAvailable"]);
+		ensure(Array.isArray(m.tabs) && m.tabs.length <= 500 && typeof m.explorerAvailable === "boolean");
+		const r = object(m.root);
+		keys(r, ["path", "display", "git"]);
+		ensure(absolutePath(r.path) && string(r.display, PATH, true) && typeof r.git === "boolean");
+		let activeCount = 0,
+			previewCount = 0;
+		for (const item of m.tabs) {
+			const t = paneTab(item);
+			if (t.active) activeCount++;
+			if (t.preview) previewCount++;
+		}
+		ensure(activeCount <= 1 && previewCount <= 1);
+	}
+	function relativePathList(value: unknown, max = 50000) {
+		ensure(Array.isArray(value) && value.length <= max && value.every(relativePath));
+	}
+	function explorerFilesState(value: unknown) {
+		const f = object(value);
+		keys(f, ["filter", "toggled", "collapsed", "loaded"]);
+		ensure(string(f.filter, META, true));
+		relativePathList(f.toggled);
+		relativePathList(f.collapsed);
+		relativePathList(f.loaded);
+	}
+	function explorerChangesState(value: unknown) {
+		const c = object(value);
+		keys(c, ["compare", "filter", "toggled", "collapsed"]);
+		ensure(string(c.filter, META, true));
+		if (c.compare !== null) projectCompare(c.compare);
+		relativePathList(c.toggled);
+		relativePathList(c.collapsed);
+	}
+	function explorerLibraryState(value: unknown) {
+		const l = object(value);
+		keys(l, ["scope", "sort", "filter", "selected"]);
+		ensure(one(l.scope, SCOPES) && one(l.sort, SORTS) && string(l.filter, META, true));
+		ensure(Array.isArray(l.selected) && l.selected.length <= LIBRARY_ROWS && l.selected.every((s) => string(s, 8192)));
+	}
+	function explorerState(value: unknown) {
+		const s = object(value);
+		keys(s, ["open", "width", "section", "files", "changes", "library"]);
+		ensure(typeof s.open === "boolean" && number(s.width) && s.width >= 0 && one(s.section, EXPLORER_SECTIONS));
+		explorerFilesState(s.files);
+		explorerChangesState(s.changes);
+		explorerLibraryState(s.library);
+	}
+	function explorerMessage(m: Fields) {
+		keys(m, ["v", "type", "state"]);
+		explorerState(m.state);
+	}
 	Object.assign(nativeValidators, {
-		library(m: Fields) {
-			keys(m, ["v", "type", "scope", "sort", "selected"]);
-			libraryPlace(m);
-		},
+		pane: paneMessage,
+		explorer: explorerMessage,
+		empty: (m: Fields) => keys(m, ["v", "type"]),
 		standing(m: Fields) {
 			keys(m, ["v", "type", "documentKey", "standing"]);
 			ensure(string(m.documentKey, 200) && one(m.standing, STANDINGS));
 		},
 	});
-	hostCommands.push("showLibrary", "setStanding", "openDocument");
+	Object.assign(pageValidators, {
+		explorer: explorerMessage,
+	});
+	hostCommands.push("setStanding");
 	Object.assign(hostCommandValidators, {
-		showLibrary: (a: Fields) => keys(a, []),
 		setStanding(a: Fields) {
 			keys(a, ["documents", "action"]);
 			ensure(Array.isArray(a.documents) && a.documents.length > 0 && a.documents.length <= 500);
 			ensure(a.documents.every(documentId) && new Set(a.documents).size === a.documents.length);
 			ensure(one(a.action, ["keep", "unkeep", "trash", "restore"]));
 		},
-		openDocument(a: Fields) {
-			keys(a, ["document", "from"]);
-			ensure(documentId(a.document));
-			if (a.from === undefined) return;
-			const from = object(a.from);
-			keys(from, ["scope", "sort", "selected"]);
-			libraryPlace(from);
-		},
 	});
 	Object.assign(commandReplies, {
 		setStanding: standingReply,
-		showLibrary: (m: Fields) => keys(m, ["v", "type", "id", "ok"]),
 	});
 	api.bridge = { native, page, reply };
 	let nextHost = 0;

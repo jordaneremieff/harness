@@ -1,12 +1,13 @@
 export {};
 declare global {
 	type LibraryStanding = "inbox" | "kept" | "trash";
-	type LibraryScope = "inbox" | "kept" | "drafts" | "trash";
+	type LibraryScope = "inbox" | "kept" | "drafts" | "repository" | "trash";
 	type LibrarySort = "updated" | "read";
 	type LibraryStandingAction = "keep" | "unkeep" | "trash" | "restore";
 	type LibraryStoredKind = "published" | "response" | "file";
 	interface LibraryStoredRow {
 		id: string;
+		ref: string;
 		kind: LibraryStoredKind;
 		title: string;
 		/** The last component of the working directory the newest revision came from. */
@@ -23,7 +24,15 @@ declare global {
 		subtitle: string;
 		age: string;
 	}
-	type LibraryRow = LibraryStoredRow | LibraryDraftRow;
+	interface LibraryRepositoryRow {
+		ref: string;
+		kind: "repository";
+		path: string;
+		title: string;
+		updatedAt: string;
+		readAt: string | null;
+	}
+	type LibraryRow = LibraryStoredRow | LibraryDraftRow | LibraryRepositoryRow;
 	interface LibraryListing {
 		rows: LibraryRow[];
 		counts: Record<LibraryScope, number>;
@@ -32,39 +41,25 @@ declare global {
 		bounded: boolean;
 		store: { label: string };
 	}
-	/** A match in the text of a stored document, or of a draft in the Drafts scope. */
+	/** A match in the text of a stored document, a draft in Drafts, or a repository file. */
 	type LibrarySearchRow =
 		| {
 				id: string;
+				ref: string;
 				kind: LibraryStoredKind;
 				title: string;
 				standing: LibraryStanding;
 				excerpt: { line: number; text: string };
 		  }
-		| (LibraryDraftRow & { excerpt: { line: number; text: string } });
+		| (LibraryDraftRow & { excerpt: { line: number; text: string } })
+		| (Pick<LibraryRepositoryRow, "ref" | "kind" | "path" | "title"> & {
+				excerpt: { line: number; text: string };
+		  });
 	interface LibrarySearch {
 		rows: LibrarySearchRow[];
 		searched: number;
 		candidates: number;
 		complete: boolean;
-	}
-	interface LibraryPreview {
-		document: {
-			id: string;
-			kind: LibraryStoredKind;
-			title: string;
-			revision: number;
-			standing: LibraryStanding;
-			path: string;
-		};
-		blocks: ReaderMappedBlock[];
-		headings: ReaderHeading[];
-	}
-	/** Where the Library stands: the scope, the order and the selected document. */
-	interface LibraryPlace {
-		scope: LibraryScope;
-		sort: LibrarySort;
-		selected: string | null;
 	}
 	/** One entry of the Library list: a document by title, the In text heading, or a match in text. */
 	type LibraryEntry =
@@ -78,13 +73,13 @@ declare global {
 		focus: number;
 	}
 	interface LibraryModelAPI {
-		/** The key of a row: a stored document's ID or a draft's reference. */
+		/** The key of a row: a stored document's ID or a draft/repository reference. */
 		key(row: LibraryRow | LibrarySearchRow): string;
-		/** True for a stored document; false for a draft. */
+		/** True for a stored document; false for a draft or repository file. */
 		stored(row: LibraryRow): row is LibraryStoredRow;
 		/** An age in a few characters, such as "now", "5 min", "3 h", "2 d", "12 Mar" or "12 Mar 2025". */
 		age(iso: string | null, now: number): string;
-		/** The quiet line under a title: the folder and the revision, or what a draft is. */
+		/** The quiet line under a title: the folder and revision, draft kind, or repository path. */
 		meta(row: LibraryRow): string;
 		/** The rows whose title holds the text, without case; all rows for blank text. */
 		filter<T extends { title: string }>(rows: T[], text: string): T[];
@@ -119,7 +114,5 @@ declare global {
 	}
 	interface ReaderCoreAPI {
 		libraryModel: LibraryModelAPI;
-		/** Starts the Library page against a host, or the native host when none is given. */
-		bootLibrary(host?: ReaderHost): { dispose(): void };
 	}
 }

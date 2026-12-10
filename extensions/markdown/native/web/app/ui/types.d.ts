@@ -365,6 +365,7 @@ declare global {
 		copyPassage(): void;
 		closeTopLayer(): boolean;
 		standing: ReaderStandingUI;
+		toggleExplorer?(): void;
 	};
 	interface ReaderLocationUI {
 		/** True when the shown document reports its place. */
@@ -405,8 +406,6 @@ declare global {
 	interface ReaderNavigation {
 		rebuild(): void;
 		updateCurrent(): void;
-		toggleOutline(): void;
-		closeSheet(): boolean;
 		find(args?: Record<string, unknown>): void;
 		closeFind(): boolean;
 		findNext(delta: number): void;
@@ -463,11 +462,15 @@ declare global {
 			changed: () => void,
 			warn: (text: string) => void,
 		): ReaderReviewCollection;
-		createNavigation(context: ReaderUIContext): ReaderNavigation;
+		createNavigation(context: ReaderUIContext, options?: { closeDrawer?(): boolean }): ReaderNavigation;
 		createAskUI(context: ReaderUIContext, navigation: ReaderNavigation): ReaderAskUI;
 		createAskSessions(): ReaderAskSessions;
 		flushReviewDrafts(): Promise<boolean>;
-		createViewsUI(context: ReaderUIContext, navigation: ReaderNavigation): ReaderViewsUI;
+		createViewsUI(
+			context: ReaderUIContext,
+			navigation: ReaderNavigation,
+			options?: { focusLibrary?(): void },
+		): ReaderViewsUI;
 		/** Undo and Redo of each text field of a page, apart from WebKit's single page history. */
 		createFieldHistory(): {
 			/** Records the state before an edit of a field; typing runs coalesce into one step. */

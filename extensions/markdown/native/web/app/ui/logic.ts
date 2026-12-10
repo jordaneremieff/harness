@@ -22,7 +22,7 @@
 					s: "save",
 					"[": "back",
 					"]": "forward",
-					"ctrl:s": "toggleOutline",
+					"ctrl:s": "toggleExplorer",
 					"alt:f": "replace",
 					d: "askSelection",
 					"alt:m": "askDocument",
