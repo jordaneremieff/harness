@@ -35,7 +35,15 @@
 		// A text field keeps its own Undo, Redo and Select All; the commands act on the focused field.
 		if (context.input) return commandFor({ z: "undo", "shift:z": "redo", a: "selectAll" }, signature);
 		return commandFor(
-			{ z: "undo", "shift:z": "redo", k: "open", r: "latest", i: "showDetails", a: "selectAll" },
+			{
+				z: "undo",
+				"shift:z": "redo",
+				k: "keep",
+				backspace: "trash",
+				r: "latest",
+				i: "showDetails",
+				a: "selectAll",
+			},
 			signature,
 		);
 	}

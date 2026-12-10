@@ -205,7 +205,7 @@
 	}
 	// The version of the envelope that the page and the native shell both speak. Each half refuses
 	// every other version, so a page and an executable from different installs never mix.
-	const ENVELOPE = 4;
+	const ENVELOPE = 5;
 	// An envelope of another version: the page and the native shell came from different installs.
 	function otherVersion(value: unknown) {
 		const v = value && typeof value === "object" ? (value as Fields).v : undefined;
@@ -332,6 +332,8 @@
 			keys(b, ["label"]);
 			ensure(string(b.label, 200));
 		}
+		// A stored document has a standing in the person's Library; a draft or a local file has none.
+		ensure((!complete && m.standing === undefined) || m.standing === null || one(m.standing, STANDINGS));
 		ensure(Array.isArray(m.revisions));
 		for (const row of m.revisions) {
 			const r = object(row);
@@ -399,7 +401,6 @@
 		"showDetails",
 		"inspectImage",
 		"showSource",
-		"showLibrary",
 		"imageZoom",
 		"save",
 	];
@@ -472,9 +473,7 @@
 		},
 	};
 	function state(m: Fields) {
-		ensure(
-			one(m.lock, ["reading", "writing"]) && one(m.overlay, [null, "review", "image", "details", "source", "library"]),
-		);
+		ensure(one(m.lock, ["reading", "writing"]) && one(m.overlay, [null, "review", "image", "details", "source"]));
 		for (const key of ["canBack", "canForward", "canUndo", "canRedo", "hasSelection", "findOpen", "editingPending"])
 			ensure(typeof m[key] === "boolean");
 		if (m.held !== undefined) range(m.held);
@@ -503,7 +502,6 @@
 		"newDraft",
 		"saveSettings",
 		"zoom",
-		"chooseStore",
 		"readClipboard",
 		"setReviewComment",
 		"setReviewDraft",
@@ -555,7 +553,9 @@
 		},
 	};
 	function query(m: Fields) {
-		ensure(one(m.kind, ["review", "reviewComments", "reviewDraft", "details", "image", "library", "markdown"]));
+		ensure(
+			one(m.kind, ["review", "reviewComments", "reviewDraft", "details", "image", "markdown", ...LIBRARY_QUERIES]),
+		);
 		if (m.kind === "reviewDraft") {
 			keys(m, ["v", "type", "id", "kind", "documentKey"]);
 			ensure(reviewKey(m.documentKey));
@@ -564,13 +564,7 @@
 		if (m.kind === "review") ensure(one(m.against, ["previous", "base"]) || integer(m.against));
 		if (m.kind === "image") ensure(integer(m.index));
 		if (m.kind === "markdown") ensure(string(m.text, META, true));
-		if (m.kind === "library")
-			ensure(
-				one(m.collection, ["drafts", "recent", "published"]) &&
-					optional(m.query, (v) => string(v, 8192, true)) &&
-					optional(m.cursor, (v) => string(v, 8192)) &&
-					optional(m.match, (v) => one(v, ["title", "source"])),
-			);
+		if (LIBRARY_QUERIES.includes(String(m.kind))) libraryQueries[String(m.kind)](m);
 	}
 	function revision(value: unknown) {
 		return integer(value) && value > 0;
@@ -687,32 +681,6 @@
 	function store(value: unknown) {
 		ensure(string(object(value).label, 8192));
 	}
-	function coverage(value: unknown) {
-		const c = object(value);
-		ensure(
-			integer(c.searched) &&
-				(c.total === null || integer(c.total)) &&
-				typeof c.stopped === "boolean" &&
-				optional(c.reason, (v) => string(v, 8192, true)),
-		);
-	}
-	function libraryReply(m: Fields, fields: Fields) {
-		ensure(Array.isArray(m.rows) && typeof m.limited === "boolean" && optional(m.cursor, (v) => string(v, 8192)));
-		store(m.store);
-		if (m.coverage !== undefined) coverage(m.coverage);
-		if (fields.match === "source") ensure(m.coverage !== undefined);
-		for (const row of m.rows) {
-			const r = object(row);
-			ensure(
-				string(r.ref, 8192) &&
-					string(r.kind, 80) &&
-					string(r.title, 8192, true) &&
-					string(r.subtitle, 8192, true) &&
-					r.age !== undefined &&
-					optional(r.excerpt, (v) => string(v, 8192, true)),
-			);
-		}
-	}
 	function reviewLocation(r: Fields) {
 		if (r.sourceAnchor !== undefined)
 			ensure(
@@ -807,12 +775,20 @@
 			labelledRows(m.facts);
 			return;
 		}
-		libraryReply(m, fields);
+		if (Object.hasOwn(libraryReplies, String(fields.kind))) libraryReplies[String(fields.kind)](m, fields);
 	}
+	// The field of a query reply that carries its body, which has the body limit.
+	const QUERY_BODIES: Record<string, string> = {
+		reviewComments: "comments",
+		review: "html",
+		markdown: "html",
+		library: "rows",
+		libraryPreview: "blocks",
+	};
 	function replyBody(kind: string, fields: Fields) {
 		if (kind === "render") return "blocks";
-		if (kind === "query" && fields.kind === "reviewComments") return "comments";
-		if (kind === "query" && (fields.kind === "review" || fields.kind === "markdown")) return "html";
+		if (kind === "query")
+			return Object.hasOwn(QUERY_BODIES, String(fields.kind)) ? QUERY_BODIES[String(fields.kind)] : undefined;
 		if (kind === "command" && fields.name === "readClipboard") return "text";
 		return undefined;
 	}
@@ -848,10 +824,6 @@
 		pickImage: (m) => imageReply(m),
 		readClipboard: (m) => clipboardText(m),
 		zoom: (m) => ensure(m.status === "ok"),
-		chooseStore(m) {
-			ensure(typeof m.changed === "boolean");
-			if (m.store !== undefined) store(m.store);
-		},
 	};
 	function commandReply(m: Fields, fields: Fields) {
 		const name = String(fields.name);
@@ -1097,6 +1069,144 @@
 		if (Object.hasOwn(projectReplies, kind)) projectReplies[kind](m, fields);
 		return m;
 	}
+	// The Library: the stored documents of the person's store by standing, and his drafts.
+	const STANDINGS = ["inbox", "kept", "trash"],
+		SCOPES = ["inbox", "kept", "drafts", "trash"],
+		SORTS = ["updated", "read"],
+		STORED = ["published", "response", "file"],
+		LIBRARY_QUERIES = ["library", "librarySearch", "libraryPreview"],
+		LIBRARY_ROWS = 2000;
+	function documentId(value: unknown): value is string {
+		return typeof value === "string" && /^md-[0-9a-f]{20}$/u.test(value);
+	}
+	function libraryPlace(m: Fields) {
+		ensure(one(m.scope, SCOPES) && one(m.sort, SORTS) && (m.selected === null || documentId(m.selected)));
+	}
+	const libraryQueries: Record<string, (m: Fields) => void> = {
+		library(m) {
+			keys(m, ["v", "type", "id", "kind", "scope", "sort"]);
+			ensure(one(m.scope, SCOPES) && one(m.sort, SORTS));
+		},
+		librarySearch(m) {
+			keys(m, ["v", "type", "id", "kind", "scope", "text"]);
+			ensure(one(m.scope, SCOPES) && string(m.text, 200) && m.text.trim());
+		},
+		libraryPreview(m) {
+			keys(m, ["v", "type", "id", "kind", "document"]);
+			ensure(documentId(m.document));
+		},
+	};
+	const isoTime = (v: unknown) => string(v, 64) && !Number.isNaN(Date.parse(v));
+	function storedRow(value: unknown) {
+		const r = object(value);
+		keys(r, ["id", "kind", "title", "folder", "revision", "updatedAt", "readAt", "standing"]);
+		ensure(documentId(r.id) && one(r.kind, STORED) && string(r.title, 8192, true));
+		ensure((r.folder === null || string(r.folder, 4096)) && revision(r.revision) && isoTime(r.updatedAt));
+		ensure((r.readAt === null || isoTime(r.readAt)) && one(r.standing, STANDINGS));
+	}
+	function draftRow(value: unknown, match = false) {
+		const r = object(value);
+		keys(r, ["ref", "kind", "title", "subtitle", "age", ...(match ? ["excerpt"] : [])]);
+		ensure(string(r.ref, 8192) && r.kind === "draft" && string(r.title, 8192, true));
+		ensure(string(r.subtitle, 8192, true) && isoTime(r.age));
+		if (match) excerpt(r.excerpt);
+	}
+	function excerpt(value: unknown) {
+		const e = object(value);
+		keys(e, ["line", "text"]);
+		ensure(integer(e.line) && e.line > 0 && string(e.text, 8192, true));
+	}
+	const libraryReplies: Record<string, (m: Fields, fields: Fields) => void> = {
+		library(m, fields) {
+			keys(m, ["v", "type", "id", "ok", "rows", "counts", "shown", "total", "bounded", "store"]);
+			const c = object(m.counts);
+			keys(c, ["inbox", "kept", "drafts", "trash"]);
+			ensure(SCOPES.every((scope) => integer(c[scope])));
+			ensure(integer(m.shown) && integer(m.total) && m.shown <= m.total && typeof m.bounded === "boolean");
+			store(m.store);
+			ensure(Array.isArray(m.rows) && m.rows.length <= LIBRARY_ROWS && m.rows.length <= m.shown);
+			for (const row of m.rows) {
+				if (fields.scope === "drafts") draftRow(row);
+				else storedRow(row);
+			}
+		},
+		// A match in Drafts is a draft row with its excerpt; elsewhere a stored document's.
+		librarySearch(m, fields) {
+			keys(m, ["v", "type", "id", "ok", "rows", "searched", "candidates", "complete"]);
+			ensure(integer(m.searched) && integer(m.candidates) && typeof m.complete === "boolean");
+			ensure(Array.isArray(m.rows) && m.rows.length <= LIBRARY_ROWS);
+			for (const item of m.rows) {
+				if (fields.scope === "drafts") {
+					draftRow(item, true);
+					continue;
+				}
+				const r = object(item);
+				keys(r, ["id", "kind", "title", "standing", "excerpt"]);
+				ensure(documentId(r.id) && one(r.kind, STORED) && string(r.title, 8192, true) && one(r.standing, STANDINGS));
+				excerpt(r.excerpt);
+			}
+		},
+		libraryPreview(m) {
+			keys(m, ["v", "type", "id", "ok", "document", "blocks", "headings"]);
+			const d = object(m.document);
+			keys(d, ["id", "kind", "title", "revision", "standing", "path"]);
+			ensure(documentId(d.id) && one(d.kind, STORED) && string(d.title, 8192, true) && revision(d.revision));
+			ensure(one(d.standing, STANDINGS) && absolutePath(d.path));
+			blocks(m.blocks, SOURCE, true);
+			ensure(Array.isArray(m.headings) && m.headings.length <= 100000);
+			for (const item of m.headings) {
+				const h = object(item);
+				ensure(integer(h.level, 6) && h.level > 0 && string(h.text, META, true) && string(h.anchor, 1000, true));
+				ensure(integer(h.start, SOURCE));
+			}
+		},
+	};
+	function standingReply(m: Fields, fields: Fields) {
+		if (m.status === "error") {
+			keys(m, ["v", "type", "id", "ok", "status", "message"]);
+			return ensure(string(m.message, 8192));
+		}
+		keys(m, ["v", "type", "id", "ok", "status", "results"]);
+		const asked = object(fields.args).documents as string[];
+		ensure(m.status === "ok" && Array.isArray(m.results) && m.results.length === asked.length);
+		for (const item of m.results) {
+			const r = object(item);
+			keys(r, ["document", "standing", "changed"]);
+			ensure(asked.includes(String(r.document)) && one(r.standing, STANDINGS) && typeof r.changed === "boolean");
+		}
+	}
+	Object.assign(nativeValidators, {
+		library(m: Fields) {
+			keys(m, ["v", "type", "scope", "sort", "selected"]);
+			libraryPlace(m);
+		},
+		standing(m: Fields) {
+			keys(m, ["v", "type", "documentKey", "standing"]);
+			ensure(string(m.documentKey, 200) && one(m.standing, STANDINGS));
+		},
+	});
+	hostCommands.push("showLibrary", "setStanding", "openDocument");
+	Object.assign(hostCommandValidators, {
+		showLibrary: (a: Fields) => keys(a, []),
+		setStanding(a: Fields) {
+			keys(a, ["documents", "action"]);
+			ensure(Array.isArray(a.documents) && a.documents.length > 0 && a.documents.length <= 500);
+			ensure(a.documents.every(documentId) && new Set(a.documents).size === a.documents.length);
+			ensure(one(a.action, ["keep", "unkeep", "trash", "restore"]));
+		},
+		openDocument(a: Fields) {
+			keys(a, ["document", "from"]);
+			ensure(documentId(a.document));
+			if (a.from === undefined) return;
+			const from = object(a.from);
+			keys(from, ["scope", "sort", "selected"]);
+			libraryPlace(from);
+		},
+	});
+	Object.assign(commandReplies, {
+		setStanding: standingReply,
+		showLibrary: (m: Fields) => keys(m, ["v", "type", "id", "ok"]),
+	});
 	api.bridge = { native, page, reply };
 	let nextHost = 0;
 	api.createNativeHost = (transport) => {

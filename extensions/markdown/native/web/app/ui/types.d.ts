@@ -333,6 +333,17 @@ declare global {
 		annotationAt?(x: number, y: number): "comment" | "question" | null;
 		/** The whole-document Source surface. */
 		source: ReaderSourceEditor;
+		/** The standing of the shown document in the Library, and Keep and Move to Trash. */
+		standing?: ReaderStandingUI;
+	}
+	interface ReaderStandingUI {
+		/** The standing of the shown stored document, or null for a draft or a local file. */
+		current(): LibraryStanding | null;
+		/** Keep the document, or take it out of Kept. */
+		keep(): void;
+		/** Move the document to Trash, or Restore it from Trash. */
+		trash(): void;
+		dispose(): void;
 	}
 	type ReaderPosition = { blockStart: number; offsetY: number; scrollTop: number };
 	/** The parts of the page that its document commands act on. */
@@ -352,6 +363,7 @@ declare global {
 		doc: HTMLElement;
 		copyPassage(): void;
 		closeTopLayer(): boolean;
+		standing: ReaderStandingUI;
 	};
 	interface ReaderLocationUI {
 		/** True when the shown document reports its place. */
@@ -475,6 +487,7 @@ declare global {
 		): ReaderUI;
 		createSourceUI(context: ReaderUIContext, navigation: ReaderNavigation, status: HTMLElement): ReaderSourceUI;
 		createLocationUI(context: ReaderUIContext, dirty: () => boolean | undefined): ReaderLocationUI;
+		createStandingUI(context: ReaderUIContext): ReaderStandingUI;
 		createCommands(parts: ReaderCommandParts): (name: string, args?: Record<string, unknown>) => void;
 		boot(host?: ReaderCoreHost): {
 			host: ReaderCoreHost;

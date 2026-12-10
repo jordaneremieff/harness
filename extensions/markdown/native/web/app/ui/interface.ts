@@ -20,6 +20,7 @@
 			doc,
 			copyPassage,
 			closeTopLayer,
+			standing,
 		} = parts;
 		// The history of the document, or the history of a focused text field of the page.
 		function historyStep(kind: "undo" | "redo", whole: boolean) {
@@ -61,7 +62,9 @@
 				// Without an argument the command passes between Read and Source.
 				showSource: () => sourceUI.toggle(typeof args.shown === "boolean" ? args.shown : undefined),
 				save: () => void sourceUI.save(),
-				showLibrary: view("library"),
+				showLibrary: () => void hostCommand("showLibrary"),
+				keep: () => standing.keep(),
+				trash: () => standing.trash(),
 				inspectImage: view("image"),
 				imageZoom: () => views.imageZoom(String(args.mode ?? "fit")),
 				back: () => navigation.back(),
@@ -301,7 +304,10 @@
 		// Read and Source, Save and the draft state.
 		const sourceUI = api.createSourceUI(context, navigation, status),
 			// The path of the document, Copy path and the save state.
-			locationUI = api.createLocationUI(context, () => sourceUI.dirty);
+			locationUI = api.createLocationUI(context, () => sourceUI.dirty),
+			// Keep and Move to Trash, and the standing on the place line.
+			standingUI = api.createStandingUI(context);
+		context.standing = standingUI;
 		// The commands close over the parts above, so they exist after them.
 		command = api.createCommands({
 			controller,
@@ -319,6 +325,7 @@
 			doc,
 			copyPassage,
 			closeTopLayer,
+			standing: standingUI,
 		});
 		context.command = command;
 		context.reveal = (node) => codeViews.reveal(node);
@@ -810,6 +817,7 @@
 				views.dispose();
 				sourceUI.dispose();
 				locationUI.dispose();
+				standingUI.dispose();
 				clearTimeout(toastTimer);
 				clearTimeout(tipTimer);
 			},

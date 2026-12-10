@@ -257,7 +257,10 @@ test("the mirrored Mac keys select one command for each context", () => {
 
 test("Read keeps the navigation keys and has no format keys", () => {
 	assert.equal(key("i")?.name, "showDetails");
-	assert.equal(key("k")?.name, "open");
+	// Keep and Move to Trash act on the stored document; Open has Command-O alone.
+	assert.equal(key("k")?.name, "keep");
+	assert.equal(key("Backspace")?.name, "trash");
+	assert.equal(key("Backspace", {}, true), null);
 	assert.equal(key("k", { shiftKey: true }), null);
 	assert.equal(key("b"), null);
 	assert.equal(key("u", { altKey: true })?.name, "showSource");

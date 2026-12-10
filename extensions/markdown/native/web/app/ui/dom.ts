@@ -43,6 +43,11 @@
 		moon: "M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5",
 		system: "M3 4h18v12H3z M8 20h8 M12 16v4",
 		expand: "M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7",
+		keep: "M6 3h12v18l-6-4.5L6 21z",
+		trash: "M4 7h16 M10 11v6 M14 11v6 M6 7l1 13h10l1-13 M9 7V4h6v3",
+		restore: "M4 12a8 8 0 1 0 2.3-5.7 M4 3v4h4",
+		library: "M4 4h4v16H4z M10 4h4v16h-4z M16 5.2l3.4-.9 3.1 15.5-3.4.9z",
+		sort: "M7 4v16 M3 16l4 4 4-4 M14 6h7 M14 11h5 M14 16h3",
 	};
 	function element<K extends keyof HTMLElementTagNameMap>(
 		tag: K,
@@ -97,6 +102,7 @@
 			down: "↓",
 			left: "←",
 			right: "→",
+			backspace: "⌫",
 		};
 		return [
 			...["cmd", "control", "option", "shift"].filter(

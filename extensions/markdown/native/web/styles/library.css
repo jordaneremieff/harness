@@ -1,0 +1,71 @@
+/* The Library page: the project page's shell (bar, panel or drawer, place line) with a list of
+   stored documents and drafts in the panel and the selected document, read-only, beside it. */
+@layer components {
+  #app[data-library] .bar .kind[data-kind="library"] { --k: var(--accent); }
+
+  /* Scopes: one row of four, each with its count. */
+  .scopes { display: flex; gap: 2px; margin: 0 8px 4px; }
+  .scope {
+    flex: 1 1 0; min-width: 0; height: var(--ctl-s); padding: 0 6px; border-radius: var(--r-s);
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    font: 500 13px/1 var(--font); color: var(--ink-2); white-space: nowrap;
+  }
+  .scope:hover { background: var(--hover); }
+  .scope[aria-selected="true"] { background: var(--accent-soft); color: var(--heading); }
+  .scope .count { font: 500 12px/1 var(--font); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+  .scope[aria-selected="true"] .count { color: var(--ink-2); }
+  .library-order { display: flex; margin: 0 8px 4px; }
+  .sort-b {
+    display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px; border-radius: var(--r-s);
+    font: 500 12px/1 var(--font); color: var(--ink-3);
+  }
+  .sort-b:hover { background: var(--hover); color: var(--ink-2); }
+  .sort-b .i { width: 14px; height: 14px; }
+
+  /* Rows in aligned columns: the kind tile, the title whole with one quiet line under it, and the
+     age at the right with the Kept mark after it. */
+  .library-row {
+    position: absolute; left: 8px; right: 8px;
+    display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; gap: 8px;
+    padding: 6px 8px; border-radius: var(--r-s); cursor: default;
+  }
+  .library-row:hover { background: var(--hover); }
+  .library-row[aria-selected="true"] { background: var(--accent-soft); }
+  .vlist:focus .library-row[data-active] { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .library-row .tile { margin-top: 0; }
+  .library-row[data-kind="published"] .tile { --c: var(--kind-published); }
+  .library-row[data-kind="response"] .tile { --c: var(--kind-response); }
+  .library-row[data-kind="file"] .tile { --c: var(--kind-file); }
+  .library-row[data-kind="draft"] .tile { --c: var(--kind-draft); }
+  .library-row .text { display: grid; gap: 2px; min-width: 0; }
+  .library-row .name { font: 500 14px/20px var(--font); color: var(--heading); overflow-wrap: anywhere; }
+  .library-row :is(.meta, .excerpt) { font: 400 12px/16px var(--font); color: var(--ink-3); overflow-wrap: anywhere; }
+  .library-row .excerpt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--ink-2); }
+  .library-row .side {
+    display: inline-flex; align-items: center; gap: 4px; height: 20px;
+    font: 500 12px/20px var(--font); font-variant-numeric: tabular-nums; color: var(--ink-3); white-space: nowrap;
+  }
+  .library-row .kept { display: inline-grid; color: var(--accent-text); }
+  .library-row .kept .i { width: 13px; height: 13px; fill: currentColor; }
+  /* Matches in the text of documents whose titles do not hold the filter. */
+  .library-group {
+    position: absolute; left: 16px; right: 16px; padding: 12px 0 4px;
+    font: 600 12px/16px var(--font); color: var(--ink-3);
+  }
+  .library-empty { margin: 0; padding: 12px 16px; font: 400 13px/1.4 var(--font); color: var(--ink-3); }
+  @media (width < 560px) {
+    .library-row { left: 4px; right: 4px; }
+  }
+
+  /* The head over the document: its title and the actions in words. It stays at the top. */
+  .library-head { top: 0; z-index: 2; background: var(--paper); row-gap: 4px; }
+  .library-title { flex: 1 1 100%; min-width: 0; margin: 0; font: 600 16px/1.3 var(--font); color: var(--heading); overflow-wrap: anywhere; }
+  .library-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -8px; }
+  .library-actions .text-b.keep[aria-pressed="true"] .i { fill: currentColor; }
+  /* The document, read-only, as in Read; the head above it takes the place of the bar's offset. */
+  .library-preview.doc { padding-top: 8px; }
+  .library-scroll > .file-state { margin: 0; }
+
+  /* The place line: the path, and the revision and standing in words. */
+  #app[data-library] .place-state[data-standing="kept"] { color: var(--accent-text); }
+}

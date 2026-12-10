@@ -101,6 +101,14 @@
     font: inherit; color: var(--ink-2);
   }
   .place-line .status .i { width: 13px; height: 13px; }
+  /* The standing of a stored document in words, before its save state, when it is not Inbox. */
+  .place-standing { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--ink-2); }
+  .place-standing[data-standing="kept"] { color: var(--accent-text); }
+  .place-standing .restore {
+    padding: 2px 6px; border-radius: var(--r-s); font: inherit; color: var(--accent-text);
+    transition: background-color .12s;
+  }
+  .place-standing .restore:hover { background: var(--hover); }
   .place-line .status[data-state="saved"] svg { color: var(--ok, var(--accent)); }
   .place-line .status[data-dirty="true"] svg { color: var(--accent); }
   .place-line .status:is([data-state="retrying"], [data-state="conflict"]) { color: var(--err); }

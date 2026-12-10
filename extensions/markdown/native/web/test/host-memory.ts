@@ -3,7 +3,7 @@
 	const api = (globalThis as unknown as { reader: ReaderNamespace }).reader;
 	const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 	api.createMemoryHost = (input, render) => {
-		api.bridge.native({ ...input, v: 4, type: "document" });
+		api.bridge.native({ ...input, v: 5, type: "document" });
 		let payload = clone(input),
 			disposed = false,
 			draft: ReaderDocument | undefined;
@@ -25,7 +25,7 @@
 			if (disposed) return false;
 			let message: ReaderHostMessage;
 			try {
-				message = api.bridge.native({ ...fields, v: 4, type });
+				message = api.bridge.native({ ...fields, v: 5, type });
 			} catch {
 				return false;
 			}
@@ -168,7 +168,7 @@
 		}
 		function send(type: string, fields: Fields = {}) {
 			if (disposed) throw new Error("Memory host is disposed.");
-			const message = api.bridge.page({ ...fields, v: 4, type });
+			const message = api.bridge.page({ ...fields, v: 5, type });
 			sent.push(message);
 			messages.push(message);
 			if (type === "edits") mirrorEdit(message);
@@ -178,11 +178,11 @@
 		async function request(type: string, fields: Fields = {}) {
 			if (disposed) throw new Error("Memory host is disposed.");
 			const id = `memory-${messages.length}`;
-			const message = api.bridge.page({ ...fields, v: 4, type, id });
+			const message = api.bridge.page({ ...fields, v: 5, type, id });
 			messages.push(message);
 			sent.push(message);
 			const response = await responseFor(type, fields);
-			return api.bridge.reply({ v: 4, type: "reply", id, ok: true, ...response }, id, type, fields);
+			return api.bridge.reply({ v: 5, type: "reply", id, ok: true, ...response }, id, type, fields);
 		}
 		function responseFor(type: string, fields: Fields): Fields | Promise<Fields> {
 			const custom = responders.get(type);
@@ -194,7 +194,6 @@
 				case "prompt":
 					return { accepted: true };
 				case "command":
-					if (fields.name === "chooseStore") return { changed: false, store: { label: "Fixture" } };
 					return fields.name === "pickImage" ? { cancelled: true } : {};
 				case "query":
 					return queryResponse(fields);
@@ -229,11 +228,14 @@
 					width: 1,
 					height: 1,
 				};
+			if (fields.kind === "librarySearch") return { rows: [], searched: 0, candidates: 0, complete: true };
 			return {
 				rows: [],
-				limited: false,
+				counts: { inbox: 0, kept: 0, drafts: 0, trash: 0 },
+				shown: 0,
+				total: 0,
+				bounded: false,
 				store: { label: "Fixture" },
-				...(fields.match === "source" ? { coverage: { searched: 0, total: 0, stopped: false } } : {}),
 			};
 		}
 		const host: ReaderMemoryHost = {

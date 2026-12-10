@@ -31,6 +31,8 @@ declare global {
 			/** Where the host keeps the document, or why it has no place yet. A draft that no host
 			 * workspace describes has none. */
 			location?: ReaderLocation;
+			/** The standing of a stored document in the person's Library; null for a draft or a local file. */
+			standing?: LibraryStanding | null;
 			[key: string]: unknown;
 		};
 		blocks: ReaderMappedBlock[];
@@ -131,6 +133,8 @@ declare global {
 			host: ReaderCoreHost,
 			options?: { document?: ReaderCoreDocument; now?: () => number },
 		): ReaderController;
+		/** Draws rendered blocks in a column, patched by key; Read and the Library preview share it. */
+		createBlockRenderer(root: HTMLElement): { place(blocks: ReaderMappedBlock[]): void; clear(): void };
 		createReadingView(
 			controller: ReaderController,
 			root: HTMLElement,

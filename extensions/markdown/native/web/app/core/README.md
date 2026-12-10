@@ -15,7 +15,8 @@ Load these scripts in order, followed by the page's UI and entry script:
 5. `app/core/controller.js`
 6. `app/core/render-html.js`
 7. `app/editor/source-editor.js`
-8. `app/ui/reading-view.js`
+8. `app/ui/blocks.js`
+9. `app/ui/reading-view.js`
 
 ## Host and controller
 

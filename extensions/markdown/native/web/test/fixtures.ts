@@ -97,6 +97,7 @@
 				digest: "fixture",
 				provenance: {},
 				capturedSource: false,
+				standing: "inbox",
 			},
 			blocks: render(source),
 			headings: [],

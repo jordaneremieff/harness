@@ -47,11 +47,9 @@
 		dirty = true;
 		host.emit("saveState", { presentation: host.document.presentation, state: "saved", dirty: true });
 	});
-	const defaultReply = (fields: { name?: string }) =>
-		fields.name === "chooseStore" ? { changed: false, store: { label: "Fixture" } } : {};
 	host.respond("command", (fields) => {
 		// The other commands keep their memory-host replies.
-		if (fields.name !== "save") return defaultReply(fields);
+		if (fields.name !== "save") return {};
 		saves++;
 		dirty = false;
 		host.emit("saveState", { presentation: host.document.presentation, state: "saved", dirty: false });

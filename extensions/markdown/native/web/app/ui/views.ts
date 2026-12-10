@@ -1,14 +1,8 @@
 (() => {
 	const api = (globalThis as unknown as { reader: ReaderCoreAPI }).reader;
 	const { element: el, button, get, icon } = api.uiDOM;
-	type Row = { ref: string; kind: string; title: string; subtitle?: string; age?: string; excerpt?: string };
-	type Library = {
-		rows: Row[];
-		cursor?: string;
-		limited?: boolean;
-		store?: { label: string };
-		coverage?: { searched: number; total: number | null; stopped: boolean; reason?: string };
-	};
+	// The palette lists the drafts and the stored documents of Inbox and Kept, never Trash.
+	const PALETTE_ROWS = 100;
 	const kindIcon = (kind: string) =>
 		({ draft: "pen", response: "response", file: "file", localFile: "file", published: "doc" })[kind] ?? "doc";
 	const kindName = (kind: string) =>
@@ -31,7 +25,8 @@
 			imageMode = "fit",
 			imageIndex = 0,
 			openIndex = 0,
-			items: ({ row: Row } | { heading: ReaderHeading })[] = [],
+			items: ({ row: LibraryRow } | { heading: ReaderHeading })[] = [],
+			listings: Promise<LibraryListing[]> | null = null,
 			zoom: ReaderZoom = { level: 1, canIn: true, canOut: true };
 		const off: (() => void)[] = [];
 		function item(label: string, image: string, run: () => void, key = "", attributes: Record<string, string> = {}) {
@@ -76,9 +71,10 @@
 			if (typeof patch.darkTheme === "string") document.documentElement.dataset.dark = patch.darkTheme;
 			if (typeof patch.codeWrap === "boolean") app.toggleAttribute("data-wrap", patch.codeWrap);
 		}
-		function openRow(row: Row) {
+		function openRow(row: LibraryRow) {
 			palette.close();
-			void ctx.hostCommand("open", { ref: row.ref });
+			if (api.libraryModel.stored(row)) void ctx.hostCommand("openDocument", { document: row.id });
+			else void ctx.hostCommand("open", { ref: row.ref });
 		}
 		function fillHeadings(query: string) {
 			items = ctx
@@ -91,6 +87,12 @@
 			if (token === openSequence)
 				list.replaceChildren(el("p", { class: "query-error" }, `The open list is unavailable: ${String(error)}`));
 		}
+		// The palette reads the listings once each time it opens; typing filters their titles.
+		function readListings() {
+			const ask = (scope: LibraryScope) =>
+				host.request("query", { kind: "library", scope, sort: "read" }) as Promise<LibraryListing>;
+			return Promise.all([ask("drafts"), ask("inbox"), ask("kept")]);
+		}
 		async function fillOpen(query: string) {
 			const token = ++openSequence,
 				list = get("#pal-list");
@@ -101,34 +103,35 @@
 				fillHeadings(query);
 				return;
 			}
-			list.replaceChildren(el("div", { class: "grp" }, "Reading your documents…"));
+			if (!list.children.length) list.replaceChildren(el("div", { class: "grp" }, "Reading your documents…"));
 			try {
-				const collections = ["drafts", "recent", "published"];
-				const results = await Promise.all(
-					collections.map(
-						(collection) => host.request("query", { kind: "library", collection, query }) as Promise<Library>,
-					),
-				);
+				listings ??= readListings();
+				const [drafts, inbox, kept] = await listings,
+					model = api.libraryModel,
+					stored = (listing: LibraryListing) => listing.rows.filter(model.stored);
 				if (token !== openSequence) return;
-				items = results.flatMap((result) => result.rows.map((row) => ({ row })));
-				list.replaceChildren();
-				appendOpenResults(results, list);
-				if (!items.length)
-					list.append(el("p", { class: "empty" }, "No documents match. Search document text from the library."));
+				showOpenGroups(list, [
+					["Drafts", model.filter(drafts.rows, query).slice(0, PALETTE_ROWS)],
+					["Recent", model.recent(stored(inbox), stored(kept), query, PALETTE_ROWS)],
+				]);
 			} catch (error) {
+				listings = null;
 				openError(token, list, error);
 			}
 		}
-		function appendOpenResults(results: Library[], list: HTMLElement) {
-			let offset = 0;
-			results.forEach((result, i) => {
-				if (result.rows.length) list.append(el("div", { class: "grp" }, ["Drafts", "Recent", "Published"][i]));
-				for (const row of result.rows) list.append(openOption({ row }, offset++));
-				if (result.limited)
-					list.append(el("p", { class: "query-limit" }, "More documents are available in the library."));
-			});
+		function showOpenGroups(list: HTMLElement, groups: [string, LibraryRow[]][]) {
+			list.replaceChildren();
+			for (const [name, rows] of groups) {
+				if (rows.length) list.append(el("div", { class: "grp" }, name));
+				for (const row of rows) {
+					items.push({ row });
+					list.append(openOption({ row }, items.length - 1));
+				}
+			}
+			if (!items.length)
+				list.append(el("p", { class: "empty" }, "No documents match. The Library searches their text."));
 		}
-		function openOption(item: { row: Row } | { heading: ReaderHeading }, index: number) {
+		function openOption(item: { row: LibraryRow } | { heading: ReaderHeading }, index: number) {
 			const b = el("button", {
 				class: "opt",
 				role: "option",
@@ -145,7 +148,14 @@
 				b.append(
 					el("span", { class: "kind", "data-kind": item.row.kind }, icon(kindIcon(item.row.kind))),
 					el("span", { class: "lbl" }, item.row.title),
-					el("span", { class: "meta" }, item.row.age ?? ""),
+					el(
+						"span",
+						{ class: "meta" },
+						api.libraryModel.age(
+							api.libraryModel.stored(item.row) ? (item.row.readAt ?? item.row.updatedAt) : item.row.age,
+							Date.now(),
+						),
+					),
 				);
 			b.addEventListener("click", () => chooseOpen(index));
 			return b;
@@ -202,151 +212,8 @@
 			for (const row of rows) list.append(el("dt", {}, row.label), el("dd", {}, row.value));
 			return list;
 		}
-		function libraryRow(row: Row) {
-			const b = button("", kindIcon(row.kind), () => openRow(row), { className: "library-row" });
-			b.append(
-				el(
-					"span",
-					{ class: "library-row-text" },
-					el("b", {}, row.title),
-					el("span", {}, row.excerpt ?? row.subtitle ?? kindName(row.kind)),
-				),
-				el("span", { class: "meta" }, row.age ?? ""),
-			);
-			return b;
-		}
-		function coverageText(result: Library) {
-			const c = result.coverage;
-			if (!c)
-				return result.limited
-					? "The library shows a bounded set of documents. Read the next documents to continue."
-					: "";
-			const scope =
-				c.total === null
-					? `Source search: searched ${c.searched} documents.`
-					: `Source search: ${c.searched} of ${c.total} documents checked.`;
-			return [scope, c.stopped ? "Search stopped at its limit." : "", c.reason ?? ""].filter(Boolean).join(" ");
-		}
-		async function libraryView(container: HTMLElement, requested: unknown) {
-			let collection: "drafts" | "recent" | "published" = requested === "published" ? "published" : "drafts",
-				match = "title",
-				query = "",
-				cursor: string | undefined,
-				request = 0;
-			const field = el("input", { placeholder: "Search documents", "aria-label": "Search library", type: "search" }),
-				tabs = el("div", { class: "library-filters" }),
-				results = el("div", { class: "library-results" }),
-				store = el("span", { class: "store-label" }, "Library"),
-				coverage = el("p", { class: "query-limit" });
-			const searchMode = el(
-				"select",
-				{ "aria-label": "Search in" },
-				el("option", { value: "title" }, "Titles"),
-				el("option", { value: "source" }, "Source text"),
-			);
-			const next = button("Read next documents", "", () => void load(true), { className: "view-done" });
-			next.hidden = true;
-			for (const value of ["drafts", "recent", "published"] as const) {
-				const b = button(
-					value[0].toUpperCase() + value.slice(1),
-					"",
-					() => {
-						collection = value;
-						tabs.querySelectorAll("button").forEach((node) => {
-							node.setAttribute("aria-pressed", String(node === b));
-						});
-						void load();
-					},
-					{ className: "filter-button" },
-				);
-				b.setAttribute("aria-pressed", String(collection === value));
-				tabs.append(b);
-			}
-			container.append(
-				el(
-					"div",
-					{ class: "library-tools" },
-					store,
-					button("Choose store", "open", () => void ctx.hostCommand("chooseStore").then(() => load()), {
-						className: "view-done",
-					}),
-				),
-				el(
-					"div",
-					{ class: "library-search" },
-					field,
-					searchMode,
-					button(
-						"Search",
-						"search",
-						() => {
-							query = field.value;
-							match = searchMode.value;
-							void load();
-						},
-						{ className: "view-done" },
-					),
-				),
-				tabs,
-				coverage,
-				results,
-				next,
-			);
-			field.addEventListener("keydown", (event) => {
-				if (event.key === "Enter" && !event.isComposing) {
-					query = field.value;
-					match = searchMode.value;
-					void load();
-				}
-			});
-			function beginLoad(append: boolean) {
-				next.disabled = true;
-				if (append) return;
-				cursor = undefined;
-				results.replaceChildren();
-				coverage.textContent = "Reading the library…";
-			}
-			function showLibrary(result: Library, append: boolean) {
-				store.textContent = result.store?.label ?? "Library";
-				if (!append) results.replaceChildren();
-				for (const row of result.rows) results.append(libraryRow(row));
-				if (!results.children.length) results.append(el("p", { class: "empty" }, "No documents match."));
-				cursor = result.cursor;
-				next.hidden = !cursor;
-				next.disabled = false;
-				coverage.textContent = coverageText(result);
-			}
-			function libraryCurrent(token: number) {
-				return token === request && kind === "library";
-			}
-			function libraryError(token: number, error: unknown) {
-				if (token === request) coverage.textContent = `The library is unavailable: ${String(error)}`;
-			}
-			async function load(append = false) {
-				const token = ++request;
-				beginLoad(append);
-				try {
-					const result = (await host.request("query", {
-						kind: "library",
-						collection,
-						query,
-						match,
-						...(cursor ? { cursor } : {}),
-					})) as Library;
-					if (!libraryCurrent(token)) return;
-					showLibrary(result, append);
-				} catch (error) {
-					libraryError(token, error);
-				}
-			}
-			await load();
-		}
 		async function content(view: string, args: Record<string, unknown>) {
 			const body = el("div", { class: `overlay-body ${view}-view` });
-			if (view === "library") {
-				void libraryView(body, args.collection);
-				return body;
-			}
 			const result = (await host.request("query", { kind: view, ...args })) as Record<string, unknown>;
 			return resultContent(view, body, result, args);
 		}
@@ -398,7 +265,7 @@
 						`Image ${image.index} · ${image.state}${image.reason ? `: ${image.reason}` : ""}`,
 						"image",
 						() => views.show("image", { index: image.index }),
-						{ className: "library-row" },
+						{ className: "detail-row" },
 					),
 				);
 			return body;
@@ -513,6 +380,21 @@
 				unavailable(available),
 			);
 		}
+		// A stored document moves to Trash from its menu, and back from Trash the same way.
+		function trashItems() {
+			const standing = ctx.standing?.current() ?? null;
+			if (standing === null) return [];
+			const restore = standing === "trash";
+			return [
+				el("div", { class: "sep" }),
+				item(
+					restore ? "Restore" : "Move to Trash",
+					restore ? "restore" : "trash",
+					() => ctx.standing?.trash(),
+					"cmd+backspace",
+				),
+			];
+		}
 		const views: ReaderViewsUI = {
 			// Grouped by use, most frequent first. Unavailable commands stay in place, disabled, and
 			// commands that ask for more input before they act end with an ellipsis.
@@ -557,8 +439,10 @@
 					el("div", { class: "sep" }),
 					item("Details", "info", () => views.show("details"), "cmd+I"),
 					item("Text and appearance…", "text", () => panel.showPopover()),
+					...trashItems(),
 					el("div", { class: "sep" }),
 					item("Open…", "open", () => views.open(), "cmd+O"),
+					item("Library", "library", () => void ctx.hostCommand("showLibrary"), "cmd+shift+L"),
 					item("New draft", "new", () => {
 						void ctx.hostCommand("newDraft");
 					}),
@@ -656,11 +540,11 @@
 						{ class: "foot" },
 						el("span", {}, "↑↓ choose · return opens · # headings"),
 						button(
-							"Full library",
-							"open",
+							"Library",
+							"library",
 							() => {
 								palette.close();
-								views.show("library");
+								void ctx.hostCommand("showLibrary");
 							},
 							{ className: "link" },
 						),
@@ -668,6 +552,7 @@
 				);
 				if (!palette.open) palette.showModal();
 				query.focus();
+				listings = null;
 				void fillOpen("");
 			},
 			show(view, args = {}) {
@@ -685,7 +570,6 @@
 									review: "Review changes",
 									details: "Document details",
 									image: "Image",
-									library: "Library",
 								}[view] ?? view,
 							),
 							body,
