@@ -10,7 +10,9 @@
 	const SOURCE = 2 * 1024 * 1024,
 		META = 256 * 1024,
 		BODY = 16 * 1024 * 1024,
-		EDIT = 5 * 1024 * 1024;
+		EDIT = 5 * 1024 * 1024,
+		// A path on disk in UTF-8 bytes: above the system's limit of 1,024 with room to spare.
+		PATH = 4200;
 	const encoder = new TextEncoder();
 	function ensure(condition: unknown, message = "Malformed reader message."): asserts condition {
 		if (!condition) throw new TypeError(message);
@@ -311,16 +313,17 @@
 			return;
 		}
 		keys(l, ["kind", "path", "display", "revision"]);
-		ensure(one(l.kind, ["file", "revision"]) && wireText(l.path, 4200) && l.path.startsWith("/"));
-		ensure(string(l.display, 4200) && (l.kind === "revision" ? revision(l.revision) : l.revision === undefined));
+		ensure(one(l.kind, ["file", "revision"]) && wireText(l.path, PATH) && l.path.startsWith("/"));
+		ensure(string(l.display, PATH) && (l.kind === "revision" ? revision(l.revision) : l.revision === undefined));
 	}
 	function meta(value: unknown, complete: boolean) {
 		const m = object(value);
 		ensure((!complete && m.documentKey === undefined) || string(m.documentKey, 200));
-		ensure(string(m.documentId, 200) && one(m.kind, ["response", "file", "published", "draft", "localFile"]));
+		// A local file's ID is its path and its short ID its name, so both take the bound of a path.
+		ensure(wireText(m.documentId, PATH) && one(m.kind, ["response", "file", "published", "draft", "localFile"]));
 		ensure(
 			string(m.title, META, true) &&
-				string(m.shortId, 200) &&
+				wireText(m.shortId, PATH) &&
 				(m.revision === null || integer(m.revision)) &&
 				string(m.digest, 200) &&
 				typeof m.capturedSource === "boolean",

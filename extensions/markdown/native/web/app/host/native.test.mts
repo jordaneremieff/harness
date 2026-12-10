@@ -814,3 +814,39 @@ test("the Library speaks its own queries, standing commands and messages", () =>
 	assert.throws(() => native({ type: "standing", documentKey: "k", standing: "gone" }));
 	assert.throws(() => native({ type: "command", name: "showLibrary" }));
 });
+
+test("a local file names itself by its path and file name up to the system's path limit", () => {
+	const api = bridge();
+	const accepts = (path: string) => {
+		try {
+			api.bridge.native({
+				v: 5,
+				type: "documentMetadata",
+				presentation: "p",
+				previousDocumentKey: "k",
+				meta: {
+					documentKey: "k",
+					documentId: `file:${path}`,
+					kind: "localFile",
+					title: "T",
+					shortId: path.slice(path.lastIndexOf("/") + 1),
+					revision: null,
+					revisions: [],
+					digest: "g",
+					capturedSource: false,
+					standing: null,
+					location: { kind: "file", path, display: path },
+				},
+			});
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	// 1,024 bytes is the system's limit of a whole path; a file name may take 255 of them.
+	const name = `${"n".repeat(252)}.md`,
+		deep = `/srv/${"f".repeat(59).concat("/").repeat(12)}${name}`;
+	assert.ok(deep.length > 950 && deep.length < 1024);
+	assert.equal(accepts(deep), true);
+	assert.equal(accepts(`/srv/${"é".repeat(2200)}.md`), false, "the bound counts UTF-8 bytes");
+});

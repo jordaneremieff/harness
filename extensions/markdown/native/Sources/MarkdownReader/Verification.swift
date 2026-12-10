@@ -28,7 +28,7 @@ struct Verification {
     }
 
     static let pageCheckNames = [
-        "latest-explicit-open-wins", "find-across-inline-formatting", "code-copy-crlf", "table-column-geometry", "wide-code-and-tables", "layout-fits-every-pane-size",
+        "latest-explicit-open-wins", "find-across-inline-formatting", "code-copy-crlf", "long-path-opens", "table-column-geometry", "wide-code-and-tables", "layout-fits-every-pane-size",
         "document-script-inert-under-csp", "read-takes-no-edit", "other-envelope-version-refused", "read-edit-opens-source",
         "document-shortcuts-copy-and-refresh", "palette-and-menu-keys", "bridge-typing-exact-line-endings",
         "published-writing-undo-matches-source", "escape-layers-notices-and-focus", "agent-hold-change-panel-find-and-code", "ask-card-keeps-newest-exchange-in-view", "ask-card-and-tray-fit-together", "ask-batch-sends-one-prompt", "ask-marks-reopen-cards-and-command-d", "text-fields-keep-editing-keys", "ask-from-open-block-and-let-it", "ask-sends-from-stored-live-pane", "narrow-writing-bar-keeps-save-icon", "agent-change-keeps-reading-position", "context-menu-ask-floats-beside-selection", "page-context-menu-replaces-system-menu", "real-keys-and-clicks-reach-find-and-menu", "selection-strip-clears-selection-under-bar", "triple-click-selection-before-heading-and-earlier-ask", "find-close-clears-highlights",
@@ -80,6 +80,7 @@ struct Verification {
                 await run("latest-explicit-open-wins") { await context.latestExplicitOpen(keep: &keep) }
                 await run("find-across-inline-formatting") { await context.inlineFind(keep: &keep) }
                 await run("code-copy-crlf") { await context.codeLineEndings(keep: &keep) }
+                await run("long-path-opens") { await context.longPath(keep: &keep) }
                 await run("table-column-geometry") { await context.tableColumnWidths(keep: &keep) }
                 await run("wide-code-and-tables") { await context.wideBlocks(keep: &keep) }
                 await run("layout-fits-every-pane-size") { await context.layoutAcrossPaneSizes(keep: &keep) }
@@ -2676,6 +2677,37 @@ struct Context {
             return .init(name: "find-across-inline-formatting", pass: pass,
                          detail: "formatted and plain matches: \(first?.count ?? -1); next index: \(second?.index ?? -1); previous index: \(back?.index ?? -1)")
         } catch { return .init(name: "find-across-inline-formatting", pass: false, detail: String(describing: error)) }
+    }
+
+    /// A local file whose path is near the system's limit opens, and its page names the file by
+    /// its whole path: the location line and the Copy Passage with Source reference.
+    func longPath(keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "long-path-opens"
+        do {
+            // Folders of 60 characters until the path is about 900 bytes, under the 1,024-byte limit.
+            var folder = workspace
+            while folder.path.utf8.count < 840 {
+                folder = folder.appendingPathComponent(String(repeating: "f", count: 59) + "\(folder.pathComponents.count % 10)")
+            }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("a-document-in-a-very-deep-folder-of-the-check.md")
+            try Data("# Deep\n\nA document whose path is long.\n".utf8).write(to: file)
+            let path = FileAccess.canonicalPath(file.path)
+            let model = await open(.file(path: path), revision: nil, keep: &keep)
+            let ready = model.page.documentReady && model.displayedPresentation != nil
+            let shown = await js(model, "return { title: document.getElementById('doc-title')?.textContent ?? '', place: document.getElementById('location')?.textContent ?? '' };") as? [String: Any] ?? [:]
+            CheckRunner.checkPasteboard.clearContents()
+            _ = await js(model, """
+            const p = [...document.querySelectorAll('[data-role="document"] p')].find(e => e.textContent.includes('path is long'));
+            const r = document.createRange(); r.selectNodeContents(p); const s = getSelection(); s.removeAllRanges(); s.addRange(r); return true;
+            """)
+            await model.sendCommand("copyPassage")
+            _ = await wait(seconds: 3) { CheckRunner.checkPasteboard.string(forType: .string) != nil }
+            let copied = CheckRunner.checkPasteboard.string(forType: .string) ?? ""
+            let pass = ready && shown["title"] as? String == file.lastPathComponent && copied.contains("Source: file:\(path),")
+            return .init(name: name, pass: pass,
+                         detail: "path \(path.utf8.count) bytes; document ready \(ready); title \(shown["title"] ?? "?"); place \((shown["place"] as? String ?? "").suffix(60)); copied reference \(copied.contains("Source: file:\(path),"))")
+        } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 
     func codeLineEndings(keep: inout [NSWindow]) async -> Verification.Check {
