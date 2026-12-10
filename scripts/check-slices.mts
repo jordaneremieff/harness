@@ -812,8 +812,11 @@ const REQUIRED_GOVERNANCE_HEADINGS = [
 	"Document Types",
 	"Application Contract",
 	"Consultation Procedure",
-	"Supplying doctrine to subagents",
 	"Contradiction Handling",
+];
+const REQUIRED_MAINTENANCE_HEADINGS = [
+	"Supplying doctrine to subagents",
+	"Falsification",
 	"Common Composition Paths",
 	"Mutation Rules",
 	"Provenance Policy",
@@ -969,6 +972,17 @@ function auditPillarGovernance(pillarsDir: string, violations: string[]): void {
 	for (const heading of REQUIRED_GOVERNANCE_HEADINGS) {
 		if (!governance.includes(`## ${heading}`)) {
 			violations.push(`pillars/GOVERNANCE.md: missing required section "## ${heading}"`);
+		}
+	}
+	const maintenancePath = join(pillarsDir, "GOVERNANCE-MAINTENANCE.md");
+	if (!existsSync(maintenancePath)) {
+		violations.push("pillars/GOVERNANCE-MAINTENANCE.md: required maintenance governance document is missing");
+		return;
+	}
+	const maintenance = decodeFatalUtf8(readFileSync(maintenancePath));
+	for (const heading of REQUIRED_MAINTENANCE_HEADINGS) {
+		if (!maintenance.includes(`## ${heading}`)) {
+			violations.push(`pillars/GOVERNANCE-MAINTENANCE.md: missing required section "## ${heading}"`);
 		}
 	}
 }

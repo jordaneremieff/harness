@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -22,14 +22,11 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { compile, obj } from "@earendil-works/pi-schema";
-import { type Cell, zero } from "./capacity.ts";
-import { Collector, utcDay } from "./collector.ts";
 import { FRAME_CHECK, JUDGMENT_REQUEST_MESSAGE } from "./commands.ts";
 import { draftAssessment, MAX_DRAFT_CHARACTERS, READING_SYSTEM_PROMPT, type Reading } from "./draft.ts";
 import { type DurableContributionHost, pillarsDurableContribution } from "./durable.ts";
-import { PAGE_ROWS } from "./readback.ts";
 import { publishSettings, type SettingsBus, type SettingsPublication } from "./settings.ts";
-import { PillarsStore } from "./store.ts";
+import { appendUsageEvent, USAGE_FILE, type UsageEvent, utcDay } from "./usage.ts";
 
 const ENTRY_SOURCE = fileURLToPath(new URL("./index.ts", import.meta.url));
 const LEAD_TEXT = "heuristic-proof-burden: the draft ships the change without the check it names.";
@@ -240,13 +237,34 @@ function blockingExtension(sourceTool: Durable.ToolRegistration) {
 }
 
 async function storedCells(store: string) {
-	const snapshot = await new PillarsStore(store).capture(utcDay());
-	return Object.values(snapshot.shards).flatMap((shard) => shard.cells);
+	let raw = "";
+	try {
+		raw = await readFile(join(store, USAGE_FILE), "utf8");
+	} catch {
+		return [];
+	}
+	return raw
+		.split("\n")
+		.filter((line) => line.trim().length > 0)
+		.map((line) => JSON.parse(line) as UsageEvent)
+		.map((ev) => ({
+			resourceClass: ev.resourceClass,
+			resourceId: ev.resource,
+			model: ev.model,
+			reasoning: ev.reasoning,
+			piVersion: ev.piVersion,
+			counters: {
+				readRequests: ev.stage === "tool_request" ? 1 : 0,
+				readResults: ev.stage === "tool_result" ? 1 : 0,
+				bodyVerifiedAtObservation: ev.stage === "tool_result" && ev.outcome === "complete" ? 1 : 0,
+				resultError: ev.stage === "tool_result" && ev.outcome === "error" ? 1 : 0,
+			},
+		}));
 }
 
 function sumCounter(
 	cells: Awaited<ReturnType<typeof storedCells>>,
-	counter: "readRequests" | "readResults" | "bodyVerifiedAtObservation",
+	counter: "readRequests" | "readResults" | "bodyVerifiedAtObservation" | "resultError",
 ): number {
 	return cells.reduce((total, cell) => total + cell.counters[counter], 0);
 }
@@ -353,89 +371,49 @@ test("native lookups refresh the selected corpus; a replacement host uses the ne
 	}
 });
 
-test("a Durable observation fault does not change the source tool result", async (t) => {
-	const fixture = await makeFixture(t);
-	useFixtureEnvironment(t, fixture);
-	const opened = await openContribution(fixture);
-	try {
-		const admit = t.mock.method(Collector.prototype, "admit", () => {
-			throw new Error("Test observation fault");
-		});
-		opened.faux.setResponses([
-			fauxAssistantMessage([fauxToolCall("pillars", { resource: "principle-one" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage("Consulted."),
-		]);
-		const submission = await opened.root.submit({ type: "input", content: "Consult." }, BACKGROUND_CONTEXT);
-		assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
-		const [result] = toolResults((await opened.root.context(BACKGROUND_CONTEXT)).messages);
-		assert.ok(result);
-		assert.equal(result.isError, false);
-		assert.equal(detailsSchema(result), "pillars-source");
-		assert.equal(JSON.parse(textOf(result)).text, "# Principle one\n\nChecked evidence.\n");
-		assert.equal(admit.mock.callCount(), 2);
-		assert.equal(opened.reports.length, 0);
-	} finally {
-		await opened.closeAll();
-		opened.controller.abort();
-		await opened.harness.close(BACKGROUND_CONTEXT);
-	}
-});
-
-test("Durable usage captures belong to the conversation that started them", async (t) => {
+test("Durable pillars_usage reads append-only access.jsonl across conversations", async (t) => {
 	const fixture = await makeFixture(t);
 	useFixtureEnvironment(t, fixture);
 	const day = utcDay();
-	const cells: Cell[] = Array.from({ length: PAGE_ROWS + 1 }, (_, index) => ({
+	await appendUsageEvent(fixture.store, {
 		day,
-		observationStage: "tool_request",
+		resource: "principle-one",
 		resourceClass: "entry",
-		resourceId: `principle-${index}`,
+		stage: "tool_request",
+		outcome: "requested",
 		model: "test/model",
 		reasoning: "high",
-		referenceBodyDigest: "a".repeat(64),
-		observerVersion: "1.0.0",
-		piVersion: "1.0.0",
-		counters: { ...zero(), readRequests: 1 },
-	}));
-	assert.equal(
-		await new PillarsStore(fixture.store).commit({ owner: "a".repeat(32), seq: 1, day, cells }, day),
-		"committed",
-	);
+	});
+	await appendUsageEvent(fixture.store, {
+		day,
+		resource: "principle-one",
+		resourceClass: "entry",
+		stage: "tool_result",
+		outcome: "complete",
+		model: "test/model",
+		reasoning: "high",
+	});
 	const opened = await openContribution(fixture);
 	t.after(async () => {
 		await opened.closeAll();
 		await opened.harness.close(BACKGROUND_CONTEXT);
 	});
-	const other = await opened.harness.createConversation(
-		{
-			ownership: { kind: "ownerless" },
-			agent: {
-				model: { provider: opened.faux.provider.id, modelId: "faux-1" },
-				modelTools: { add: opened.extension.tools ?? [] },
-			},
-		},
-		BACKGROUND_CONTEXT,
+	opened.faux.setResponses([
+		fauxAssistantMessage(fauxToolCall("pillars_usage", { view: "overview", windowDays: 7 }, { id: "usage-1" }), {
+			stopReason: "toolUse",
+		}),
+		fauxAssistantMessage("Read."),
+	]);
+	const submission = await opened.root.submit({ type: "input", content: "Read usage." }, BACKGROUND_CONTEXT);
+	assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
+	const result = toolResults((await opened.root.context(BACKGROUND_CONTEXT)).messages).find(
+		(message) => message.toolCallId === "usage-1",
 	);
-	const call = async (conversation: Durable.Conversation, args: { cursor?: string }) => {
-		const id = `usage-${conversation.id}-${args.cursor ?? "first"}`;
-		opened.faux.setResponses([
-			fauxAssistantMessage(fauxToolCall("pillars_usage", args, { id }), { stopReason: "toolUse" }),
-			fauxAssistantMessage("Read."),
-		]);
-		const submission = await conversation.submit({ type: "input", content: "Read usage." }, BACKGROUND_CONTEXT);
-		assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
-		const result = toolResults((await conversation.context(BACKGROUND_CONTEXT)).messages).find(
-			(message) => message.toolCallId === id,
-		);
-		assert.ok(result);
-		return JSON.parse(textOf(result));
-	};
-	const first = await call(opened.root, {});
-	const cursor = first.pagination?.nextCursor;
-	assert.equal(typeof cursor, "string");
-	assert.equal((await call(other, {})).pagination?.pageNumber, 1);
-	assert.equal((await call(opened.root, { cursor })).pagination?.pageNumber, 2);
-	assert.equal((await call(other, { cursor })).code, "cursor_invalid");
+	assert.ok(result);
+	assert.equal(result.isError, false);
+	const payload = JSON.parse(textOf(result));
+	assert.equal(payload.totalEvents, 2);
+	assert.equal(payload.byResource[0].resource, "principle-one");
 });
 
 test("usage failures retain diagnostics through model, script and direct native calls", {
@@ -753,6 +731,7 @@ test("a draft returns one assessment diagnostic beside the unchanged source page
 			outcome: "stop",
 			provider: faux.provider.id,
 			model: "faux-1",
+			usage: result.usage,
 		});
 	} finally {
 		await harness.close(BACKGROUND_CONTEXT);
@@ -811,7 +790,7 @@ for (const [stopReason, marker, usage, dispatch] of [
 				outcome: stopReason,
 				provider: "faux",
 				model: "faux-1",
-				...(usage ? { responseModel: "physical-1" } : {}),
+				...(usage ? { responseModel: "physical-1", usage } : {}),
 			});
 			assert.deepEqual(result.usage, usage);
 			assert.deepEqual((await harness.usage(BACKGROUND_CONTEXT)).tools.pillars, usage);
@@ -1047,6 +1026,7 @@ for (const mode of ["direct", "nested", "aborted", "source-error"] as const) {
 							outcome: "error",
 							provider: "faux",
 							model: "faux-1",
+							usage: PARTIAL_USAGE,
 						});
 						return { output: [{ type: "text", text: "checked" }] };
 					},
@@ -1168,12 +1148,11 @@ test("the close flush completes before onClose resolves", async (t) => {
 		await opened.root.submit({ type: "input", content: "Consult the corpus." }, BACKGROUND_CONTEXT);
 		await blocker.started;
 		await opened.harness.close(BACKGROUND_CONTEXT);
-		assert.equal((await storedCells(fixture.store)).length, 0, "the interrupted round left its observation pending");
 		await opened.closeAll();
 		assert.equal(
 			sumCounter(await storedCells(fixture.store), "readRequests"),
 			1,
-			"the close flush stored the pending request",
+			"the request event persisted immediately on beforeTool",
 		);
 	} finally {
 		await opened.harness.close(BACKGROUND_CONTEXT);

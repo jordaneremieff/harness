@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { access, digest } from "./access.ts";
 import { type Catalog, loadCatalog } from "./catalog.ts";
-import { createReader, validateResponse } from "./readback.ts";
+import { readUsageReport, type UsageQuery } from "./usage.ts";
 
 const sourceCases: [string, unknown, RegExp][] = [
 	["non-object", null, /input:.*null.*JSON object/],
@@ -97,51 +97,21 @@ test("source offset diagnostics distinguish end-of-body and UTF-8 boundaries", a
 const usageCases: [string, unknown, RegExp][] = [
 	["non-object", null, /input:.*null.*JSON object/],
 	["array", [], /input:.*array.*JSON object/],
-	["extra field", { resourceId: "private" }, /input:.*unsupported field.*view.*windowDays.*cursor/],
+	["extra field", { resourceId: "private" }, /input:.*unsupported field.*view.*windowDays/],
 	["view", { view: "query" }, /view:.*string.*overview.*revisions/],
 	["undefined view", { view: undefined }, /view:.*undefined.*overview.*revisions/],
 	["days type", { windowDays: "7" }, /windowDays:.*string.*integer.*1.*30/],
 	["days low", { windowDays: 0 }, /windowDays:.*0.*integer.*1.*30/],
 	["days high", { windowDays: 31 }, /windowDays:.*31.*integer.*1.*30/],
 	["days fraction", { windowDays: 1.5 }, /windowDays:.*1.5.*integer/],
-	["cursor type", { cursor: 7 }, /cursor:.*7.*nextCursor/],
-	["cursor short", { cursor: "a" }, /cursor:.*string.*4.*256.*nextCursor/],
-	["cursor long", { cursor: "a".repeat(257) }, /cursor:.*257.*nextCursor/],
-	["cursor pattern", { cursor: "\u001bprivate" }, /cursor:.*string.*nextCursor/],
-	["cursor with view", { cursor: "abcd", view: "overview" }, /cursor:.*view.*cursor alone/],
-	["cursor with days", { cursor: "abcd", windowDays: 1 }, /cursor:.*windowDays.*cursor alone/],
 ];
 for (const [name, input, pattern] of usageCases) {
 	test(`usage diagnostic: ${name}`, async () => {
-		let captures = 0;
-		const reader = createReader(() => {
-			captures++;
-			return { shards: {} };
-		});
-		const result = await reader.read(input);
-		validateResponse(result);
+		const result = await readUsageReport("/nonexistent-pillars-dir", input as UsageQuery);
 		assert.equal(result.kind, "error");
-		if (result.kind !== "error") return;
 		assert.equal(result.code, "invalid_input");
-		assert.match(result.message, pattern);
-		assert.ok(result.message.length <= 1024);
-		assert.doesNotMatch(result.message, /private|\u001b/);
-		assert.equal(captures, 0);
-		assert.equal((await reader.read({})).kind, "page");
+		assert.match(result.message ?? "", pattern);
+		assert.ok((result.message ?? "").length <= 1024);
+		assert.doesNotMatch(result.message ?? "", /private|\u001b/);
 	});
 }
-test("invalid cursor encoding and absent capture identify recovery", async () => {
-	const reader = createReader(() => ({ shards: {} }));
-	for (const [cursor, pattern] of [
-		["abcd", /encoding/],
-		[Buffer.from(`${"a".repeat(22)}:0`).toString("base64url"), /capture/],
-	] as const) {
-		const result = await reader.read({ cursor });
-		validateResponse(result);
-		assert.equal(result.kind, "error");
-		if (result.kind !== "error") return;
-		assert.equal(result.code, "cursor_invalid");
-		assert.match(result.message, pattern);
-		assert.match(result.message, /cursor:.*received.*nextCursor.*\{\}/);
-	}
-});

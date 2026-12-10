@@ -73,5 +73,5 @@ entry's own `index` sentence; they are not independent paraphrases.
 
 ## Related Files
 
-- [GOVERNANCE.md](GOVERNANCE.md) — application contract, consultation procedure,
-  contradiction handling, composition paths, mutation rules, provenance policy.
+- [GOVERNANCE.md](GOVERNANCE.md) — document types, application contract, consultation procedure, contradiction handling.
+- [GOVERNANCE-MAINTENANCE.md](GOVERNANCE-MAINTENANCE.md) — subagent supply, falsification, composition paths, mutation rules, provenance policy.

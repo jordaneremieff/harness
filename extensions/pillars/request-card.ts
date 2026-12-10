@@ -8,8 +8,7 @@ import {
 import { Box, Markdown, MouseRegion, type Component } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
 import type { JudgmentRequest } from "./commands.ts";
-import type { ExportResult } from "./export.ts";
-import { clipRow, disclosureHint, displayText, exportMarkdown, oneLine } from "./presentation.ts";
+import { clipRow, disclosureHint, displayText, oneLine } from "./presentation.ts";
 
 /** Entry type of the command output that `/pillars` shows in the transcript without model context. */
 export const VIEW_ENTRY = "pillars-view";
@@ -22,7 +21,6 @@ export interface ViewEntryData {
 	title?: string;
 	subject?: string;
 	facts?: string[];
-	receipt?: ExportResult;
 }
 
 const TITLES: Record<JudgmentRequest["action"], string> = {
@@ -209,14 +207,6 @@ export const renderViewEntry: EntryRenderer<ViewEntryData> = (entry, _options, t
 	return messageBox(
 		theme,
 		1,
-		new ViewBody(
-			header,
-			data?.receipt
-				? exportMarkdown(data.receipt)
-				: typeof data?.text === "string"
-					? data.text
-					: "Pillars view unavailable.",
-			theme,
-		),
+		new ViewBody(header, typeof data?.text === "string" ? data.text : "Pillars view unavailable.", theme),
 	);
 };

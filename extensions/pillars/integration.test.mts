@@ -4,8 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { PillarsStore } from "./store.ts";
-import { utcDay } from "./collector.ts";
+import { type OverviewRow, readUsageReport } from "./usage.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import type { Frame } from "./frame.ts";
 import pillarsExtension from "./index.ts";
@@ -218,12 +217,8 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 		const sourceText = sourceMessage.content.find((block) => block.type === "text");
 		assert.ok(sourceText && sourceText.type === "text");
 		assert.equal(JSON.parse(sourceText.text).text, entryBody);
-		const during = await new PillarsStore(join(root, "store")).capture(utcDay());
-		assert.ok(
-			Object.values(during.shards)
-				.flatMap((shard) => shard.cells)
-				.some((cell) => cell.observationStage === "tool_request"),
-		);
+		const during = await readUsageReport(join(root, "store"), {});
+		assert.ok((during.rows as OverviewRow[]).some((row) => row.requests > 0));
 		const assertSource = async (expected: string, resource = "principle-example") => {
 			faux.setResponses([
 				ai.fauxAssistantMessage(ai.fauxToolCall("pillars", { resource }, { id: "refresh-source" })),
@@ -277,14 +272,10 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 			const view = activeSession.sessionManager.getLeafEntry();
 			assert.ok(view?.type === "custom" && view.customType === "pillars-view");
 			assert.ok((view.data as { text: string }).text.includes(entryBody));
-			const destination = join(root, "existing-export.json");
-			await writeFile(destination, "Do not overwrite.");
-			await activeSession.prompt(`/pillars export ${JSON.stringify(destination)}`);
-			const exported = activeSession.sessionManager.getLeafEntry();
-			assert.ok(exported?.type === "custom" && exported.customType === "pillars-view");
-			const stored = exported.data as { text: string; receipt: { published: boolean; code: string } };
-			assert.deepEqual(stored.receipt, JSON.parse(stored.text));
-			assert.equal(stored.receipt.published, false);
+			await activeSession.prompt("/pillars usage");
+			const usageView = activeSession.sessionManager.getLeafEntry();
+			assert.ok(usageView?.type === "custom" && usageView.customType === "pillars-view");
+			assert.match((usageView.data as { text: string }).text, /Pillars access overview/);
 			assert.equal(activeSession.messages.length, messagesBeforeCommand);
 			await activeSession.prompt("/pillars invalid");
 			const invalid = activeSession.sessionManager.getLeafEntry();
@@ -413,7 +404,7 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 		assert.ok(stale.content.some((block) => block.type === "text" && block.text.includes("source_changed")));
 		for (const [toolName, args, expected] of [
 			["pillars", { resource: "principle-example.md" }, /principle-example.*inventory/],
-			["pillars_usage", { cursor: "abcd", view: "overview" }, /cursor alone/],
+			["pillars_usage", { cursor: "abcd", view: "overview" }, /unsupported field.*view, windowDays/],
 			["pillars", { referenceBodyDigest: "private\u001b" }, /referenceBodyDigest:.*withheld.*64 lowercase/],
 		] as const) {
 			faux.setResponses([
@@ -433,25 +424,24 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 			if (toolName === "pillars") assert.equal(invalid.isError, true);
 		}
 		await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-		const captured = await new PillarsStore(join(root, "store")).capture(utcDay());
-		const cells = Object.values(captured.shards).flatMap((shard) => shard.cells);
+		const captured = await readUsageReport(join(root, "store"), {});
+		const rows = captured.rows as OverviewRow[];
 		assert.equal(
-			cells.reduce((n, cell) => n + cell.counters.readRequests, 0),
+			rows.reduce((n, row) => n + row.requests, 0),
 			6,
 		);
 		assert.equal(
-			cells.reduce((n, cell) => n + cell.counters.readResults, 0),
+			rows.reduce((n, row) => n + row.results, 0),
 			6,
 		);
 		assert.equal(
-			cells.reduce((n, cell) => n + cell.counters.bodyVerifiedAtObservation, 0),
+			rows.reduce((n, row) => n + row.complete, 0),
 			5,
 		);
 		assert.equal(
-			cells.reduce((n, cell) => n + cell.counters.resultError, 0),
+			rows.reduce((n, row) => n + row.errors, 0),
 			1,
 		);
-		assert.ok(cells.every((cell) => cell.piVersion === sdk.VERSION));
 		assert.deepEqual(errors, []);
 	} finally {
 		try {

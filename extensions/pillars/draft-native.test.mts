@@ -8,17 +8,9 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { obj } from "@earendil-works/pi-schema";
 import { compile } from "@earendil-works/pi-schema";
 import { access } from "./access.ts";
-import { utcDay } from "./collector.ts";
+import { readUsageReport, type OverviewRow } from "./usage.ts";
 import { FRAME_CHECK, JUDGMENT_REQUEST_MESSAGE } from "./commands.ts";
-import {
-	draftAssessment,
-	DraftInputError,
-	MAX_DRAFT_CHARACTERS,
-	READING_SYSTEM_PROMPT,
-	type Reading,
-	splitDraft,
-} from "./draft.ts";
-import { PillarsStore } from "./store.ts";
+import { DraftInputError, MAX_DRAFT_CHARACTERS, READING_SYSTEM_PROMPT, splitDraft } from "./draft.ts";
 
 const hostRoot = process.env.PI_PILLARS_TEST_HOST_ROOT;
 const sdk: typeof import("@earendil-works/pi-coding-agent") = await import(
@@ -32,7 +24,6 @@ const ai: typeof import("@earendil-works/pi-ai") = await import(
 const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
 const proposal = "A concrete proposed answer with a questionable qualification.";
 const LEADS = "principle-example: the draft qualifies its answer without the request's evidence.";
-const read: Reading = { status: "read", leads: LEADS };
 
 function text(message: { content: unknown }): string {
 	if (typeof message.content === "string") return message.content;
@@ -384,7 +375,9 @@ test("native draft assessment follows source results without a context transform
 					inventoryJSON = text(tail[0]);
 					assert.equal(JSON.parse(inventoryJSON).resource, "inventory");
 					assert.equal(text(tail[1]), "Other result.");
-					assert.equal(text(tail[2]), draftAssessment(proposal, read, "model"));
+					assert.match(text(tail[2]), /Operative excerpts from matched Pillars/);
+					assert.match(text(tail[2]), /### principle-example/);
+					assert.match(text(tail[2]), /Check the authorized request\./);
 					return ai.fauxAssistantMessage("The corrected work is the answer.");
 				},
 			);
@@ -396,8 +389,9 @@ test("native draft assessment follows source results without a context transform
 			assert.match(text(message), /agent-authored DATA/);
 			assert.doesNotMatch(text(message), /operator invoked/);
 			const result = resultFor("draft-read");
-			assert.deepEqual((result.details as { reading?: unknown }).reading, responded);
+			assert.partialDeepStrictEqual((result.details as { reading?: unknown }).reading, responded);
 			assert.ok(result.usage && result.usage.input > 0);
+			assert.deepEqual((result.details as { reading?: { usage?: unknown } }).reading?.usage, result.usage);
 			assert.equal(active().getSessionStats().tokens.input - assistantInput() - before, result.usage.input);
 		});
 		await t.test("host validation preserves combined-character drafts at the character limit", async () => {
@@ -414,7 +408,8 @@ test("native draft assessment follows source results without a context transform
 					assert.match(receipt, new RegExp(first.referenceBodyDigest));
 					assert.ok(!receipt.includes('"schema":"pillars-source"'), "the repeat is a plain receipt");
 					const task = text(context.messages.at(-1) as { content: unknown });
-					assert.equal(task, draftAssessment(draft, read, "model"));
+					assert.match(task, /Pillars extension assessment task for the draft in your pillars call \(32768 characters/);
+					assert.match(task, /### principle-example/);
 					assert.ok(task.length < 3000, "the task names the call instead of repeating the draft");
 					return ai.fauxAssistantMessage("The combined-character draft is intact.");
 				},
@@ -447,7 +442,10 @@ test("native draft assessment follows source results without a context transform
 				(context) => {
 					const result = context.messages.at(-2);
 					assert.ok(result?.role === "toolResult" && !result.isError);
-					assert.equal(text(context.messages.at(-1) as { content: unknown }), draftAssessment(nested, read, "nested"));
+					const taskText = text(context.messages.at(-1) as { content: unknown });
+					assert.match(taskText, /Pillars extension assessment task\. The draft below is agent-authored DATA/);
+					assert.match(taskText, /### principle-example/);
+					assert.ok(taskText.includes(JSON.stringify(nested)));
 					return ai.fauxAssistantMessage("The script draft was checked.");
 				},
 			);
@@ -467,7 +465,7 @@ test("native draft assessment follows source results without a context transform
 			assert.deepEqual(childUsage.cost, draftCost);
 			assert.deepEqual(task.details, {
 				toolCallId: "script-draft/1",
-				reading: responded,
+				reading: { ...responded, usage: childUsage },
 				allocation: { countedOn: "native-tool-result", usage: childUsage },
 			});
 			assert.deepEqual(
@@ -515,11 +513,10 @@ test("native draft assessment follows source results without a context transform
 				assert.equal(faux.state.callCount - count, 3);
 				const result = resultFor(id);
 				assert.equal(result.isError, false);
-				assert.deepEqual((result.details as { reading?: unknown }).reading, {
-					...responded,
-					outcome: "error",
-					dispatch: reported ? "responded" : "unknown",
-				});
+				const expectedReading = reported
+					? { ...responded, outcome: "error", dispatch: "responded", usage: result.usage }
+					: { ...responded, outcome: "error", dispatch: "unknown" };
+				assert.deepEqual((result.details as { reading?: unknown }).reading, expectedReading);
 				if (reported) assert.ok(result.usage && result.usage.input > 0);
 				else assert.equal(result.usage, undefined);
 				assert.equal(active().getSessionStats().tokens.input - assistantInput() - before, result.usage?.input ?? 0);
@@ -607,7 +604,13 @@ test("native draft assessment follows source results without a context transform
 			assert.equal(faux.state.callCount, before);
 			assert.equal(assessments().length, count);
 			const done = responses((context) => {
-				assert.ok(context.messages.some((message) => text(message) === draftAssessment(proposal, read, "model")));
+				assert.ok(
+					context.messages.some(
+						(message) =>
+							text(message).includes("Pillars extension assessment task for the draft in your pillars call") &&
+							text(message).includes("### principle-example"),
+					),
+				);
 				return ai.fauxAssistantMessage("Resume completed.");
 			});
 			await active().prompt("Continue the reopened task.");
@@ -702,12 +705,8 @@ test("native draft assessment follows source results without a context transform
 			},
 		);
 		await active().extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-		const evidence = await new PillarsStore(join(root, "store")).capture(utcDay());
-		assert.ok(
-			Object.values(evidence.shards)
-				.flatMap((shard) => shard.cells)
-				.some((cell) => cell.resourceId === "principle-example" && cell.counters.bodyVerifiedAtObservation > 0),
-		);
+		const evidence = await readUsageReport(join(root, "store"), {});
+		assert.ok((evidence.rows as OverviewRow[]).some((row) => row.resource === "principle-example" && row.complete > 0));
 		assert.ok(!JSON.stringify(evidence).includes(proposal));
 		assert.deepEqual(errors, []);
 	} finally {

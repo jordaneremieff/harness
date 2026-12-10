@@ -68,7 +68,7 @@ async function registerEntry(
 	paths: Set<string>,
 	ids: Set<string>,
 ): Promise<void> {
-	if (target === "GOVERNANCE.md" || target.startsWith("#")) return;
+	if (target === "GOVERNANCE.md" || target === "GOVERNANCE-MAINTENANCE.md" || target.startsWith("#")) return;
 	if (!ENTRY_TARGET.test(target)) throw new Error("source_unavailable");
 	const id = basename(target, ".md");
 	if (id.length > 64 || ids.has(id) || resources.length === CATALOG_TARGETS) throw new Error("source_unavailable");
@@ -79,23 +79,46 @@ async function registerEntry(
 	resources.push({ resourceClass: "entry", resourceId: id, path });
 }
 
+async function optionalMaintenanceResource(
+	root: string,
+	signal?: AbortSignal,
+): Promise<{ resource: Resource; bytes: number } | undefined> {
+	let path: string;
+	try {
+		path = await realpath(resolve(root, "GOVERNANCE-MAINTENANCE.md"));
+	} catch {
+		return undefined;
+	}
+	if (dirname(path) !== root) throw new Error("source_unavailable");
+	const body = await readBody(path, signal);
+	decodeBody(body);
+	return {
+		resource: { resourceClass: "governance", resourceId: "governance-maintenance", path },
+		bytes: body.length,
+	};
+}
+
 async function buildCatalog(root: string, inventoryPath: string, inventory: Buffer, signal?: AbortSignal) {
 	const governancePath = await realpath(resolve(root, "GOVERNANCE.md"));
 	if (dirname(governancePath) !== root) throw new Error("source_unavailable");
 	const governance = await readBody(governancePath, signal);
-	if (inventory.length + governance.length > BODY_BYTES) throw new Error("source_unavailable");
+	const maintenance = await optionalMaintenanceResource(root, signal);
+	if (inventory.length + governance.length + (maintenance?.bytes ?? 0) > BODY_BYTES)
+		throw new Error("source_unavailable");
 	decodeBody(governance);
 	const resources: Resource[] = [
 		{ resourceClass: "inventory", resourceId: "inventory", path: inventoryPath },
 		{ resourceClass: "governance", resourceId: "governance", path: governancePath },
+		...(maintenance ? [maintenance.resource] : []),
 	];
 	const paths = new Set(resources.map((resource) => resource.path));
 	const ids = new Set(resources.map((resource) => resource.resourceId));
 	if (paths.size !== resources.length) throw new Error("source_unavailable");
+	const fixedCount = resources.length;
 	for (const target of inventoryTargets(inventory)) {
 		await registerEntry(root, target, resources, paths, ids);
 	}
-	if (resources.length === 2) throw new Error("source_unavailable");
+	if (resources.length === fixedCount) throw new Error("source_unavailable");
 	return { resources: Object.freeze(resources.map((resource) => Object.freeze(resource))) };
 }
 

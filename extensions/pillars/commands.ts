@@ -10,12 +10,6 @@ const actions = [
 	{ value: "read", label: "read <resource>", description: "Read a corpus entry or governance" },
 	{ value: "usage", label: "usage [--days N]", description: "Show retained access counts, not alignment" },
 	{ value: "revisions", label: "revisions [--days N]", description: "Show access counts by source revision" },
-	{ value: "next", label: "next <cursor>", description: "Continue an access-evidence page" },
-	{
-		value: "export",
-		label: 'export "/absolute/file.json" [--days N]',
-		description: "Export access evidence to a new local file",
-	},
 ];
 
 export const COMMAND_HELP = `# Pillars commands
@@ -40,12 +34,10 @@ Examples:
 - \`/pillars\`: Show this guide and the live inventory.
 - \`/pillars help\`: Show this guide.
 - \`/pillars browse\`: Show the live inventory.
-- \`/pillars read <resource>\`: Read an entry; use \`governance\` for the corpus rules.
+- \`/pillars read <resource>\`: Read an entry; use \`governance\` or \`governance-maintenance\` for corpus rules.
 - \`/pillars read <resource> <nextOffset> <referenceBodyDigest>\`: Continue a long source body with its returned values.
 - \`/pillars usage [--days N]\`: Show retained access counts.
 - \`/pillars revisions [--days N]\`: Show access counts by source revision.
-- \`/pillars next <cursor>\`: Continue with the returned cursor.
-- \`/pillars export "/absolute/file.json" [--days N]\`: Export access evidence to a new local file.
 
 The day window is 1–30; the default is 30. Access counts do not measure alignment or effectiveness.
 Browse, help, read, and access-evidence output stay outside model context.
@@ -98,7 +90,9 @@ export function judgmentPrompt({ action, hint }: JudgmentRequest): string {
 		hint
 			? "Use the supplied hint below to focus the task within the conversation."
 			: "Infer the subject from the current conversation and state it briefly. Ask only if the context does not identify a useful subject.",
-		'Use the pillars tool to read the live inventory and resource:"governance", then consult the relevant entries under that governance. If source access is unavailable, state the gap rather than invent doctrine.',
+		action === "check"
+			? `Use the pillars tool to consult the live inventory and relevant entries under the application contract. If source access is unavailable, state the gap rather than invent doctrine.`
+			: 'Use the pillars tool to read the live inventory, resource:"governance", and resource:"governance-maintenance", then consult the relevant entries. If source access is unavailable, state the gap rather than invent doctrine.',
 		action === "check"
 			? `Check the subject for Pillars alignment. ${FRAME_CHECK} Explain the consequential matches or tensions with evidence and recommend any needed change. Use judgment about depth and form; do not turn this into a recital or scorecard. ${CORRECTION_TASK} If no task is in progress, the assessment completes this request; do not invent follow-on work. If a genuine operator decision or an authority you were not granted blocks part of the task, name that exact boundary, hold only the actions that depend on it, and complete the rest. ${JUDGMENT_AUTHORITY}`
 			: action === "review"

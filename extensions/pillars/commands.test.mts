@@ -23,7 +23,7 @@ for (const action of ["check", "derive", "review"] as const) {
 		const prompt = judgmentPrompt({ action, hint });
 		assert.ok(prompt.endsWith(hint));
 		assert.match(prompt, /extension-provided task scaffolding, not new doctrine/);
-		assert.match(prompt, /live inventory and resource:"governance"/);
+		assert.match(prompt, /consult the live inventory|live inventory, resource:"governance"/);
 		assert.match(judgmentPrompt({ action, hint: "" }), /Infer the subject from the current conversation/);
 		assert.equal(parseJudgmentRequest(`${action}mate`), undefined);
 	});
@@ -67,7 +67,7 @@ test("judgment scaffolds distinguish corrected continuation, derivation, and dia
 test("autocomplete describes all actions and leaves free-text hints and continuation fields alone", () => {
 	assert.deepEqual(
 		commandCompletions("")?.map((item) => item.value),
-		["check", "derive", "review", "help", "browse", "read", "usage", "revisions", "next", "export"],
+		["check", "derive", "review", "help", "browse", "read", "usage", "revisions"],
 	);
 	assert.ok(commandCompletions("")?.every((item) => item.description));
 	assert.equal(commandCompletions("ch")?.[0].value, "check");

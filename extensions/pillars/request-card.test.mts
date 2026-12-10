@@ -268,23 +268,3 @@ test("a left click anywhere on the card toggles it, as on Pi's cards, and Pi's g
 	assert.doesNotMatch(text(card(true)), /to expand\)/u);
 	assert.match(text(card(false)), /to expand\)/u, "a change of Pi's global expansion discards the local choice");
 });
-
-test("the operator entry renders an export receipt without showing the exact machine JSON as prose", () => {
-	const receipt = {
-		code: "export_published_sync_failed",
-		published: true,
-		durability: "unconfirmed",
-		message: "The export file exists, but durability is not confirmed.",
-	} as const;
-	const data = {
-		title: "Access evidence export published without durability confirmation",
-		text: JSON.stringify(receipt),
-		receipt,
-	};
-	const shown = view(data, 100).join("\n");
-	assert.match(shown, /The export file exists/);
-	assert.match(shown, /Code: export_published_sync_failed/);
-	assert.match(shown, /Published: Yes/);
-	assert.match(shown, /Durability: Unconfirmed/);
-	assert.doesNotMatch(shown, /\{"code"/);
-});

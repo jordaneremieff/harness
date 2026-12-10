@@ -530,6 +530,10 @@ function pillarFixtureRoot(): string {
 	writeFileSync(join(root, "extensions", "example", "index.ts"), "export default function () {}\n");
 	writeFileSync(join(root, "pillars", "GOVERNANCE.md"), REQUIRED_HEADINGS.map((h) => `## ${h}\n`).join(""));
 	writeFileSync(
+		join(root, "pillars", "GOVERNANCE-MAINTENANCE.md"),
+		REQUIRED_MAINTENANCE_HEADINGS.map((h) => `## ${h}\n`).join(""),
+	);
+	writeFileSync(
 		join(root, "pillars", "heuristic-framed-menu.md"),
 		pillarEntry("heuristic", "Framed Menu", "All offered options share an unstated premise → test the premise."),
 	);
@@ -546,8 +550,11 @@ const REQUIRED_HEADINGS = [
 	"Document Types",
 	"Application Contract",
 	"Consultation Procedure",
-	"Supplying doctrine to subagents",
 	"Contradiction Handling",
+];
+const REQUIRED_MAINTENANCE_HEADINGS = [
+	"Supplying doctrine to subagents",
+	"Falsification",
 	"Common Composition Paths",
 	"Mutation Rules",
 	"Provenance Policy",
