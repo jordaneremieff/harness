@@ -21,6 +21,7 @@
 			copyPassage,
 			closeTopLayer,
 			standing,
+			toggleExplorer,
 		} = parts;
 		// The history of the document, or the history of a focused text field of the page.
 		function historyStep(kind: "undo" | "redo", whole: boolean) {
@@ -44,7 +45,7 @@
 		function commands(args: Record<string, unknown>): Record<string, () => void> {
 			const view = (name: string) => () => views.show(name, args);
 			return {
-				toggleOutline: () => navigation.toggleOutline(),
+				toggleExplorer: () => toggleExplorer?.(),
 				find: () => navigation.find(args),
 				replace: () => navigation.find({ ...args, replace: true }),
 				findNext: () => navigation.findNext(1),
@@ -62,7 +63,6 @@
 				// Without an argument the command passes between Read and Source.
 				showSource: () => sourceUI.toggle(typeof args.shown === "boolean" ? args.shown : undefined),
 				save: () => void sourceUI.save(),
-				showLibrary: () => void hostCommand("showLibrary"),
 				keep: () => standing.keep(),
 				trash: () => standing.trash(),
 				inspectImage: view("image"),
@@ -119,23 +119,6 @@
 		const glyph = el("span", { class: "kind", id: "kind", "data-kind": "published" }, icon("doc")),
 			name = el("span", { class: "name", id: "doc-title" }, "Markdown Reader");
 		title.replaceChildren(glyph, name, icon("chev"));
-		const outline = button("Contents", "outline", () => command("toggleOutline"), {
-			iconOnly: true,
-			key: "cmd+control+S",
-		});
-		outline.id = "b-outline";
-		outline.setAttribute("aria-controls", "outline");
-		outline.setAttribute("aria-pressed", "true");
-		// A document opened from another view, such as a project, has a way back beside its title.
-		const backButton = button("Back", "back", () => void hostCommand("back"), { iconOnly: true, key: "cmd+[" });
-		backButton.id = "b-back";
-		function backState() {
-			const back = controller.payload?.meta.back as { label?: string } | undefined;
-			if (!back?.label) return backButton.remove();
-			backButton.setAttribute("aria-label", back.label);
-			backButton.dataset.tip = back.label;
-			if (!backButton.isConnected) title.before(backButton);
-		}
 		const status = el("button", { type: "button", class: "status", "data-role": "status", "aria-live": "polite" });
 		const connection = el("button", {
 			type: "button",
@@ -162,17 +145,7 @@
 			className: "btn-i agent",
 		});
 		askButton.id = "b-ask";
-		bar.append(
-			outline,
-			title,
-			el("span", { class: "spacer" }),
-			status,
-			connection,
-			history,
-			find,
-			appearance,
-			askButton,
-		);
+		bar.append(title, el("span", { class: "spacer" }), status, connection, history, find, appearance, askButton);
 		function listen(
 			target: EventTarget,
 			type: string,
@@ -301,10 +274,32 @@
 				hideSelection();
 			},
 		};
-		const navigation = api.createNavigation(context),
+		let tabs: ReaderTabsUI | undefined;
+		const explorer = api.createExplorer({
+			host,
+			app,
+			hasContents: true,
+			toast,
+			notice,
+			removeNotice,
+			hostCommand,
+			onSync(open, available) {
+				tabs?.syncExplorer(open, available);
+			},
+			onFocusReturn() {
+				page.focus({ preventScroll: true });
+			},
+		});
+		tabs = api.createTabs({
+			host,
+			hostCommand,
+			onToggleExplorer: () => explorer.toggle(),
+		});
+		tabs.syncExplorer(explorer.state.open, explorer.available);
+		const navigation = api.createNavigation(context, { closeDrawer: () => explorer.closeDrawer() }),
 			codeViews = api.createCodeViews(context, { onChange: () => navigation.refreshFind() }),
 			ask = api.createAskUI(context, navigation),
-			views = api.createViewsUI(context, navigation),
+			views = api.createViewsUI(context, navigation, { focusLibrary: () => explorer.focus("library") }),
 			contextMenu = api.createContextMenu(context, (id, c) => runMenu(id, c));
 		// Read and Source, Save and the draft state.
 		const sourceUI = api.createSourceUI(context, navigation, status),
@@ -331,6 +326,7 @@
 			copyPassage,
 			closeTopLayer,
 			standing: standingUI,
+			toggleExplorer: () => explorer.toggle(),
 		});
 		context.command = command;
 		context.reveal = (node) => codeViews.reveal(node);
@@ -517,7 +513,7 @@
 			return (
 				views.close() ||
 				ask.close() ||
-				navigation.closeSheet() ||
+				explorer.closeDrawer() ||
 				navigation.closeFind() ||
 				(source.shown && sourceUI.toggle(false))
 			);
@@ -641,30 +637,45 @@
 			return [painted];
 		}
 		listen(strip, "pointerdown", (event) => event.preventDefault());
-		listen(
-			document,
-			"keydown",
-			((event: KeyboardEvent) => {
-				if (event.defaultPrevented) return;
-				// Copy path works from each surface and each field. It takes the key before a field does.
-				if (locationUI.matches(event)) {
-					event.preventDefault();
-					event.stopImmediatePropagation();
-					void locationUI.copy();
-					return;
-				}
-				const target = event.target as HTMLElement | null,
-					// The Source field is the document itself, not a text field of the page controls.
-					field = !!target?.closest('[data-role="source-input"]'),
-					input = !field && !!target?.closest("input,textarea,select");
-				const found = api.uiLogic.keyCommand(event, { input });
-				if (!found) return;
+		function runAction(cond: unknown, fn: () => void) {
+			if (!cond) return false;
+			fn();
+			return true;
+		}
+		const plainMeta = (e: KeyboardEvent) => e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+		function handleExplorerKey(event: KeyboardEvent) {
+			if (!plainMeta(event)) return false;
+			const actions: Record<string, () => boolean> = {
+				k: () => runAction(explorer.library.hasFocus(), () => explorer.library.keepSelected()),
+				backspace: () =>
+					runAction(document.activeElement?.id === "library-list", () => explorer.library.trashSelected()),
+				a: () => explorer.library.selectAll(),
+				f: () => runAction(document.activeElement?.closest("#explorer"), () => explorer.focusFilter()),
+			};
+			return actions[event.key.toLowerCase()]?.() ?? false;
+		}
+		const EMPTY_COMMANDS = new Set(["open", "toggleExplorer", "escape"]);
+		function dispatchKeyCommand(event: KeyboardEvent, isEmpty: boolean) {
+			const target = event.target as HTMLElement | null,
+				input = !target?.closest('[data-role="source-input"]') && !!target?.closest("input,textarea,select");
+			const found = api.uiLogic.keyCommand(event, { input });
+			if (!found || (isEmpty && !EMPTY_COMMANDS.has(found.name))) return false;
+			command(found.name, found.args);
+			return true;
+		}
+		function onDocumentKeyDown(event: KeyboardEvent) {
+			if (event.defaultPrevented) return;
+			const isEmpty = app.dataset.view === "empty";
+			const handled =
+				handleExplorerKey(event) ||
+				runAction(!isEmpty && locationUI.matches(event), () => void locationUI.copy()) ||
+				dispatchKeyCommand(event, isEmpty);
+			if (handled) {
 				event.preventDefault();
 				event.stopImmediatePropagation();
-				command(found.name, found.args);
-			}) as EventListener,
-			true,
-		);
+			}
+		}
+		listen(document, "keydown", onDocumentKeyDown as EventListener, true);
 		listen(page, "scroll", () => hideSelection(), { passive: true });
 		listen(
 			doc,
@@ -750,9 +761,8 @@
 			controller.on("claims", claims),
 			controller.on("ack", showKind),
 			controller.on("documentMetadata", showKind),
-			controller.on("ack", backState),
-			controller.on("documentMetadata", backState),
 			controller.on("command", (m) => command(m.name, m.args)),
+			controller.on("settings", (patch) => explorer.applySettings(patch)),
 			controller.on("error", (error) => notice(`The reader did not complete the change: ${String(error)}`, "warn")),
 			controller.on("notice", (m) => {
 				if (m.actions?.some((action) => action.id === "releaseHold")) ask.noteHeld();
@@ -768,14 +778,42 @@
 					})),
 				);
 			}),
-			controller.on("document", () => {
-				backState();
+			controller.on("document", (payload) => {
+				delete app.dataset.view;
+				app.dataset.surface = controller.lock === "writing" ? "source" : "read";
+				bar.hidden = false;
+				const placeLine = document.getElementById("place-line");
+				if (placeLine) {
+					placeLine.hidden = false;
+					api.uiDOM.holdPlaceLine(placeLine);
+				}
+				get("#empty-state").hidden = true;
+				explorer.applySettings(payload.settings);
 				notices.replaceChildren();
 				selection = null;
 				sourceUI.reset();
 				codeViews.decorate();
 			}),
 		);
+		function showEmpty() {
+			views.close();
+			ask.close();
+			navigation.closeFind();
+			if (source.shown) source.hide();
+			delete app.dataset.replace;
+			delete app.dataset.find;
+			app.dataset.view = "empty";
+			app.dataset.surface = "empty";
+			bar.hidden = true;
+			const placeLine = document.getElementById("place-line");
+			if (placeLine) {
+				placeLine.hidden = true;
+				api.uiDOM.holdPlaceLine(placeLine);
+			}
+			get("#empty-state").hidden = false;
+			notices.replaceChildren();
+			document.title = "Markdown Reader";
+		}
 		// A page and an executable from different installs cannot work together. The page says so in
 		// place of the reader and stops.
 		function refuseVersion() {
@@ -788,6 +826,11 @@
 			);
 		}
 		off.push(
+			host.on("pane", (value) => {
+				const pane = value as unknown as PaneMessage;
+				tabs?.update(pane.tabs, pane.explorerAvailable);
+			}),
+			host.on("empty", showEmpty),
 			host.on("versionRefused", refuseVersion),
 			host.on("connectionState", (value) => {
 				const { detail } = value as { detail: string };
@@ -823,6 +866,8 @@
 				sourceUI.dispose();
 				locationUI.dispose();
 				standingUI.dispose();
+				tabs?.dispose();
+				explorer.dispose();
 				clearTimeout(toastTimer);
 				clearTimeout(tipTimer);
 			},

@@ -105,8 +105,8 @@
 				zoom: { level: 1, canIn: true, canOut: true },
 				codeWrap: true,
 				appearance: "system",
-				outlineWidth: 240,
-				outlineOpen: true,
+				explorerWidth: 280,
+				explorerOpen: true,
 			},
 			live: true,
 		};

@@ -1,7 +1,7 @@
 (() => {
 	const api = (globalThis as unknown as { reader: ReaderCoreAPI }).reader;
 	const { element: el, button, get } = api.uiDOM;
-	api.createNavigation = (ctx) => {
+	api.createNavigation = (ctx, options = {}) => {
 		const { app, page, doc, controller, reading } = ctx,
 			toc = get("#outline");
 		const filter = el("input", {
@@ -87,13 +87,9 @@
 		let history: { blockStart: number; offsetY: number; scrollTop: number }[] = [],
 			cursor = -1;
 		const off: (() => void)[] = [];
-		function listen(target: EventTarget, type: string, fn: EventListener, options?: AddEventListenerOptions) {
-			target.addEventListener(type, fn, options);
-			off.push(() => target.removeEventListener(type, fn, options));
-		}
-		// The stylesheet owns the width at which the outline turns into a sheet over the page.
-		function narrow() {
-			return getComputedStyle(toc).position === "absolute";
+		function listen(target: EventTarget, type: string, fn: EventListener, opts?: AddEventListenerOptions) {
+			target.addEventListener(type, fn, opts);
+			off.push(() => target.removeEventListener(type, fn, opts));
 		}
 		let blockElements = new Map<number, HTMLElement>(),
 			currentRow: HTMLElement | null = null;
@@ -267,15 +263,6 @@
 			if (ctx.source.shown) return ctx.source.find(query);
 			return reading.find(query);
 		}
-		function setWidth(width: number, save = true) {
-			const value = Math.min(460, Math.max(120, width));
-			app.style.setProperty("--outline-w", `${value}px`);
-			get("#grip").setAttribute("aria-valuenow", String(value));
-			if (save)
-				void ctx.hostCommand("saveSettings", {
-					patch: { outlineWidth: value, outlineOpen: app.dataset.outline !== "closed" },
-				});
-		}
 		function outlineLink(h: ReaderHeading, minimum: number) {
 			const a = el(
 				"a",
@@ -287,7 +274,7 @@
 			a.addEventListener("click", (event) => {
 				event.preventDefault();
 				nav.jump(h.start);
-				nav.closeSheet();
+				options.closeDrawer?.();
 			});
 			return a;
 		}
@@ -298,28 +285,10 @@
 			row.setAttribute("aria-current", "true");
 			row.dataset.role = "outline-current";
 			if (hover) return;
-			// Only the list scrolls. Scrolling the row into view would also scroll its ancestors, and a
-			// closed outline sheet lies outside the window, so the whole page would move.
 			const r = row.getBoundingClientRect(),
 				box = rows.getBoundingClientRect();
 			if (r.top < box.top) rows.scrollTop += r.top - box.top;
 			else if (r.bottom > box.bottom) rows.scrollTop += r.bottom - box.bottom;
-		}
-		function toggleSheet() {
-			app.dataset.sheet = app.dataset.sheet === "open" ? "closed" : "open";
-			if (app.dataset.sheet === "open") filter.focus({ preventScroll: true });
-			return app.dataset.sheet === "open";
-		}
-		function toggleDock() {
-			app.dataset.outline = app.dataset.outline === "closed" ? "open" : "closed";
-			void ctx.hostCommand("saveSettings", { patch: { outlineOpen: app.dataset.outline === "open" } });
-			return app.dataset.outline === "open";
-		}
-		// The outline control shows whether the outline is in view: the docked outline on a wide pane,
-		// the sheet on a narrow one. A resize across the width that switches them updates it.
-		function syncOutlineButton() {
-			const shown = narrow() ? app.dataset.sheet === "open" : app.dataset.outline !== "closed";
-			get("#b-outline").setAttribute("aria-pressed", String(shown));
 		}
 		// Source finds the matches of the replacement, each with its exact source range.
 		function replacementEdits(source: string) {
@@ -344,11 +313,6 @@
 			} finally {
 				doc.seal();
 			}
-		}
-		function outlineSettings(patch: Record<string, unknown>) {
-			if (typeof patch.outlineWidth === "number") setWidth(patch.outlineWidth, false);
-			if (typeof patch.outlineOpen === "boolean") app.dataset.outline = patch.outlineOpen ? "open" : "closed";
-			syncOutlineButton();
 		}
 		const nav: ReaderNavigation = {
 			rebuild() {
@@ -389,17 +353,6 @@
 				if (currentRow && currentRow !== row) setCurrentRow(currentRow, false);
 				currentRow = row;
 				if (row) setCurrentRow(row, true);
-			},
-			toggleOutline() {
-				if (narrow()) toggleSheet();
-				else toggleDock();
-				syncOutlineButton();
-			},
-			closeSheet() {
-				if (app.dataset.sheet !== "open") return false;
-				app.dataset.sheet = "closed";
-				syncOutlineButton();
-				return true;
 			},
 			find(args = {}) {
 				findOpen = true;
@@ -488,13 +441,19 @@
 		};
 		listen(filter, "input", () => nav.rebuild());
 		listen(filter, "keydown", ((e: KeyboardEvent) => {
-			if (e.key === "Enter" && !e.isComposing) {
+			if (e.isComposing) return;
+			if (e.key === "Enter") {
 				e.preventDefault();
 				const start = rows.querySelector<HTMLElement>("[data-heading-start]")?.dataset.headingStart;
 				if (start !== undefined) {
 					nav.jump(Number(start));
-					nav.closeSheet();
+					options.closeDrawer?.();
 				}
+			} else if (e.key === "Escape" && filter.value) {
+				e.preventDefault();
+				e.stopPropagation();
+				filter.value = "";
+				nav.rebuild();
 			}
 		}) as EventListener);
 		listen(toc, "pointerenter", () => {
@@ -514,8 +473,6 @@
 				nav.findNext(e.shiftKey ? -1 : 1);
 			}
 		}) as EventListener);
-		listen(get("#scrim"), "click", () => nav.closeSheet());
-		listen(window, "resize", syncOutlineButton);
 		// The reading position survives a change of the page's width, such as a page zoom: the block at
 		// the reading line stays there, and a current Find match stays in view. A scroll that the
 		// reflow itself causes, before the width is seen to change, does not move the kept position.
@@ -556,41 +513,8 @@
 				},
 				{ passive: true },
 			);
-		const grip = get("#grip");
-		let drag: { pointerId: number; width?: number } | undefined;
-		listen(grip, "pointerdown", ((e: PointerEvent) => {
-			if (drag) return;
-			grip.setPointerCapture(e.pointerId);
-			drag = { pointerId: e.pointerId };
-			app.setAttribute("data-resizing", "");
-		}) as EventListener);
-		listen(grip, "pointermove", ((e: PointerEvent) => {
-			if (drag?.pointerId !== e.pointerId || !grip.hasPointerCapture(e.pointerId)) return;
-			const width = e.clientX - app.getBoundingClientRect().left;
-			app.dataset.outline = width < 120 ? "closed" : "open";
-			drag.width = Math.min(width, app.clientWidth * 0.45);
-			setWidth(drag.width, false);
-		}) as EventListener);
-		const endResize: EventListener = (event) => {
-			if (!drag || drag.pointerId !== (event as PointerEvent).pointerId) return;
-			const { width } = drag;
-			drag = undefined;
-			app.removeAttribute("data-resizing");
-			if (width !== undefined) setWidth(width);
-		};
-		listen(grip, "pointerup", endResize);
-		listen(grip, "pointercancel", endResize);
-		listen(grip, "dblclick", () => setWidth(252));
-		listen(grip, "keydown", ((e: KeyboardEvent) => {
-			if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
-			e.preventDefault();
-			const width = Number(grip.getAttribute("aria-valuenow")) + (e.key === "ArrowRight" ? 16 : -16);
-			app.dataset.outline = width < 120 ? "closed" : "open";
-			setWidth(width);
-		}) as EventListener);
 		off.push(
 			controller.on("document", (payload) => {
-				outlineSettings(payload.settings);
 				pendingPosition = (payload.position as { blockStart: number; offsetY: number } | undefined) ?? null;
 				history = [];
 				cursor = -1;
@@ -610,7 +534,6 @@
 				}
 				kept = position();
 			}),
-			controller.on("settings", outlineSettings),
 		);
 		return nav;
 	};

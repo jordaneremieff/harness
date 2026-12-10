@@ -246,10 +246,12 @@
 		function nodeAt(index: number) {
 			return tree && rows[index] ? tree.nodes[rows[index].node] : undefined;
 		}
-		function move(index: number) {
+		function move(index: number, notify = true) {
 			active = Math.max(0, Math.min(rows.length - 1, index));
 			list.reveal(active);
 			describeActive();
+			const node = nodeAt(active);
+			if (notify && options.select && node && node.kind !== "dir") options.select(node.path, "key");
 		}
 		/**
 		 * Records a folder open or closed: against the filter while one is typed, else against the
@@ -273,6 +275,7 @@
 			if (index === undefined || !tree) return;
 			setOpen(tree.nodes[index], open);
 			setRows({ path, dir: true });
+			options.onStateChange?.(false);
 		}
 		const actions: Record<string, (value: never) => unknown> = {
 			move: (index: number) => move(index),
@@ -293,18 +296,22 @@
 			filter.value += text;
 			applyFilter();
 		}
-		function applyFilter() {
+		function syncFilter() {
 			view.terms = model.filterTerms(filter.value);
 			view.collapsed.clear();
 			setRows();
-			// The first match is the active row, so Enter opens it.
 			if (view.terms.length && tree)
 				move(
 					Math.max(
 						0,
 						rows.findIndex((row) => tree?.nodes[row.node].kind !== "dir"),
 					),
+					false,
 				);
+		}
+		function applyFilter() {
+			syncFilter();
+			options.onStateChange?.(true);
 		}
 		box.addEventListener("keydown", (event) => {
 			const node = nodeAt(active);
@@ -320,8 +327,16 @@
 				node = tree.nodes[row.node];
 			describeActive();
 			if (node.kind === "dir") toggle(node.path, !row.open);
+			else if (options.select) options.select(node.path, "click");
 			else options.open(node.path);
 			box.focus({ preventScroll: true });
+		});
+		box.addEventListener("dblclick", (event) => {
+			const item = (event.target as Element).closest<HTMLElement>(".tree-row");
+			if (!item || !tree) return;
+			const row = rows[Number(item.dataset.row)],
+				node = row ? tree.nodes[row.node] : undefined;
+			if (node && node.kind !== "dir") options.open(node.path);
 		});
 		filter.addEventListener("input", applyFilter);
 		filter.addEventListener("keydown", (event) => {
@@ -362,6 +377,7 @@
 				options.onRows?.(rows);
 				list.redraw();
 			},
+			syncFilter,
 			focusFilter,
 			clear() {
 				filter.value = "";

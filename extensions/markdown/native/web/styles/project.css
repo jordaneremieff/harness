@@ -3,7 +3,6 @@
    Latte, Frappé, Macchiato and Mocha. */
 @layer tokens {
   #app[data-project] {
-    --outline-w: 340px;
     --row-h: 28px;
     /* Diff surfaces: a full-row tint, and a stronger tint for the changed words. */
     --diff-add: light-dark(color-mix(in srgb, var(--ok) 12%, var(--paper)), color-mix(in srgb, var(--ok) 10%, var(--paper)));
@@ -71,53 +70,22 @@
 }
 
 @layer layout {
-  #app[data-project] .shell { grid-template-columns: var(--outline-w) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-  #app[data-project][data-outline="closed"] .shell { grid-template-columns: 0 minmax(0, 1fr); }
+  #app[data-project] .shell { grid-template-columns: var(--explorer-w) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  #app[data-project][data-explorer="closed"] .shell { grid-template-columns: 0 minmax(0, 1fr); }
   #app[data-project] .grip { display: block; }
-  #app[data-project][data-outline="closed"] .grip { display: none; }
-  .project-panel {
-    grid-column: 1; grid-row: 1; min-width: 0; min-height: 0; margin-top: var(--bar-h);
-    display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); overflow: hidden; background: var(--panel);
-  }
-  #app[data-outline="closed"] .project-panel { visibility: hidden; }
-  .panel-part { grid-area: 1 / 1; min-height: 0; display: flex; flex-direction: column; padding-top: 8px; }
+  #app[data-project][data-explorer="closed"] .grip { display: none; }
   .project-main { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; margin-top: var(--bar-h); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
   /* One column as wide as the content box: a notice's or head's own width never widens the view. */
   .project-main > .content { grid-area: 1 / 1; min-width: 0; min-height: 0; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
-  /* Each view keeps its own panel and content laid out, so its scroll position survives a switch. */
+  /* Each view keeps its own content laid out, so its scroll position survives a switch. */
   #app[data-view="files"] [data-for="changes"], #app[data-view="changes"] [data-for="files"] { visibility: hidden; pointer-events: none; }
   /* The scroll is the container that rows under lines, such as comments, take their width from. */
   .project-scroll { overflow: auto; overscroll-behavior: contain; min-height: 0; outline: none; container: code / inline-size; }
-  .project-scrim { display: none; }
-
-  /* A narrow window: the panel is a drawer over the content, opened by the panel button. */
-  @media (width < 560px) {
-    #app[data-project] .shell, #app[data-project][data-outline="closed"] .shell { grid-template-columns: 0 minmax(0, 1fr); }
-    #app[data-project] .grip { display: none; }
-    .project-panel {
-      position: absolute; z-index: 8; top: var(--bar-h); bottom: 0; left: 0; margin-top: 0;
-      width: min(320px, 86cqw); box-shadow: var(--shadow-l);
-      translate: -102% 0; visibility: hidden;
-      transition: translate .22s var(--ease), visibility 0s .22s;
-    }
-    #app[data-drawer="open"] .project-panel { translate: 0 0; visibility: visible; transition: translate .22s var(--ease); }
-    .project-scrim {
-      display: block; position: absolute; inset: var(--bar-h) 0 0 0; z-index: 7;
-      background: light-dark(rgb(16 20 30 / .18), rgb(0 0 0 / .45));
-      opacity: 0; pointer-events: none; transition: opacity .2s;
-    }
-    #app[data-drawer="open"] .project-scrim { opacity: 1; pointer-events: auto; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .project-panel, #app[data-drawer="open"] .project-panel { transition: none; }
-  }
 }
 
 @layer components {
-  /* The bar: icons only, the view switch in two words. */
+  /* The bar: icons only. */
   #app[data-project] .bar .kind[data-kind="file"] { --k: var(--kind-file); }
-  #app[data-project] .bar > #b-open-reader { order: 2; flex-shrink: 0; }
-  #app[data-project] .bar > #b-open-reader[hidden] { display: none; }
 
   /* The place line keeps the reader's Copy path control; a folder alone has no path to copy. */
   #app[data-project] .place-line .location:disabled .copy-glyph { display: none; }
@@ -226,10 +194,6 @@
   .tree-row[data-kind="dir"] :is(.add, .del, .frac, .cc) { font-weight: 500; color: var(--path-dim); }
   /* Lines that were not counted: a quiet ellipsis, explained in the row's hover help. */
   .tree-row .nc { font-weight: 500; color: var(--path-dim); }
-  /* The drawer of a narrow window is narrower than the docked panel: the rows take more of it. */
-  @media (width < 560px) {
-    .tree-row { left: 4px; right: 4px; padding-right: 4px; }
-  }
 
   /* Buttons with words inside the content. */
   .text-b {

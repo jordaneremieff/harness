@@ -48,6 +48,7 @@
 		restore: "M4 12a8 8 0 1 0 2.3-5.7 M4 3v4h4",
 		library: "M4 4h4v16H4z M10 4h4v16h-4z M16 5.2l3.4-.9 3.1 15.5-3.4.9z",
 		sort: "M7 4v16 M3 16l4 4 4-4 M14 6h7 M14 11h5 M14 16h3",
+		more: "M6 12h.01 M12 12h.01 M18 12h.01",
 	};
 	function element<K extends keyof HTMLElementTagNameMap>(
 		tag: K,
@@ -264,7 +265,8 @@
 	// file name wraps, so #app takes the line's height for every offset that reads --bar-h.
 	function holdPlaceLine(line: HTMLElement) {
 		const app = document.getElementById("app"),
-			height = `${line.offsetHeight}px`;
+			shown = !line.hidden && getComputedStyle(line).display !== "none",
+			height = shown ? `${line.offsetHeight}px` : "0px";
 		if (app && app.style.getPropertyValue("--place-h") !== height) app.style.setProperty("--place-h", height);
 	}
 	api.uiDOM = {
@@ -277,11 +279,16 @@
 		icon,
 		button,
 		clear: (el) => el.replaceChildren(),
-		// The bottom of the page chrome: the command bar, and the place line when it is shown.
+		// The bottom of the page chrome: the tab row, the command bar, and the place line when shown.
 		chromeBottom: () => {
-			const bar = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? 0,
+			const tabs = document.getElementById("tabs")?.getBoundingClientRect().bottom ?? 0,
+				bar = document.querySelector<HTMLElement>(".bar"),
 				line = document.getElementById("place-line");
-			return line && !line.hidden ? Math.max(bar, line.getBoundingClientRect().bottom) : bar;
+			const barBottom =
+				bar && !bar.hidden && getComputedStyle(bar).display !== "none" ? bar.getBoundingClientRect().bottom : 0;
+			const lineBottom =
+				line && !line.hidden && getComputedStyle(line).display !== "none" ? line.getBoundingClientRect().bottom : 0;
+			return Math.max(tabs, barBottom, lineBottom);
 		},
 		get: <T extends HTMLElement = HTMLElement>(selector: string) => {
 			const el = document.querySelector<T>(selector);

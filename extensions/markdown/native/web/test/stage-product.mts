@@ -32,7 +32,7 @@ function walk(directory: string, depth = 0) {
 		else if (entry.isFile()) stage(uiRoot, file);
 	}
 }
-for (const directory of ["app/ui", "app/library", "styles"]) walk(directory);
+for (const directory of ["app/ui", "app/library", "app/explorer", "app/project", "styles"]) walk(directory);
 for (const file of ["app/main.ts"]) stage(uiRoot, file);
 for (const file of [
 	"app/host/native.ts",

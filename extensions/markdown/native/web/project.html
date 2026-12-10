@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="styles/components.css">
 <link rel="stylesheet" href="styles/source.css">
 <link rel="stylesheet" href="styles/project.css">
+<link rel="stylesheet" href="styles/explorer.css">
 <script defer src="app/host/native.js"></script>
 <script defer src="app/core/render-html.js"></script>
 <script defer src="app/ui/highlight.js"></script>
@@ -30,33 +31,53 @@
 <script defer src="app/project/parts.js"></script>
 <script defer src="app/project/review-model.js"></script>
 <script defer src="app/project/review.js"></script>
+<script defer src="app/library/model.js"></script>
+<script defer src="app/explorer/files.js"></script>
+<script defer src="app/explorer/changes.js"></script>
+<script defer src="app/explorer/library.js"></script>
+<script defer src="app/explorer/explorer.js"></script>
+<script defer src="app/ui/tabs.js"></script>
 <script defer src="app/project/files.js"></script>
 <script defer src="app/project/changes.js"></script>
 <script defer src="app/project/page.js"></script>
 </head>
 <body>
-<div id="app" data-project data-outline="open" data-view="files" data-surface="files">
+<div id="app" data-project data-explorer="open" data-view="files" data-surface="files">
  <div class="shell">
+  <header class="tabs" id="tabs" role="tablist" aria-label="Tabs"></header>
   <header class="bar" role="toolbar" aria-label="Project"></header>
   <div class="place-line" id="place-line" data-role="place-line">
    <button type="button" class="location copy-path" id="b-copy-path" data-role="copy-path" aria-label="Copy path" title="Copy path (⌥⌘C)"><span class="path" id="location" data-role="location"><span class="dir"></span><span class="tail"></span></span><span class="copy-glyph" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M9 9h11v11H9z M15 9V4H4v11h5"></path></svg></span></button>
    <span class="place-state" id="place-state"></span>
    <span class="spacer"></span>
   </div>
-  <aside class="project-panel" id="panel" aria-label="Project panel">
-   <section class="panel-part" data-for="files" aria-label="Files">
+  <aside class="explorer" id="explorer" aria-label="Explorer">
+   <div class="explorer-tabs" id="explorer-tabs" role="tablist" aria-label="Explorer sections">
+    <button type="button" class="exp-tab" role="tab" data-section="files" aria-selected="true">Files</button>
+    <button type="button" class="exp-tab" role="tab" data-section="changes" aria-selected="false">Changes</button>
+    <button type="button" class="exp-tab" role="tab" data-section="library" aria-selected="false">Library</button>
+   </div>
+   <section class="explorer-part" data-section="files" aria-label="Files">
     <label class="filter"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l5 5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0"></path></svg><input id="tree-filter" type="search" placeholder="Filter files" aria-label="Filter files" aria-controls="tree" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
     <p class="panel-note" id="tree-note" hidden></p>
     <div class="vlist tree" id="tree" role="tree" aria-label="Files" tabindex="0"></div>
    </section>
-   <section class="panel-part" data-for="changes" aria-label="Changes">
+   <section class="explorer-part" data-section="changes" aria-label="Changes" hidden>
     <button type="button" class="compare-pick" id="compare-pick" aria-haspopup="menu" aria-controls="comparemenu"></button>
+    <label class="filter"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l5 5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0"></path></svg><input id="changes-filter" type="search" placeholder="Filter changed files" aria-label="Filter changed files" aria-controls="changes-list" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
     <p class="panel-note" id="changes-note" hidden></p>
     <div class="vlist changes-list" id="changes-list" role="listbox" aria-label="Changed files" tabindex="0"></div>
    </section>
+   <section class="explorer-part" data-section="library" aria-label="Library" hidden>
+    <label class="filter"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l5 5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0"></path></svg><input id="library-filter" type="search" placeholder="Filter documents" aria-label="Filter documents" aria-controls="library-list" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+    <div class="scopes" id="scopes" role="tablist" aria-label="Documents to show"></div>
+    <div class="library-order"><button type="button" class="sort-b" id="b-sort"></button></div>
+    <p class="panel-note" id="library-note" hidden></p>
+    <div class="vlist library-list" id="library-list" role="listbox" aria-multiselectable="true" aria-label="Documents" tabindex="0"></div>
+   </section>
   </aside>
-  <div class="grip" id="grip" role="separator" aria-orientation="vertical" aria-label="Panel width" aria-valuemin="180" aria-valuemax="460" aria-valuenow="240" tabindex="0"></div>
-  <div class="project-scrim" id="scrim"></div>
+  <div class="grip" id="grip" role="separator" aria-orientation="vertical" aria-label="Explorer width" aria-valuemin="200" aria-valuemax="460" aria-valuenow="280" tabindex="0"></div>
+  <div class="scrim" id="scrim"></div>
   <main class="project-main">
    <section class="content" data-for="files" aria-label="File">
     <div class="project-notices" id="files-notices" aria-live="polite"></div>
@@ -80,6 +101,7 @@
  <div class="batch-tray" id="ask-batch-tray" role="group" aria-label="Pending comments" hidden></div>
  <section popover class="batch-list" id="ask-batch-list" aria-label="Pending batch"></section>
  <section class="ask-card" id="askcard" data-role="ask-card" role="dialog" aria-label="Ask the agent"></section>
+ <div popover id="tabsmenu" class="menu" role="menu" aria-label="All tabs"></div>
  <div popover id="docmenu" class="menu" role="menu" aria-label="Project menu"></div>
  <div popover id="activity" class="menu" aria-label="Agent activity"></div>
  <div popover id="comparemenu" class="menu" role="menu" aria-label="Comparison"></div>

@@ -245,7 +245,7 @@ test("the mirrored Mac keys select one command for each context", () => {
 	assert.equal(key("+", { shiftKey: true }), null);
 	assert.equal(key("g", { shiftKey: true })?.name, "findPrevious");
 	assert.equal(key("f", { altKey: true })?.name, "replace");
-	assert.equal(key("s", { ctrlKey: true })?.name, "toggleOutline");
+	assert.equal(key("s", { ctrlKey: true })?.name, "toggleExplorer");
 	assert.equal(key("d")?.name, "askSelection");
 	assert.equal(key("d")?.name, "askSelection");
 	assert.equal(key("d", {}, true)?.name, "askSelection");

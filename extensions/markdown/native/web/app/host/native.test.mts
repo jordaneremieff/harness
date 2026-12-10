@@ -7,7 +7,7 @@ function bridge() {
 }
 test("classic host sends exact versioned envelopes and matches reply IDs", async () => {
 	const api = bridge();
-	const host = api.createNativeHost((m) => ({ v: 6, type: "reply", id: m.id, ok: true, generation: 0, blocks: [] }));
+	const host = api.createNativeHost((m) => ({ v: 7, type: "reply", id: m.id, ok: true, generation: 0, blocks: [] }));
 	const reply = (await host.request("render", { generation: 0 })) as Record<string, unknown>;
 	assert.equal(reply.generation, 0);
 	host.dispose();
@@ -17,19 +17,19 @@ test("unknown types and commands refuse without dispatch", () => {
 		host = api.createNativeHost(() => undefined);
 	let count = 0;
 	host.on("command", () => count++);
-	assert.equal(api.receive({ v: 6, type: "invented" }), false);
-	assert.equal(api.receive({ v: 6, type: "invented" }), false);
+	assert.equal(api.receive({ v: 7, type: "invented" }), false);
+	assert.equal(api.receive({ v: 7, type: "invented" }), false);
 	for (const type of ["toString", "constructor", "__proto__"]) {
-		assert.equal(api.receive({ v: 6, type }), false);
-		assert.throws(() => api.bridge.page({ v: 6, type }));
+		assert.equal(api.receive({ v: 7, type }), false);
+		assert.throws(() => api.bridge.page({ v: 7, type }));
 	}
-	assert.equal(api.receive({ v: 6, type: "command", name: "invented" }), false);
+	assert.equal(api.receive({ v: 7, type: "command", name: "invented" }), false);
 	assert.equal(count, 0);
 	host.dispose();
 });
 test("malformed and mismatched replies reject requests", async () => {
 	const api = bridge(),
-		host = api.createNativeHost(() => ({ v: 6, type: "reply", id: "wrong", ok: true }));
+		host = api.createNativeHost(() => ({ v: 7, type: "reply", id: "wrong", ok: true }));
 	await assert.rejects(host.request("render", { generation: 0 }), /Unexpected reader reply/);
 	host.dispose();
 });
@@ -42,12 +42,13 @@ test("disposal rejects pending requests", async () => {
 });
 test("ready and the Source command use the current command vocabulary", () => {
 	const api = bridge();
-	assert.equal(api.bridge.page({ v: 6, type: "ready" }).v, 6);
-	assert.equal(api.bridge.native({ v: 6, type: "command", name: "showSource", args: { shown: true } }).type, "command");
-	assert.throws(() => api.bridge.native({ v: 6, type: "command", name: "showSource", args: { shown: "yes" } }));
-	for (const name of ["format", "toggleLock"]) assert.throws(() => api.bridge.native({ v: 6, type: "command", name }));
-	assert.throws(() => api.bridge.page({ v: 6, type: "lock", lock: "writing", copy: false }));
-	assert.equal(api.bridge.page({ v: 6, type: "lock", lock: "writing" }).lock, "writing");
+	assert.equal(api.bridge.page({ v: 7, type: "ready" }).v, 7);
+	assert.equal(api.bridge.native({ v: 7, type: "command", name: "showSource", args: { shown: true } }).type, "command");
+	assert.throws(() => api.bridge.native({ v: 7, type: "command", name: "showSource", args: { shown: "yes" } }));
+	for (const name of ["format", "toggleLock", "toggleOutline"])
+		assert.throws(() => api.bridge.native({ v: 7, type: "command", name }));
+	assert.throws(() => api.bridge.page({ v: 7, type: "lock", lock: "writing", copy: false }));
+	assert.equal(api.bridge.page({ v: 7, type: "lock", lock: "writing" }).lock, "writing");
 });
 test("an envelope of another version ends the page and says that the reader was updated", async () => {
 	const api = bridge();
@@ -60,12 +61,12 @@ test("an envelope of another version ends the page and says that the reader was 
 		commands = 0;
 	host.on("versionRefused", () => refusals++);
 	host.on("command", () => commands++);
-	assert.equal(api.receive({ v: 6, type: "command", name: "undo" }), true);
+	assert.equal(api.receive({ v: 7, type: "command", name: "undo" }), true);
 	assert.equal(commands, 1);
 	host.send("ready");
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	assert.equal(refusals, 1, "a reply of an older executable refuses the page");
-	assert.equal(api.receive({ v: 6, type: "command", name: "undo" }), false, "a refused page takes no message");
+	assert.equal(api.receive({ v: 7, type: "command", name: "undo" }), false, "a refused page takes no message");
 	assert.equal(commands, 1);
 	host.send("ready");
 	assert.equal(posted.length, 1, "a refused page sends nothing");
@@ -84,7 +85,7 @@ test("the page sends a batch as one prompt and refuses mixed or invalid shapes",
 		calls: unknown[] = [];
 	const host = api.createNativeHost((m) => {
 		calls.push(m);
-		return { v: 6, type: "reply", id: m.id, ok: true, accepted: false, detail: "Batch too long." };
+		return { v: 7, type: "reply", id: m.id, ok: true, accepted: false, detail: "Batch too long." };
 	});
 	const header = {
 		documentKey: "document",
@@ -123,7 +124,7 @@ test("the page sends a batch as one prompt and refuses mixed or invalid shapes",
 test("authored revisions belong to individual comments and the optional overall comment", () => {
 	const { page } = bridge().bridge;
 	const header = {
-		v: 6,
+		v: 7,
 		type: "prompt",
 		requestId: "r",
 		threadId: "t",
@@ -147,10 +148,10 @@ test("authored revisions belong to individual comments and the optional overall 
 });
 test("connection state belongs to the pane and save state requires a presentation", () => {
 	const { native } = bridge().bridge;
-	const connection = { v: 6, type: "connectionState", detail: "Disconnected" };
+	const connection = { v: 7, type: "connectionState", detail: "Disconnected" };
 	assert.equal(native(connection).detail, "Disconnected");
 	assert.throws(() => native({ ...connection, detail: "" }));
-	const save = { v: 6, type: "saveState", state: "saved", presentation: "p", revision: 5, dirty: false };
+	const save = { v: 7, type: "saveState", state: "saved", presentation: "p", revision: 5, dirty: false };
 	assert.equal(native(save).revision, 5);
 	assert.throws(() => native({ ...save, presentation: undefined }));
 	assert.throws(() => native({ ...save, revision: 0 }));
@@ -164,7 +165,7 @@ test("a long Ask reply reaches its thread with its final paragraph intact", () =
 		received = (message as { detail: string }).detail;
 	});
 	assert.equal(
-		api.receive({ v: 6, type: "promptState", requestId: "question", threadId: "thread", state: "answered", detail }),
+		api.receive({ v: 7, type: "promptState", requestId: "question", threadId: "thread", state: "answered", detail }),
 		true,
 	);
 	assert.equal(received, detail);
@@ -172,7 +173,7 @@ test("a long Ask reply reaches its thread with its final paragraph intact", () =
 });
 test("the copy command accepts text as its only argument", () => {
 	const api = bridge();
-	const copy = { v: 6, type: "command", name: "copy", args: { text: "" } };
+	const copy = { v: 7, type: "command", name: "copy", args: { text: "" } };
 	assert.equal(api.bridge.page(copy).type, "command");
 	assert.throws(() => api.bridge.page({ ...copy, args: { text: "exact", markdown: "unused" } }));
 });
@@ -180,8 +181,8 @@ test("only the private draft command and its matching query reply accept a 4 MiB
 	const { page, reply } = bridge().bridge;
 	const documentKey = "doc",
 		query = { kind: "reviewDraft", documentKey },
-		set = { v: 6, type: "command", name: "setReviewDraft" },
-		header = { v: 6, type: "reply", id: "q", ok: true };
+		set = { v: 7, type: "command", name: "setReviewDraft" },
+		header = { v: 7, type: "reply", id: "q", ok: true };
 	const comments = Array.from({ length: 64 }, () => ({ text: "x".repeat(65536) }));
 	const draft = { comments, overall: "", parked: [{ text: "saved direction", index: -1, authoredRevision: 2 }] };
 	const excess = Buffer.byteLength(JSON.stringify(draft)) - 4 * 1024 * 1024;
@@ -222,9 +223,9 @@ test("the recovery boundary refuses thread state and validates passage evidence 
 	};
 	const draft = { comments: [item], overall: "reader notes", parked: [{ comment: item, text: item.text, index: 0 }] };
 	const command = (draft: unknown) =>
-		page({ v: 6, type: "command", name: "setReviewDraft", args: { documentKey: "doc", expectedVersion: 1, draft } });
+		page({ v: 7, type: "command", name: "setReviewDraft", args: { documentKey: "doc", expectedVersion: 1, draft } });
 	const snapshot = (draft: unknown) =>
-		reply({ v: 6, type: "reply", id: "q", ok: true, available: true, version: 2, draft }, "q", "query", {
+		reply({ v: 7, type: "reply", id: "q", ok: true, available: true, version: 2, draft }, "q", "query", {
 			kind: "reviewDraft",
 		});
 	command(draft);
@@ -247,7 +248,7 @@ test("the recovery boundary refuses thread state and validates passage evidence 
 		assert.throws(() => snapshot(bad));
 	}
 	const prompt = {
-		v: 6,
+		v: 7,
 		type: "prompt",
 		documentKey: "doc",
 		presentation: "shown",
@@ -277,7 +278,7 @@ test("the recovery boundary refuses thread state and validates passage evidence 
 	};
 	const retained = (passageAnchor: unknown) =>
 		reply(
-			{ v: 6, type: "reply", id: "q", ok: true, available: true, revision: 2, comments: [{ ...row, passageAnchor }] },
+			{ v: 7, type: "reply", id: "q", ok: true, available: true, revision: 2, comments: [{ ...row, passageAnchor }] },
 			"q",
 			"query",
 			{ kind: "reviewComments" },
@@ -287,7 +288,7 @@ test("the recovery boundary refuses thread state and validates passage evidence 
 });
 test("a pending saved-comment read makes no claim about availability or rows", () => {
 	const { reply } = bridge().bridge;
-	const pending = { v: 6, id: "q", type: "reply", ok: true, pending: true };
+	const pending = { v: 7, id: "q", type: "reply", ok: true, pending: true };
 	const check = (value: unknown) => reply(value, "q", "query", { kind: "reviewComments" });
 	assert.equal(check(pending).pending, true);
 	assert.throws(() => check({ ...pending, pending: false }));
@@ -296,7 +297,7 @@ test("a pending saved-comment read makes no claim about availability or rows", (
 
 test("ordinary messages enforce their exact byte bound", () => {
 	const api = bridge(),
-		base = { v: 6, type: "command", name: "copy", args: { text: "" } };
+		base = { v: 7, type: "command", name: "copy", args: { text: "" } };
 	const overhead = Buffer.byteLength(JSON.stringify(base));
 	base.args.text = "a".repeat(256 * 1024 - overhead);
 	assert.equal(api.bridge.page(base).type, "command");
@@ -305,7 +306,7 @@ test("ordinary messages enforce their exact byte bound", () => {
 });
 function documentMessage(source = "") {
 	return {
-		v: 6,
+		v: 7,
 		type: "document",
 		source,
 		generation: 0,
@@ -328,8 +329,8 @@ function documentMessage(source = "") {
 			zoom: { level: 1, canIn: true, canOut: true },
 			codeWrap: true,
 			appearance: "system",
-			outlineWidth: 240,
-			outlineOpen: true,
+			explorerWidth: 280,
+			explorerOpen: true,
 		},
 		blocks: [] as ReaderBlock[],
 		headings: [],
@@ -391,7 +392,7 @@ test("invalid agent delivery returns false before a listener can mutate the page
 		throw failure;
 	});
 	const edit = { start: 0, end: 1, expected: "a", text: "b" };
-	const message = { v: 6, type: "agentApply", operationId: "op", baseGeneration: 0, basePresentation: "shown" };
+	const message = { v: 7, type: "agentApply", operationId: "op", baseGeneration: 0, basePresentation: "shown" };
 	assert.equal(api.receive({ ...message, edits: new Array(1025).fill(edit) }), false);
 	assert.equal(deliveries, 0);
 	assert.throws(
@@ -407,7 +408,7 @@ test("documents and page writes require the identity of their source", () => {
 	assert.throws(() => native({ ...doc, presentation: undefined }));
 	assert.throws(() => native({ ...doc, meta: { ...doc.meta, documentKey: undefined } }));
 	const prompt = {
-		v: 6,
+		v: 7,
 		type: "prompt",
 		requestId: "r",
 		threadId: "t",
@@ -421,7 +422,7 @@ test("documents and page writes require the identity of their source", () => {
 	assert.throws(() => page({ ...prompt, presentation: "" }));
 	assert.throws(() =>
 		page({
-			v: 6,
+			v: 7,
 			type: "edits",
 			baseGeneration: 0,
 			generation: 1,
@@ -433,7 +434,7 @@ test("documents and page writes require the identity of their source", () => {
 test("a fresh prompt refusal distinguishes a known non-delivery from an uncertain receipt", () => {
 	const { reply } = bridge().bridge;
 	const response = {
-		v: 6,
+		v: 7,
 		type: "reply",
 		id: "r",
 		ok: true,
@@ -487,7 +488,7 @@ test("document blocks and matching render replies have a separate exact JSON bou
 	block.html = "a".repeat(16 * 1024 * 1024 - overhead);
 	assert.equal(api.bridge.native(message).type, "document");
 	assert.equal(
-		api.bridge.reply({ v: 6, type: "reply", id: "r", ok: true, generation: 0, blocks: message.blocks }, "r", "render", {
+		api.bridge.reply({ v: 7, type: "reply", id: "r", ok: true, generation: 0, blocks: message.blocks }, "r", "render", {
 			generation: 0,
 		}).generation,
 		0,
@@ -497,7 +498,7 @@ test("document blocks and matching render replies have a separate exact JSON bou
 	assert.throws(
 		() =>
 			api.bridge.reply(
-				{ v: 6, type: "reply", id: "r", ok: true, generation: 0, blocks: message.blocks },
+				{ v: 7, type: "reply", id: "r", ok: true, generation: 0, blocks: message.blocks },
 				"r",
 				"render",
 				{ generation: 0 },
@@ -508,7 +509,7 @@ test("document blocks and matching render replies have a separate exact JSON bou
 test("review HTML has the large bound only for a matching review request", () => {
 	const api = bridge(),
 		message = {
-			v: 6,
+			v: 7,
 			type: "reply",
 			id: "review",
 			ok: true,
@@ -533,10 +534,10 @@ test("review HTML has the large bound only for a matching review request", () =>
 test("a code block's Markdown goes out as text and returns as HTML within the rendering bound", () => {
 	const api = bridge();
 	for (const text of ["## Install\n\n- item\n", ""])
-		assert.equal(api.bridge.page({ v: 6, type: "query", id: "q", kind: "markdown", text }).type, "query");
+		assert.equal(api.bridge.page({ v: 7, type: "query", id: "q", kind: "markdown", text }).type, "query");
 	for (const fields of [{}, { text: 1 }, { text: "a".repeat(256 * 1024 + 1) }])
-		assert.throws(() => api.bridge.page({ v: 6, type: "query", id: "q", kind: "markdown", ...fields }));
-	const message = { v: 6, type: "reply", id: "q", ok: true, html: "a".repeat(16 * 1024 * 1024) };
+		assert.throws(() => api.bridge.page({ v: 7, type: "query", id: "q", kind: "markdown", ...fields }));
+	const message = { v: 7, type: "reply", id: "q", ok: true, html: "a".repeat(16 * 1024 * 1024) };
 	assert.equal(typeof api.bridge.reply(message, "q", "query", { kind: "markdown" }).html, "string");
 	assert.throws(() => api.bridge.reply({ ...message, html: undefined }, "q", "query", { kind: "markdown" }));
 	message.html += "a";
@@ -551,10 +552,10 @@ test("edits use their exact compact JSON bound independently of metadata", () =>
 		];
 	const excess = Buffer.byteLength(JSON.stringify(edits)) - 5 * 1024 * 1024;
 	edits[1].text = edits[1].text.slice(0, edits[1].text.length - excess);
-	const page = { v: 6, type: "edits", presentation: "view", baseGeneration: 0, generation: 1, origin: "person", edits };
+	const page = { v: 7, type: "edits", presentation: "view", baseGeneration: 0, generation: 1, origin: "person", edits };
 	assert.equal(api.bridge.page(page).type, "edits");
 	assert.equal(
-		api.bridge.native({ v: 6, type: "agentApply", baseGeneration: 0, operationId: "agent", edits }).type,
+		api.bridge.native({ v: 7, type: "agentApply", baseGeneration: 0, operationId: "agent", edits }).type,
 		"agentApply",
 	);
 	edits[1].text += "x";
@@ -587,7 +588,7 @@ test("an outline of thousands of headings takes the rendered bound, not the meta
 test("the zoom state is a positive level with both step flags, and a document carries it", () => {
 	const api = bridge();
 	const valid = {
-		v: 6,
+		v: 7,
 		type: "command",
 		name: "applySettings",
 		args: { zoom: { level: 1.5, canIn: true, canOut: false } },
@@ -612,27 +613,27 @@ test("the zoom state is a positive level with both step flags, and a document ca
 test("the page asks the host for one zoom step, never saves a zoom level", () => {
 	const api = bridge();
 	for (const step of [1, -1, 0])
-		assert.equal(api.bridge.page({ v: 6, id: "z", type: "command", name: "zoom", args: { step } }).name, "zoom");
+		assert.equal(api.bridge.page({ v: 7, id: "z", type: "command", name: "zoom", args: { step } }).name, "zoom");
 	for (const args of [{ step: 2 }, { step: "1" }, {}, { step: 1, level: 2 }])
-		assert.throws(() => api.bridge.page({ v: 6, id: "z", type: "command", name: "zoom", args }), JSON.stringify(args));
+		assert.throws(() => api.bridge.page({ v: 7, id: "z", type: "command", name: "zoom", args }), JSON.stringify(args));
 	const patch = { zoom: { level: 2, canIn: true, canOut: true } };
-	assert.throws(() => api.bridge.page({ v: 6, id: "s", type: "command", name: "saveSettings", args: { patch } }));
+	assert.throws(() => api.bridge.page({ v: 7, id: "s", type: "command", name: "saveSettings", args: { patch } }));
 	for (const name of ["In", "Out", "Reset"].map((part) => `zoom${part}`)) {
-		assert.throws(() => api.bridge.native({ v: 6, type: "command", name }), name);
-		assert.equal(api.receive({ v: 6, type: "command", name }), false, name);
+		assert.throws(() => api.bridge.native({ v: 7, type: "command", name }), name);
+		assert.equal(api.receive({ v: 7, type: "command", name }), false, name);
 	}
 	const fields = { name: "zoom", args: { step: 1 } };
 	assert.deepEqual(
-		api.bridge.reply({ v: 6, type: "reply", id: "z", ok: true, status: "ok" }, "z", "command", fields).status,
+		api.bridge.reply({ v: 7, type: "reply", id: "z", ok: true, status: "ok" }, "z", "command", fields).status,
 		"ok",
 	);
-	assert.throws(() => api.bridge.reply({ v: 6, type: "reply", id: "z", ok: true }, "z", "command", fields));
+	assert.throws(() => api.bridge.reply({ v: 7, type: "reply", id: "z", ok: true }, "z", "command", fields));
 });
 test("jump commands and jump history state validate at the host boundary", () => {
 	const api = bridge();
-	for (const name of ["back", "forward"]) assert.equal(api.bridge.native({ v: 6, type: "command", name }).name, name);
+	for (const name of ["back", "forward"]) assert.equal(api.bridge.native({ v: 7, type: "command", name }).name, name);
 	const state = {
-		v: 6,
+		v: 7,
 		type: "state",
 		editingPending: false,
 		lock: "reading",
@@ -671,7 +672,7 @@ test("the unsaved state is required and closed in shape", () => {
 			return false;
 		}
 	};
-	const save = { v: 6, type: "saveState", presentation: "p", state: "saved" };
+	const save = { v: 7, type: "saveState", presentation: "p", state: "saved" };
 	assert.equal(ok(save), false, "a save state names the unsaved state");
 	assert.equal(ok({ ...save, dirty: true }), true);
 	assert.equal(ok({ ...save, dirty: "yes" }), false);
@@ -680,11 +681,11 @@ test("the unsaved state is required and closed in shape", () => {
 
 test("the Save command and its receipt cross the bridge only in their agreed shape", () => {
 	const api = bridge();
-	assert.doesNotThrow(() => api.bridge.page({ v: 6, type: "command", name: "save" }));
-	assert.throws(() => api.bridge.page({ v: 6, type: "command", name: "save", args: { path: "/x" } }));
+	assert.doesNotThrow(() => api.bridge.page({ v: 7, type: "command", name: "save" }));
+	assert.throws(() => api.bridge.page({ v: 7, type: "command", name: "save", args: { path: "/x" } }));
 	const receipt = (fields: Record<string, unknown>) => {
 		try {
-			api.bridge.reply({ v: 6, type: "reply", id: "r", ok: true, ...fields }, "r", "command", { name: "save" });
+			api.bridge.reply({ v: 7, type: "reply", id: "r", ok: true, ...fields }, "r", "command", { name: "save" });
 			return true;
 		} catch {
 			return false;
@@ -703,7 +704,7 @@ test("the location of a document is a closed shape with an absolute path", () =>
 	const meta = (location: unknown) => {
 		try {
 			api.bridge.native({
-				v: 6,
+				v: 7,
 				type: "documentMetadata",
 				presentation: "p",
 				previousDocumentKey: "k",
@@ -735,25 +736,27 @@ test("the location of a document is a closed shape with an absolute path", () =>
 	assert.equal(meta({ kind: "revision", path: "/a", display: "a" }), false);
 	assert.equal(meta({ kind: "none" }), false);
 });
-test("the Library speaks its own queries, standing commands and messages", () => {
+test("the Library speaks its own queries across five scopes and standing commands", () => {
 	const api = bridge(),
 		id = "md-0123456789abcdef0123",
-		page = (fields: Record<string, unknown>) => api.bridge.page({ v: 6, ...fields }),
+		page = (fields: Record<string, unknown>) => api.bridge.page({ v: 7, ...fields }),
 		reply = (body: Record<string, unknown>, type: string, fields: Record<string, unknown>) =>
-			api.bridge.reply({ v: 6, type: "reply", id: "r", ok: true, ...body }, "r", type, fields);
+			api.bridge.reply({ v: 7, type: "reply", id: "r", ok: true, ...body }, "r", type, fields);
 	const listing = { kind: "library", scope: "inbox", sort: "updated" };
 	page({ type: "query", id: "q", ...listing });
+	page({ type: "query", id: "q", kind: "library", scope: "repository", sort: "read" });
 	assert.throws(() => page({ type: "query", id: "q", kind: "library", collection: "published" }));
 	assert.throws(() => page({ type: "query", id: "q", ...listing, scope: "all" }));
 	page({ type: "query", id: "q", kind: "librarySearch", scope: "kept", text: "notes" });
 	page({ type: "query", id: "q", kind: "librarySearch", scope: "drafts", text: "notes" });
+	page({ type: "query", id: "q", kind: "librarySearch", scope: "repository", text: "notes" });
 	assert.throws(() => page({ type: "query", id: "q", kind: "librarySearch", scope: "kept", text: " " }));
 	assert.throws(() => page({ type: "query", id: "q", kind: "librarySearch", scope: "inbox", text: "x".repeat(201) }));
-	page({ type: "query", id: "q", kind: "libraryPreview", document: id });
-	assert.throws(() => page({ type: "query", id: "q", kind: "libraryPreview", document: "md-short" }));
+	assert.throws(() => page({ type: "query", id: "q", kind: "libraryPreview", document: id }));
 
 	const row = {
 		id,
+		ref: "tok:stored",
 		kind: "response",
 		title: "Report",
 		folder: "harness",
@@ -762,21 +765,44 @@ test("the Library speaks its own queries, standing commands and messages", () =>
 		readAt: null,
 		standing: "kept",
 	};
-	const counts = { inbox: 1, kept: 1, drafts: 0, trash: 0 },
+	const counts = { inbox: 1, kept: 1, drafts: 0, repository: 1, trash: 0 },
 		body = { rows: [row], counts, shown: 1, total: 1, bounded: false, store: { label: "store" } };
 	reply(body, "query", listing);
 	assert.throws(() => reply({ ...body, rows: [{ ...row, standing: "archived" }] }, "query", listing));
+	assert.throws(() => reply({ ...body, rows: [{ ...row, ref: undefined }] }, "query", listing));
 	assert.throws(() => reply({ ...body, rows: [{ ...row, extra: 1 }] }, "query", listing));
 	assert.throws(() => reply({ ...body, shown: 0 }, "query", listing));
 	const draft = { ref: "t", kind: "draft", title: "D", subtitle: "Open draft", age: "2026-12-10T01:00:00Z" };
 	reply({ ...body, rows: [draft] }, "query", { ...listing, scope: "drafts" });
 	assert.throws(() => reply({ ...body, rows: [draft] }, "query", listing));
+	const repoRow = {
+		ref: "tok:repo",
+		kind: "repository",
+		path: "plans/v2.md",
+		title: "V2 Plan",
+		updatedAt: "2026-12-10T01:00:00Z",
+		readAt: null,
+	};
+	reply({ ...body, rows: [repoRow] }, "query", { ...listing, scope: "repository" });
+	assert.throws(() =>
+		reply({ ...body, rows: [{ ...repoRow, path: "/abs.md" }] }, "query", { ...listing, scope: "repository" }),
+	);
 	const found = { line: 3, text: "a" };
 	reply({ rows: [{ ...draft, excerpt: found }], searched: 1, candidates: 1, complete: true }, "query", {
 		kind: "librarySearch",
 		scope: "drafts",
 		text: "a",
 	});
+	reply(
+		{
+			rows: [{ ref: "tok:repo", kind: "repository", path: "plans/v2.md", title: "V2 Plan", excerpt: found }],
+			searched: 1,
+			candidates: 1,
+			complete: true,
+		},
+		"query",
+		{ kind: "librarySearch", scope: "repository", text: "a" },
+	);
 	assert.throws(() =>
 		reply({ rows: [{ ...draft, excerpt: found }], searched: 1, candidates: 1, complete: true }, "query", {
 			kind: "librarySearch",
@@ -786,7 +812,7 @@ test("the Library speaks its own queries, standing commands and messages", () =>
 	);
 	reply(
 		{
-			rows: [{ id, kind: "file", title: "T", standing: "trash", excerpt: found }],
+			rows: [{ id, ref: "tok:stored", kind: "file", title: "T", standing: "trash", excerpt: found }],
 			searched: 1,
 			candidates: 4,
 			complete: false,
@@ -794,38 +820,130 @@ test("the Library speaks its own queries, standing commands and messages", () =>
 		"query",
 		{ kind: "librarySearch", scope: "trash", text: "a" },
 	);
-	reply(
-		{
-			document: { id, kind: "published", title: "T", revision: 1, standing: "inbox", path: "/s/documents/x/r.md" },
-			blocks: [{ key: "b", start: 0, end: 1, type: "paragraph", html: "<p>a</p>" }],
-			headings: [],
-		},
-		"query",
-		{ kind: "libraryPreview", document: id },
-	);
 
 	const command = (name: string, args: Record<string, unknown>) => page({ type: "command", id: "c", name, args });
 	command("setStanding", { documents: [id], action: "trash" });
 	assert.throws(() => command("setStanding", { documents: [], action: "keep" }));
 	assert.throws(() => command("setStanding", { documents: [id, id], action: "keep" }));
 	assert.throws(() => command("setStanding", { documents: [id], action: "delete" }));
-	command("openDocument", { document: id, from: { scope: "kept", sort: "read", selected: id } });
-	command("openDocument", { document: id });
-	assert.throws(() => command("openDocument", { document: id, from: { scope: "kept" } }));
-	command("showLibrary", {});
+	command("open", { ref: "tok:stored" });
+	command("explorerOpenLibrary", { ref: "tok:repo", preview: true });
+	assert.throws(() => command("openDocument", { document: id }));
+	assert.throws(() => command("showLibrary", {}));
 	assert.throws(() => command("chooseStore", {}));
 	const asked = { name: "setStanding", args: { documents: [id], action: "keep" } };
 	reply({ status: "ok", results: [{ document: id, standing: "kept", changed: true }] }, "command", asked);
 	reply({ status: "error", message: "The store is busy." }, "command", asked);
 	assert.throws(() => reply({ status: "ok", results: [] }, "command", asked));
 
-	const native = (fields: Record<string, unknown>) => api.bridge.native({ v: 6, ...fields });
-	native({ type: "library", scope: "inbox", sort: "updated", selected: null });
-	native({ type: "library", scope: "trash", sort: "read", selected: id });
-	assert.throws(() => native({ type: "library", scope: "inbox", sort: "updated" }));
+	const native = (fields: Record<string, unknown>) => api.bridge.native({ v: 7, ...fields });
+	assert.throws(() => native({ type: "library", scope: "inbox", sort: "updated", selected: null }));
 	native({ type: "standing", documentKey: `store:${"a".repeat(32)}:${id}`, standing: "kept" });
 	assert.throws(() => native({ type: "standing", documentKey: "k", standing: "gone" }));
 	assert.throws(() => native({ type: "command", name: "showLibrary" }));
+});
+
+test("pane, explorer, empty, tabs, and explorer commands validate at envelope 7", () => {
+	const api = bridge(),
+		native = (fields: Record<string, unknown>) => api.bridge.native({ v: 7, ...fields }),
+		page = (fields: Record<string, unknown>) => api.bridge.page({ v: 7, ...fields });
+	const tab = {
+		id: "tab-1",
+		kind: "published",
+		title: "Doc",
+		dirty: false,
+		active: true,
+		preview: false,
+		documentId: "md-0123456789abcdef0123",
+	};
+	native({
+		type: "pane",
+		tabs: [tab],
+		root: { path: "/srv/repo", display: "/srv/repo", git: true },
+		explorerAvailable: true,
+	});
+	native({
+		type: "pane",
+		tabs: [
+			{
+				id: "tab-2",
+				kind: "comparison",
+				title: "Uncommitted",
+				dirty: false,
+				active: true,
+				preview: false,
+				path: "src/a.ts",
+				compare: { kind: "uncommitted" },
+			},
+			{
+				id: "tab-3",
+				kind: "local-file",
+				title: "plan.md",
+				dirty: false,
+				active: false,
+				preview: true,
+				path: ".pi/markdown/plan.md",
+				filePath: "/srv/repo/.pi/markdown/plan.md",
+				repositoryPath: "plan.md",
+			},
+		],
+		root: { path: "/srv/repo", display: "/srv/repo", git: true },
+		explorerAvailable: true,
+	});
+	assert.throws(() =>
+		native({
+			type: "pane",
+			tabs: [tab, { ...tab, id: "tab-x" }],
+			root: { path: "/srv/repo", display: "/srv/repo", git: true },
+			explorerAvailable: true,
+		}),
+	);
+	native({ type: "empty" });
+	assert.throws(() => native({ type: "empty", extra: 1 }));
+	native({ type: "command", name: "toggleExplorer" });
+	native({ type: "command", name: "focusExplorer", args: { section: "library" } });
+	assert.throws(() => native({ type: "command", name: "focusExplorer", args: { section: "other" } }));
+
+	const explorerState = {
+		open: true,
+		width: 280,
+		section: "library",
+		files: { filter: "src", toggled: ["src/core"], collapsed: [], loaded: ["vendor"] },
+		changes: { compare: { kind: "uncommitted" }, filter: "", toggled: [], collapsed: [] },
+		library: { scope: "repository", sort: "read", filter: "plan", selected: ["tok:1"] },
+	};
+	native({ type: "explorer", state: explorerState });
+	page({ type: "explorer", state: explorerState });
+	assert.throws(() =>
+		page({ type: "explorer", state: { ...explorerState, files: { ...explorerState.files, loaded: ["../x"] } } }),
+	);
+
+	page({ type: "command", name: "tabActivate", args: { id: "tab-1" } });
+	page({ type: "command", name: "tabClose", args: { id: "tab-1" } });
+	page({ type: "command", name: "tabKeep", args: { id: "tab-1" } });
+	page({ type: "command", name: "tabNew", args: {} });
+	page({ type: "command", name: "toggleExplorer", args: {} });
+	page({ type: "command", name: "explorerOpenPath", args: { path: "README.md", preview: true } });
+	page({ type: "command", name: "explorerOpenChange", args: { compare: { kind: "staged" }, path: "src/a.ts" } });
+	page({
+		type: "command",
+		name: "saveSettings",
+		args: { patch: { explorerWidth: 300, explorerOpen: false } },
+	});
+	assert.throws(() =>
+		page({
+			type: "command",
+			name: "saveSettings",
+			args: { patch: { outlineWidth: 240 } },
+		}),
+	);
+	assert.throws(() =>
+		native({
+			type: "command",
+			name: "applySettings",
+			args: { outlineOpen: true },
+		}),
+	);
 });
 
 test("a local file names itself by its path and file name up to the system's path limit", () => {
@@ -833,7 +951,7 @@ test("a local file names itself by its path and file name up to the system's pat
 	const accepts = (path: string) => {
 		try {
 			api.bridge.native({
-				v: 6,
+				v: 7,
 				type: "documentMetadata",
 				presentation: "p",
 				previousDocumentKey: "k",

@@ -6,8 +6,10 @@ const model = scripts(["app/library/model.ts"], { reader: {} }).reader.libraryMo
 const same = (actual: unknown, expected: unknown) => assert.deepEqual(plain(actual), expected);
 
 function stored(id: string, patch: Partial<LibraryStoredRow> = {}): LibraryStoredRow {
+	const full = `md-${id.padStart(20, "0")}`;
 	return {
-		id: `md-${id.padStart(20, "0")}`,
+		id: full,
+		ref: `stored:${full}`,
 		kind: "published",
 		title: `Title ${id}`,
 		folder: "harness",
@@ -24,6 +26,14 @@ const draft = (ref: string, title: string): LibraryDraftRow => ({
 	title,
 	subtitle: "Retained draft",
 	age: "2026-12-01T00:00:00Z",
+});
+const repo = (ref: string, path: string, title: string): LibraryRepositoryRow => ({
+	ref,
+	kind: "repository",
+	path,
+	title,
+	updatedAt: "2026-12-01T00:00:00Z",
+	readAt: null,
 });
 
 test("an age reads in a few characters and the year only when it differs", () => {
@@ -42,6 +52,8 @@ test("the quiet line names the folder and the revision, or the kind when no fold
 	assert.equal(model.meta(stored("1", { revision: 3 })), "harness · revision 3");
 	assert.equal(model.meta(stored("2", { folder: null, kind: "response" })), "Response capture · revision 1");
 	assert.equal(model.meta(draft("d", "Notes")), "Retained draft");
+	assert.equal(model.meta(repo("r", "reviews/plan.md", "Plan")), "reviews/plan.md");
+	assert.equal(model.stored(repo("r", "reviews/plan.md", "Plan")), false);
 });
 
 test("title matches come first and matches in text follow under In text, without repeats", () => {
@@ -50,12 +62,20 @@ test("title matches come first and matches in text follow under In text, without
 		rows: [
 			{
 				id: rows[0].id,
+				ref: rows[0].ref,
 				kind: "published",
 				title: "Release notes",
 				standing: "inbox",
 				excerpt: { line: 2, text: "notes" },
 			},
-			{ id: rows[1].id, kind: "published", title: "Plan", standing: "inbox", excerpt: { line: 9, text: "the notes" } },
+			{
+				id: rows[1].id,
+				ref: rows[1].ref,
+				kind: "published",
+				title: "Plan",
+				standing: "inbox",
+				excerpt: { line: 9, text: "the notes" },
+			},
 		],
 		searched: 2,
 		candidates: 2,
@@ -95,7 +115,14 @@ test("a selection is one row, a Command toggle or a Shift range that skips the I
 		{ type: "head", text: "In text" },
 		{
 			type: "match",
-			row: { id: stored("3").id, kind: "file", title: "T", standing: "kept", excerpt: { line: 1, text: "x" } },
+			row: {
+				id: stored("3").id,
+				ref: stored("3").ref,
+				kind: "file",
+				title: "T",
+				standing: "kept",
+				excerpt: { line: 1, text: "x" },
+			},
 		},
 	];
 	const key = (i: number) => stored(String(i)).id;
@@ -113,7 +140,14 @@ test("the nearest row skips the In text heading and is -1 for an empty list", ()
 	const head: LibraryEntry = { type: "head", text: "In text" };
 	const match: LibraryEntry = {
 		type: "match",
-		row: { id: stored("9").id, kind: "file", title: "T", standing: "inbox", excerpt: { line: 1, text: "x" } },
+		row: {
+			id: stored("9").id,
+			ref: stored("9").ref,
+			kind: "file",
+			title: "T",
+			standing: "inbox",
+			excerpt: { line: 1, text: "x" },
+		},
 	};
 	assert.equal(model.nearest([row("1"), row("2")], 0), 0);
 	assert.equal(model.nearest([row("1"), row("2")], -1), 0);
