@@ -18,7 +18,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { SEARCH_LIMITS, type SearchPage, searchEntries } from "./search.ts";
+import { SEARCH_LIMITS, searchEntries, type SearchPage } from "./search.ts";
 import { makeEntry, readEntries } from "./store.ts";
 
 let root: string;

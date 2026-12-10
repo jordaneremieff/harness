@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { TuiMouseEvent } from "@earendil-works/pi-tui";
+import type { Frame } from "./frame.ts";
 import registerClipboard from "./index.ts";
 import type { SearchPage } from "./search.ts";
 import { appendEntry, makeEntry } from "./store.ts";
@@ -120,8 +123,48 @@ const execute = (tool: Tool, params: Record<string, unknown>) =>
 	tool.execute("call", params, new AbortController().signal, undefined, {});
 
 /** Click the footer control drawn as `label`, at the position the last render gave it. */
+function clickFooter(frame: Frame, label: string, width = 160): void {
+	const lines = frame.render(width);
+	const row = stripVTControlCharacters(lines.at(-1) ?? "");
+	const at = row.indexOf(label);
+	assert.ok(at >= 0, `no footer control ${label} in: ${row}`);
+	const event: TuiMouseEvent = {
+		type: "click",
+		button: "left",
+		x: at,
+		y: lines.length - 1,
+		screenX: at,
+		screenY: lines.length - 1,
+		width,
+		height: lines.length,
+		shift: false,
+		alt: false,
+		ctrl: false,
+	};
+	assert.ok(frame.handleMouse(event)?.handled, `${label} is clickable`);
+}
+
 /** Wait for the exact record to be read, check the footer, then restore by its key or its control. */
-const _theme: MockTheme = {
+async function restoreFrom(frame: Frame, route: "key" | "click"): Promise<void> {
+	const screen = () => frame.render(160).join("\n");
+	for (let attempt = 0; attempt < 400; attempt++) {
+		const restore = frame.viewActions.find((action) => action.label === "Restore");
+		if (restore && restore.disabled === undefined) break;
+		screen();
+		await new Promise((settled) => setTimeout(settled, 5));
+	}
+	const lines = frame.render(160);
+	const row = stripVTControlCharacters(lines.at(-1) ?? "");
+	for (const control of ["enter restore", "r refresh", "esc close"])
+		assert.ok(row.includes(control), `${control} in: ${row}`);
+	if (route === "key") frame.handleInput("\r");
+	else clickFooter(frame, "enter restore");
+	for (let attempt = 0; attempt < 400 && !/Restored/.test(screen()); attempt++)
+		await new Promise((settled) => setTimeout(settled, 5));
+	assert.match(screen(), /Restored/, "the frame shows the restore outcome");
+}
+
+const theme: MockTheme = {
 	fg: (_color: string, text: string) => text,
 	bg: (_color: string, text: string) => text,
 	bold: (text: string) => text,
@@ -177,13 +220,13 @@ after(async () => {
 });
 
 describe("clipboard entrypoint", () => {
-	it("registers all tools and no command", () => {
+	it("registers all tools and /clipboard", () => {
 		const { tools, commands, contributions } = registry();
 		assert.deepEqual(
 			[...tools.keys()],
 			["clipboard_copy", "clipboard_paste", "clipboard_list", "clipboard_get", "clipboard_restore"],
 		);
-		assert.equal(commands.has("clipboard"), false);
+		assert.ok(commands.has("clipboard"));
 		assert.equal(contributions.length, 1, "the factory emits one Durable contribution");
 		assert.equal(contributions[0]?.name, "clipboard");
 		assert.equal(contributions[0]?.source, fileURLToPath(new URL("./index.ts", import.meta.url)));
@@ -395,6 +438,36 @@ describe("clipboard entrypoint", () => {
 		await assert.rejects(execute(tools.get("clipboard_list"), { cursor: "invalid" }), /requires the original query/);
 	});
 
+	it("uses a useful RPC notification instead of the TUI-only overlay", async (t) => {
+		const rpcArchive = join(root, "rpc-archive");
+		process.env.PI_CLIPBOARD_DIR = rpcArchive;
+		t.after(() => {
+			process.env.PI_CLIPBOARD_DIR = archiveDir;
+		});
+		const { commands } = registry();
+		const notifications: [string, string][] = [];
+		const notify = () =>
+			commands.get("clipboard").handler("", {
+				hasUI: true,
+				mode: "rpc",
+				ui: {
+					notify: (message: string, level = "info") => notifications.push([message, level]),
+					custom: () => assert.fail("RPC must not open the terminal overlay"),
+				},
+			});
+		await notify();
+		assert.equal(await appendEntry(rpcArchive, makeEntry("private fixture")), null);
+		await notify();
+		for (let index = 0; index < 5; index++)
+			assert.equal(await appendEntry(rpcArchive, makeEntry(`fixture ${index}`)), null);
+		await notify();
+		assert.deepEqual(notifications, [
+			["Clipboard history is empty.", "info"],
+			["Clipboard history has 1 entry; use clipboard_list to inspect it.", "info"],
+			["Clipboard history has at least 5 entries; use clipboard_list to inspect it.", "info"],
+		]);
+	});
+
 	it("contains early stdin closure for large failed copies without a false archive entry", async () => {
 		const { tools } = registry();
 		const before = await execute(tools.get("clipboard_list"), { limit: 50 });
@@ -409,5 +482,147 @@ describe("clipboard entrypoint", () => {
 		}
 		const after = await execute(tools.get("clipboard_list"), { limit: 50 });
 		assert.deepEqual(after.details.ids, before.details.ids);
+	});
+
+	it("opens one dedicated view and closes it on shutdown", async () => {
+		const { commands, shutdown } = registry();
+		let show: (frame: Frame) => void = () => {};
+		const shown = new Promise<Frame>((resolve) => {
+			show = resolve;
+		});
+		let opens = 0;
+		const ctx = {
+			hasUI: true,
+			mode: "tui",
+			cwd: root,
+			sessionManager: { getSessionId: () => "session-1" },
+			ui: {
+				custom: (factory: PanelFactory) =>
+					new Promise((done) => {
+						opens++;
+						const frame = factory(
+							{ terminal: { rows: 40, columns: 120 }, requestRender: () => {} },
+							theme,
+							{ getKeys: () => [] },
+							done,
+						) as unknown as Frame;
+						show(frame);
+					}),
+			},
+		} as unknown as ClipboardCommandCtx;
+		const command = commands.get("clipboard");
+		const run = command.handler("", ctx);
+		await command.handler("", ctx);
+		const frame = await shown;
+		assert.match(stripVTControlCharacters(frame.render(120)[0] ?? ""), /Clipboard.*This session/u);
+		assert.equal(frame.capturesViewportInput, true);
+		assert.equal(opens, 1);
+		shutdown();
+		await run;
+		await command.handler("", ctx);
+		assert.equal(opens, 1);
+	});
+
+	it("restores the full archived entry from a bounded browser preview", async () => {
+		const { tools, commands } = registry();
+		const full = `${"preview ".repeat(5000)}FULL_TAIL`;
+		await execute(tools.get("clipboard_copy"), { content: full, label: "browser-large" });
+		const notifications: string[] = [];
+		let frameText = "";
+		const ctx = {
+			hasUI: true,
+			mode: "tui",
+			cwd: root,
+			sessionManager: { getSessionId: () => "session-1" },
+			ui: {
+				notify: (message: string) => notifications.push(message),
+				custom: async (factory: PanelFactory) =>
+					new Promise((resolve) => {
+						const frame = factory(
+							{ terminal: { rows: 40, columns: 120 }, requestRender: () => {} },
+							theme,
+							{ getKeys: () => [] },
+							resolve,
+						) as unknown as Frame;
+						const screen = () => frame.render(120).join("\n");
+						void (async () => {
+							const restoreOf = () => frame.viewActions.find((action) => action.label === "Restore");
+							for (let attempt = 0; attempt < 400 && (!restoreOf() || restoreOf()?.disabled !== undefined); attempt++) {
+								screen();
+								await new Promise((settled) => setTimeout(settled, 5));
+							}
+							assert.ok(screen().includes("preview preview"), "the exact record was read before Restore");
+							const restoreAction = restoreOf();
+							assert.ok(
+								restoreAction && restoreAction.disabled === undefined,
+								"Restore is available once the exact record is read",
+							);
+							restoreAction.run();
+							for (let attempt = 0; attempt < 400 && !/Restored/.test(screen()); attempt++)
+								await new Promise((settled) => setTimeout(settled, 5));
+							frameText = screen();
+							frame.close();
+						})();
+					}),
+			},
+		};
+		await commands.get("clipboard").handler("", ctx as unknown as ClipboardCommandCtx);
+		assert.equal(await readFile(clipboardFile, "utf8"), full);
+		assert.match(frameText, /Restored/, "the frame shows the restore outcome");
+		assert.deepEqual(notifications, []);
+	});
+
+	it("shows enter restore in the footer, and Enter and a footer click both restore", async () => {
+		const { tools, commands } = registry();
+		const content = "footer restore content";
+		await execute(tools.get("clipboard_copy"), { content, label: "footer-restore" });
+		const recordIds = async () => {
+			const ids: string[] = [];
+			for (const name of await readdir(archiveDir)) {
+				for (const line of (await readFile(join(archiveDir, name), "utf8")).split("\n")) {
+					if (line) ids.push((JSON.parse(line) as { id: string }).id);
+				}
+			}
+			return ids;
+		};
+		const idsBefore = await recordIds();
+		const selected = await execute(tools.get("clipboard_list"), { limit: 1 });
+		const restoredId = (selected.details as { ids: string[] }).ids[0];
+		assert.ok(restoredId, "the copied record is listed");
+		const run = (route: "key" | "click") => {
+			const ctx = {
+				hasUI: true,
+				mode: "tui",
+				cwd: root,
+				sessionManager: { getSessionId: () => "session-1" },
+				ui: {
+					notify: () => {},
+					custom: async (factory: PanelFactory) =>
+						new Promise((resolve) => {
+							const frame = factory(
+								{ terminal: { rows: 40, columns: 120 }, requestRender: () => {} },
+								theme,
+								{ getKeys: () => [] },
+								resolve,
+							) as unknown as Frame;
+							void restoreFrom(frame, route).then(() => frame.close());
+						}),
+				},
+			};
+			return commands.get("clipboard").handler("", ctx as unknown as ClipboardCommandCtx);
+		};
+		await run("key");
+		assert.equal(
+			await readFile(clipboardFile, "utf8"),
+			content,
+			"a restore writes the exact full content to the clipboard",
+		);
+		assert.deepEqual(await recordIds(), idsBefore, "the archive holds the same records as before the restore");
+		await run("click");
+		assert.equal(await readFile(clipboardFile, "utf8"), content, "the footer click restores the same way");
+		assert.deepEqual(await recordIds(), idsBefore, "the archive still holds the same records");
+		const record = await execute(tools.get("clipboard_get"), { id: restoredId });
+		assert.match(record.content[0].text, new RegExp(content.slice(0, 10)), "the restored record keeps its own content");
+		assert.equal(record.details.truncated, false, "the restored record reads in one page");
 	});
 });

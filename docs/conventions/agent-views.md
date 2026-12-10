@@ -1,7 +1,7 @@
 # Agent views convention
 
 An extension can show the operator its own data for one agent in the Agent app's agent page,
-such as the agent's jobs, stash or policy activity. This convention covers that view. It is a written
+such as the agent's jobs, stash, clipboard or policy activity. This convention covers that view. It is a written
 convention, not shared code. Each owning extension implements its view with its own code. The
 Agent extension hosts it. Neither imports the other.
 
@@ -114,6 +114,7 @@ Each owner documents its request union and effects in its README:
 |---|---|---|
 | [jobs](../../extensions/jobs/README.md#agent-view) | Managed jobs of the agent | Cancel aborts an owned queued or running job without delivery of a completion. |
 | [stash](../../extensions/stash/README.md#agent-view) | Recent and archive views, preview, lifecycle and coverage | Pickup activates the record and submits one follow-up, with an optional note, to the agent. Close, release, reopen and rotate follow the owner's lifecycle rules. |
+| [clipboard](../../extensions/clipboard/README.md#agent-view) | Recent entries, archive search and preview | Restore rereads the exact `id` and `archiveDate` record and writes the host's clipboard without a new archive entry. |
 | [policy](../../extensions/policy/README.md#agent-view) | Registry, fire summary, recent activity, inspection views, data list and show | None. |
 | [pillars](../../extensions/pillars/README.md#agent-view) | Inventory and exact source pages | None: no judgment run or corpus change. |
 

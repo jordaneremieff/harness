@@ -8,8 +8,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	type AssistantMessage,
-	createAssistantMessageEventStream,
 	type ToolResultMessage,
+	createAssistantMessageEventStream,
 } from "@earendil-works/pi-ai";
 import {
 	createAgentSession,
