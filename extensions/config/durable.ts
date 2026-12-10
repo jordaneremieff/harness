@@ -4,7 +4,6 @@ import type { ConfigHost } from "./catalogue.ts";
 import { type ConfigDisplayDetails, EDIT_TOOL_NAME } from "./display.ts";
 import { ConfigBackend } from "./operations.ts";
 import type { Bus } from "./owners.ts";
-import { publishSettings } from "./settings.ts";
 import {
 	DESCRIPTIONS,
 	type EditInput,
@@ -24,17 +23,14 @@ interface ConfigDurableHost {
 	readonly agentDir: string;
 	readonly cwd: string;
 	readonly services: { readonly settingsManager: { isProjectTrusted(): boolean; getSettings(): unknown } };
-	onClose(dispose: () => void | Promise<void>): void;
 }
 
 /** The Durable form: the same backend over the host's own facts, without session tool controls. */
-export function configContribution(source: string, bus: Bus, stopFactoryPublisher: () => void) {
+export function configContribution(source: string, bus: Bus) {
 	return {
 		name: "config",
 		source,
 		create(host: ConfigDurableHost): Durable.Extension {
-			stopFactoryPublisher();
-			host.onClose(publishSettings(bus, { agentDir: host.agentDir }));
 			const facts = (): ConfigHost => ({
 				kind: "durable",
 				agentDir: host.agentDir,

@@ -264,8 +264,7 @@ Publisher lifecycle, at factory setup (ordinary) or native host creation:
 
 A publisher created without injected `env` reads the current `process.env` for
 every publication, including `PI_HARNESS_FILE`; it keeps no copy of the
-environment. The editor relies on this to obtain an owner's judgement of a
-proposed document (see [Writes](#writes)).
+environment.
 
 A publication carries no execution capability, secret value, or local `values`.
 A slice has one publisher; a reload recreates it. A publication holds at most
@@ -286,9 +285,8 @@ writes.
 
 ## Writes
 
-The config extension is the only writer of the machine document. Its tools,
-its command, and its native application call one operation backend in the Pi
-host process; nothing else writes. The writer:
+The config extension is the only writer of the machine document. Its tools
+call one operation backend in the Pi host process; nothing else writes. The writer:
 
 - coordinates with other writers through `proper-lockfile` on the resolved
   document path with `realpath: false`, the lock protocol that Pi uses for its
@@ -312,21 +310,12 @@ host process; nothing else writes. The writer:
   hard link. If a symbolic link's target is missing, its parent directory must
   already exist;
 - refuses a value for a declared secret without sending it anywhere;
-- obtains each owner's own judgement of the complete proposed document from
-  that owner's ordinary publication: it writes the proposed document to a
-  private file, and for one synchronous step names that file in
-  `PI_HARNESS_FILE` and removes the environment names of the owner's fields,
-  so the owner judges the stored values even where an environment value masks
-  them in this process. A proposed setting that the owner marks invalid is
-  refused. If the owner reports that it omitted diagnostics, the proposed
-  changes to that section are refused. It requests publications, restores the environment
-  exactly, and requests publications again, so every consumer ends with
-  publications of the real document. It accepts a judgement only from a
-  publication whose source path is the proposed file, and refuses a change that
-  produces a `file` diagnostic for a changed key or a `relation` diagnostic that
-  the current document does not have;
+- checks a proposed value against the owner's published declaration: its
+  type, bounds, choices and, for a `json` field, its value schema. A value
+  that fails is refused. Checks that the owner applies beyond its declaration,
+  such as relations between fields, appear in its publication after the save;
 - edits a section whose owner does not publish only as an explicit raw edit of
-  bounded JSON, reported as not judged by an owner; and
+  bounded JSON, reported as not checked by an owner; and
 - reads the document back after the replacement and reports the persisted
   revision.
 

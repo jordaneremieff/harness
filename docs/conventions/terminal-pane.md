@@ -186,9 +186,6 @@ the terminal, app or its contents remain visible or usable.
 - [Markdown Read](../../extensions/markdown/README.md#client-local-reveal) requests the left
   half with a pinned request. Request consumption establishes acceptance; browse and publication
   do not invoke the adapter.
-- [`/config`](../../extensions/config/README.md) reveals a connected pane or requests a right split.
-  Its Edit action requests a right split of the Config pane for the
-  [Markdown file editor](markdown-file-editor.md), with an origin captured from that pane's route.
 - [`/agent new`](../../extensions/agent/README.md#new-agent-app) requests a float for the
   Agent app. The app's own window establishes acceptance; an uncertain result opens nothing else.
 - [`apps_show`](../../extensions/apps/README.md#agents) with explicit `action: "launch"`

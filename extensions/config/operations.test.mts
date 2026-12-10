@@ -24,7 +24,6 @@ import { HARNESS_DOCUMENT_BYTES, withLockedDocument } from "./documents.ts";
 import { ConfigBackend } from "./operations.ts";
 import { loadPiSchema } from "./pi-schema.ts";
 import type { Change, EditRequest, Json } from "./protocol.ts";
-import { publishSettings } from "./settings.ts";
 
 type Handler = (data: unknown) => void;
 function fakeBus() {
@@ -169,7 +168,6 @@ function fixture(
 	mkdirSync(cwd);
 	const bus = fakeBus();
 	const env = options.env ?? {};
-	const stopOwn = publishSettings(bus, { agentDir, env });
 	let active = ["read", "bash"];
 	const toolList: ToolInfoLike[] = [
 		{ name: "read", exposure: "direct" },
@@ -202,7 +200,6 @@ function fixture(
 		bus,
 		env,
 		backend,
-		stopOwn,
 		globalPath: join(agentDir, "settings.json"),
 		projectPath: join(cwd, CONFIG_DIR_NAME, "settings.json"),
 		harnessPath: join(agentDir, "harness.json"),
@@ -757,20 +754,7 @@ describe("harness settings", () => {
 		assert.equal(result.documents[0].changes[0].apply?.state, "next-use");
 	});
 
-	it("preserves the document when the owner reports incomplete diagnostics", async () => {
-		const { backend, bus, agentDir, harnessPath, env } = fixture();
-		const before = '{ "version": 1 }\n';
-		writeFileSync(harnessPath, before);
-		syntheticOwner(bus, agentDir, declaration, { ...rules, env, incompleteDiagnostics: true });
-		const result = await commit(backend, [
-			{ id: "harness:/sample/limit", action: "set", value: 6, base: { present: false } },
-		]);
-		assert.equal(result.outcome, "rejected");
-		assert.match(result.documents[0].changes[0].problems.join(" "), /diagnostic limit/);
-		assert.equal(readFileSync(harnessPath, "utf8"), before);
-	});
-
-	it("lets the owner reject a candidate even when an environment value masks it", async () => {
+	it("rejects a value outside the declaration even when an environment value masks it", async () => {
 		const { backend, bus, agentDir, harnessPath, env } = fixture({ env: { PI_SAMPLE_LIMIT: "7" } });
 		writeFileSync(harnessPath, JSON.stringify({ version: 1 }));
 		syntheticOwner(bus, agentDir, declaration, { ...rules, env });
@@ -778,7 +762,7 @@ describe("harness settings", () => {
 			{ id: "harness:/sample/limit", action: "set", value: 99, base: { present: false } },
 		]);
 		assert.equal(invalid.outcome, "rejected");
-		assert.match(invalid.documents[0].changes[0].problems.join(" "), /rejects this value/);
+		assert.match(invalid.documents[0].changes[0].problems.join(" "), /must be at most 10/);
 		const valid = await commit(backend, [
 			{ id: "harness:/sample/limit", action: "set", value: 9, base: { present: false } },
 		]);
@@ -858,17 +842,6 @@ describe("harness settings", () => {
 		assert.equal(JSON.stringify(json(harnessPath)), JSON.stringify({ version: 1, team: { profiles: value } }));
 	});
 
-	it("refuses a change that creates a cross-field conflict", async () => {
-		const { backend, bus, agentDir, harnessPath, env } = fixture();
-		writeFileSync(harnessPath, JSON.stringify({ version: 1, sample: { limit: 3 } }));
-		syntheticOwner(bus, agentDir, declaration, { ...rules, env });
-		const result = await commit(backend, [
-			{ id: "harness:/sample/low", action: "set", value: 4, base: { present: false } },
-		]);
-		assert.equal(result.outcome, "rejected");
-		assert.match(result.documents[0].changes[0].problems.join(" "), /conflict between its settings/);
-	});
-
 	it("keeps unknown owner keys unregistered and lets them be removed", async () => {
 		const { backend, bus, agentDir, harnessPath, env } = fixture();
 		writeFileSync(harnessPath, JSON.stringify({ version: 1, sample: { stray: 1 } }));
@@ -932,58 +905,6 @@ describe("harness settings", () => {
 		const absent = backend.catalogue();
 		assert.equal(absent.owners.find((owner) => owner.owner === "sample")?.state, "absent");
 		assert.deepEqual(json(harnessPath), { version: 1, sample: { limit: 4, low: 2 } });
-	});
-
-	it("refuses when the owner does not read the proposed document", async () => {
-		const { backend, bus, agentDir, harnessPath, env } = fixture();
-		writeFileSync(harnessPath, JSON.stringify({ version: 1 }));
-		const owner = syntheticOwner(bus, agentDir, declaration, { ...rules, env });
-		owner.off();
-		// An owner that ignores the environment cannot judge a candidate document.
-		const fixedPath = bus.on("harness:settings:request", () => {
-			bus.emit("harness:settings:publish", {
-				version: 2,
-				slice: "sample",
-				declaration,
-				source: { path: harnessPath, status: "loaded", digest: null, observedAt: new Date().toISOString() },
-				records: [],
-				diagnostics: [],
-			});
-		});
-		const result = await commit(backend, [
-			{ id: "harness:/sample/limit", action: "set", value: 3, base: { present: false } },
-		]);
-		fixedPath();
-		assert.equal(result.outcome, "rejected");
-		assert.match(result.documents[0].changes[0].problems.join(" "), /did not read the proposed settings/);
-		assert.deepEqual(json(harnessPath), { version: 1 });
-	});
-
-	it("leaves the environment and every consumer's view as they were", async () => {
-		const { backend, bus, agentDir, harnessPath, env } = fixture({ env: { PI_SAMPLE_LIMIT: "7" } });
-		writeFileSync(harnessPath, JSON.stringify({ version: 1, sample: { limit: 4 } }));
-		syntheticOwner(bus, agentDir, declaration, { ...rules, env });
-		const seen: { path: string; limit: unknown }[] = [];
-		bus.on("harness:settings:publish", (input) => {
-			const publication = input as {
-				slice: string;
-				source: { path: string };
-				records: { key: string; value: unknown }[];
-			};
-			if (publication.slice === "sample")
-				seen.push({
-					path: publication.source.path,
-					limit: publication.records.find((record) => record.key === "limit")?.value,
-				});
-		});
-		const result = await commit(backend, [
-			{ id: "harness:/sample/limit", action: "set", value: 3, base: { present: true, value: 4 } },
-		]);
-		assert.equal(result.outcome, "committed", result.summary);
-		assert.deepEqual(env, { PI_SAMPLE_LIMIT: "7" });
-		const last = seen[seen.length - 1];
-		assert.deepEqual(last, { path: harnessPath, limit: 7 });
-		assert.ok(seen.some((item) => item.path !== harnessPath && item.limit === 3));
 	});
 
 	it("creates the machine document when it is missing and never replaces an invalid one", async () => {

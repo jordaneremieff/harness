@@ -1,4 +1,3 @@
-import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	CONFIG_DIR_NAME,
@@ -9,14 +8,11 @@ import {
 	SettingsManager,
 	VERSION,
 } from "@earendil-works/pi-coding-agent";
-import { ConfigUpdater, readConfigBuild } from "./app-update.ts";
-import { ConfigBridge } from "./bridge.ts";
 import type { ConfigHost } from "./catalogue.ts";
-import { commandInput, completions, openConfig } from "./command.ts";
 import { EDIT_TOOL_NAME, toolDisplay } from "./display.ts";
+import { doctor, doctorReport } from "./doctor.ts";
 import { configContribution } from "./durable.ts";
 import { ConfigBackend } from "./operations.ts";
-import { publishSettings, readSettings } from "./settings.ts";
 import {
 	DESCRIPTIONS,
 	type EditInput,
@@ -36,14 +32,11 @@ import {
 	ToolsParameters,
 } from "./tools.ts";
 
-const singleLine = (value: string) => value.replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, 1024);
-
 export default function configExtension(pi: ExtensionAPI): void {
 	const agentDir = getAgentDir();
-	const stopSettings = publishSettings(pi.events, { agentDir });
 	const display = toolDisplay();
 	const renderer = (name: string) => display.tools.find((tool) => tool.name === name);
-	pi.events.emit("durable:contribution", configContribution(fileURLToPath(import.meta.url), pi.events, stopSettings));
+	pi.events.emit("durable:contribution", configContribution(fileURLToPath(import.meta.url), pi.events));
 
 	let context: ExtensionContext | undefined;
 	const host = (): ConfigHost => {
@@ -69,73 +62,17 @@ export default function configExtension(pi: ExtensionAPI): void {
 		};
 	};
 	const backend = new ConfigBackend(host);
-	let bridge: ConfigBridge | undefined;
-	let installedBuild: string | undefined;
-	const lifetime = new AbortController();
-	const updater = new ConfigUpdater();
-	const update = (ctx: ExtensionContext, explicit: boolean) =>
-		void updater.check(
-			readSettings({ agentDir }).values.app,
-			{
-				notify: (text, level) => {
-					if (!lifetime.signal.aborted) ctx.ui.notify(singleLine(text), level);
-				},
-				status: (text) => {
-					if (!lifetime.signal.aborted && ctx.mode === "tui") ctx.ui.setStatus("config", text);
-				},
-			},
-			explicit,
-		);
-	pi.on("session_start", (event, ctx) => {
+	pi.on("session_start", (_event, ctx) => {
 		context = ctx;
-		if (ctx.mode === "tui" && (event.reason === "startup" || event.reason === "reload")) update(ctx, false);
-	});
-	pi.on("session_shutdown", (_event, ctx) => {
-		lifetime.abort();
-		if (ctx.mode === "tui") ctx.ui.setStatus("config", undefined);
-		bridge?.close();
-		bridge = undefined;
-		stopSettings();
 	});
 
-	const openPane = async (ctx: ExtensionContext, app: string, query: string | undefined) => {
-		const build = await readConfigBuild(app);
-		if (!build) {
-			update(ctx, true);
-			return;
-		}
-		installedBuild = build.sourceDigest;
-		bridge ??= new ConfigBridge({
-			backend,
-			agentDir,
-			label: () => ctx.sessionManager.getSessionName() ?? basename(ctx.cwd),
-			expectedBuild: () => installedBuild,
-		});
-		const opened = await openConfig({ app, cwd: ctx.cwd, query, bridge, signal: lifetime.signal });
-		if (opened.outcome === "revealed") ctx.ui.notify(opened.detail, "info");
-	};
-
-	pi.registerCommand("config", {
-		description: "Find, understand and change Pi and extension settings in the Config app",
-		getArgumentCompletions: completions,
-		async handler(args, ctx) {
+	pi.registerCommand("doctor", {
+		description:
+			"Check Pi and harness settings for drift: rejected values, unowned keys, masked values, unknown models",
+		async handler(_args, ctx) {
 			context = ctx;
-			const input = commandInput(args);
-			const app = readSettings({ agentDir }).values.app;
-			if (ctx.mode !== "tui") {
-				ctx.ui.notify("Config needs interactive Pi to open or update its app; use the config_* tools here.", "warning");
-				return;
-			}
-			if (input.mode === "update") {
-				update(ctx, true);
-				return;
-			}
-			try {
-				await openPane(ctx, app, input.query);
-			} catch (error) {
-				if (lifetime.signal.aborted) return;
-				ctx.ui.notify(singleLine(error instanceof Error ? error.message : "Config could not open."), "error");
-			}
+			const findings = doctor(backend.catalogue());
+			ctx.ui.notify(doctorReport(findings), findings.length ? "warning" : "info");
 		},
 	});
 

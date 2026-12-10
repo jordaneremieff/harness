@@ -25,23 +25,15 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 	models.setProvider(faux.provider);
 	const registry = Durable.createRegistry();
 	const harness = await Durable.Harness.open(new Durable.MemoryStorage(), { models, registry }, context);
-	const close: (() => void | Promise<void>)[] = [];
 	const largeValue = "x".repeat(26_000);
 	try {
 		const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: true });
-		const contribution = configContribution(
-			fileURLToPath(new URL("./index.ts", import.meta.url)),
-			createEventBus(),
-			() => {},
-		);
+		const contribution = configContribution(fileURLToPath(new URL("./index.ts", import.meta.url)), createEventBus());
 		const extension = contribution.create({
 			durable: Durable,
 			agentDir,
 			cwd,
 			services: { settingsManager },
-			onClose: (fn) => {
-				close.push(fn);
-			},
 		});
 		assert.deepEqual(
 			extension.tools?.map((tool) => [tool.name, tool.replay]),
@@ -124,7 +116,6 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 			diagnostic: oversized.value.error,
 		});
 	} finally {
-		for (const dispose of close) await dispose();
 		await harness.close(context);
 		if (saved === undefined) delete process.env.PI_HARNESS_FILE;
 		else process.env.PI_HARNESS_FILE = saved;

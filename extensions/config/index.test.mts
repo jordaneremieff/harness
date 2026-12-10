@@ -54,7 +54,7 @@ test("ordinary tools run the shared backend with the session's own controls", { 
 	try {
 		configExtension(pi as never);
 		assert.deepEqual([...tools.keys()], ["config_find", "config_get", "config_edit", "config_tools"]);
-		assert.deepEqual([...commands.keys()], ["config"]);
+		assert.deepEqual([...commands.keys()], ["doctor"]);
 		assert.equal(contributions.length, 1);
 		assert.deepEqual(
 			toolDisplay().tools.map((tool) => tool.name),
@@ -88,14 +88,14 @@ test("ordinary tools run the shared backend with the session's own controls", { 
 			value: { error: "The result exceeds 98304 bytes; request fewer ids or a smaller page." },
 		});
 
-		const command = commands.get("config");
+		const command = commands.get("doctor");
 		assert.ok(command);
 		const notices: [string, string][] = [];
 		const ui = { notify: (text: string, level: string) => notices.push([text, level]) };
-		await command("update", { ...ctx, ui } as never);
-		assert.deepEqual(notices.splice(0), [
-			["Config needs interactive Pi to open or update its app; use the config_* tools here.", "warning"],
-		]);
+		await command("", { ...ctx, ui } as never);
+		assert.equal(notices.length, 1);
+		assert.equal(notices[0][1], "warning");
+		assert.match(notices[0][0], /pi:\/sampleA: Pi's settings schema does not declare this key\./);
 	} finally {
 		for (const handler of handlers.get("session_shutdown") ?? []) await handler({ reason: "quit" }, ctx);
 		for (const [key, value] of Object.entries(saved)) {

@@ -1,6 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import {
 	applyFor,
 	buildSnapshot,
@@ -23,7 +20,7 @@ import {
 } from "./documents.ts";
 import { boundedJson, getAt, isObject, jsonEqual, parseEntryId, preview, savedEqual, setAt, unsetAt } from "./json.ts";
 import { validateValue } from "./json-schema.ts";
-import { type Diagnostic, type Field, type Judgement, judgeCandidate, type Publication } from "./owners.ts";
+import type { Field, Publication } from "./owners.ts";
 import type { PiLeaf } from "./pi-schema.ts";
 import type {
 	ApplyState,
@@ -34,21 +31,14 @@ import type {
 	DocumentResult,
 	EditRequest,
 	EditResult,
-	ResourceDrafts,
-	ResourceOpenResult,
-	ResourceToggle,
 	Entry,
 	Json,
-	ResourcesView,
 	Saved,
 	Scope,
 	ToolsChange,
 	ToolsResult,
 	ToolsView,
 } from "./protocol.ts";
-import { openPane, type RexPane } from "./command.ts";
-import { editorLaunch, resolveResources, resourceChange } from "./resources.ts";
-import { settings as ownSettings } from "./settings.ts";
 
 const MAX_CHANGES = 64;
 const ACTIONS = ["set", "unset", "create", "delete"] as const;
@@ -305,9 +295,10 @@ function planOwnedSection(
 			return false;
 		}
 	}
-	// The declared schema states what the owner accepts; its plain-word problems come before the owner's judgement.
-	if (field.schema && change.action === "set" && change.value !== undefined) {
-		const problems = validateValue(field.schema, field.schema, change.value, `${slice}.${path[1]}`);
+	// The declaration states what the owner accepts; Config writes only values that satisfy it.
+	if (change.action === "set" && change.value !== undefined) {
+		const schema = declaredSchema(field);
+		const problems = validateValue(schema, schema, change.value, `${slice}.${path[1]}`);
 		if (problems.length) {
 			planned.result.status = "invalid";
 			planned.result.problems.push(...problems);
@@ -315,6 +306,28 @@ function planOwnedSection(
 		}
 	}
 	return true;
+}
+
+/** The JSON Schema that a declared field's type and bounds describe. */
+function declaredSchema(field: Field): Record<string, Json> {
+	const schema: Record<string, Json> = {};
+	if (field.type === "json") return field.schema ?? {};
+	schema.type = field.type === "path" || field.type === "enum" ? "string" : field.type;
+	if (field.type === "enum" && field.choices) schema.enum = field.choices;
+	if (field.min !== undefined) schema.minimum = field.min;
+	if (field.max !== undefined) schema.maximum = field.max;
+	if (field.minLength !== undefined) schema.minLength = field.minLength;
+	if (field.maxLength !== undefined) schema.maxLength = field.maxLength;
+	if (field.type === "path" && field.absolute) schema.pattern = "^/";
+	return schema;
+}
+
+/** An environment value masks the saved one in this process: say so and report what the owner selects now. */
+function noteMask(snapshot: Snapshot, planned: Planned, publication: Publication, field: Field | undefined): void {
+	if (!field || snapshot.host.env[field.env] === undefined) return;
+	planned.result.notes.push(`${field.env} is set in this process, so the owner does not select the saved value here.`);
+	const name = `${planned.slice}.${planned.valuePath[1]}`;
+	planned.result.resolved = fieldResolution(publication.records.find((record) => record.name === name));
 }
 
 function planHarness(snapshot: Snapshot, planned: Planned, path: string[]): void {
@@ -350,36 +363,12 @@ function planHarness(snapshot: Snapshot, planned: Planned, path: string[]): void
 		return;
 	}
 	assignMutate(planned, change, path);
-	if (slice === ownSettings.slice && path.length === 1) protectConfigSection(planned);
+	if (publication) noteMask(snapshot, planned, publication, field);
 }
 
 function harnessPathProblem(path: string[]): string | undefined {
 	if (path[0] === "version") return "The document's version envelope is not a setting.";
 	if (path.length > 2) return "Harness settings are stored whole; set the complete value of the setting.";
-	if (path[0] === ownSettings.slice && path[1] === "custom") return "This path is not a setting.";
-}
-
-/** Protect the private member even when the Config owner does not answer. */
-function protectConfigSection(planned: Planned): void {
-	const mutate = planned.mutate;
-	planned.mutate = (document) => {
-		if (getAt(document, [ownSettings.slice, "custom"]).present || getAt(planned.change.value, ["custom"]).present) {
-			throw new Error("This change includes a path that is not a setting.");
-		}
-		mutate(document);
-	};
-}
-
-function fieldName(item: Planned): string | undefined {
-	if (item.slice) return `${item.slice}.${item.valuePath[1]}`;
-}
-function diagnosticKey(fact: Diagnostic): string {
-	return `${fact.field}\0${fact.source}\0${fact.code}`;
-}
-/** The conflicts an owner reports between its own settings, absent before this edit. */
-function newRelations(baseline: Publication | undefined, candidate: Publication): Diagnostic[] {
-	const before = new Set((baseline?.diagnostics ?? []).map(diagnosticKey));
-	return candidate.diagnostics.filter((fact) => fact.code === "relation" && !before.has(diagnosticKey(fact)));
 }
 
 function refuseAll(items: Planned[], status: ChangeResult["status"], problem: string): void {
@@ -394,125 +383,6 @@ function applyMutations(items: Planned[], next: Record<string, unknown>): void {
 		} catch (error) {
 			refuse(item, "invalid", (error as Error).message);
 		}
-	}
-}
-
-/** Groups the surviving changes by the owning section they must answer to. */
-function ownedSlices(snapshot: Snapshot, items: Planned[]): Map<string, Planned[]> {
-	const bySlice = new Map<string, Planned[]>();
-	for (const item of items)
-		if (item.slice && !blocked(item) && snapshot.collection.publications.has(item.slice))
-			bySlice.set(item.slice, [...(bySlice.get(item.slice) ?? []), item]);
-	return bySlice;
-}
-
-/** Predicts what this process selects after the change, from the owner's judgement and the environment. */
-function predictedResolution(snapshot: Snapshot, item: Planned, name: string, candidate: Publication): void {
-	if (!item.slice) return;
-	const field = snapshot.collection.publications.get(item.slice)?.declaration.fields[item.valuePath[1]];
-	if (field && snapshot.host.env[field.env] !== undefined) {
-		const live = snapshot.collection.publications.get(item.slice)?.records.find((record) => record.name === name);
-		const note = `${field.env} is set in this process, so the owner does not select the saved value here.`;
-		if (!item.result.notes.includes(note)) item.result.notes.push(note);
-		item.result.resolved = fieldResolution(live);
-		return;
-	}
-	const record = candidate.records.find((value) => value.name === name);
-	if (record) item.result.resolved = fieldResolution(record);
-}
-
-function applyFieldDiagnostics(
-	item: Planned,
-	name: string,
-	slice: string,
-	diagnostics: Publication["diagnostics"],
-): void {
-	for (const fact of diagnostics) {
-		if (fact.field !== name || fact.source !== "file") continue;
-		if (fact.code === "invalid") refuse(item, "invalid", `The ${slice} extension rejects this value.`);
-		else if (fact.code === "secret") refuse(item, "refused", "This setting is environment-only.");
-		else if (fact.code === "unknown" && (item.change.action === "set" || item.change.action === "create"))
-			refuse(item, "refused", `The ${slice} extension does not declare this key.`);
-	}
-}
-
-/** Refusals that the owner's judgement of one changed field supports. */
-function fieldProblems(item: Planned, name: string, slice: string, candidate: Publication): void {
-	applyFieldDiagnostics(item, name, slice, candidate.diagnostics);
-	if (candidate.diagnostics.some((fact) => fact.code === "document"))
-		refuse(item, "refused", "The owner could not read the proposed settings document.");
-	const record = candidate.records.find((entry) => entry.name === name);
-	if (!blocked(item) && record?.status === "invalid")
-		refuse(item, "invalid", `The ${slice} extension reports an invalid value for this setting.`);
-	if (record?.origin === "env")
-		refuse(
-			item,
-			"refused",
-			`The ${slice} extension kept an environment value, so it could not judge the stored value.`,
-		);
-}
-
-/** Applies one owner's ordinary publication of the candidate document to the changes in its section. */
-function judgeSlice(snapshot: Snapshot, slice: string, items: Planned[], judgement: Judgement): void {
-	const candidate = judgement.candidate.get(slice);
-	if (!candidate || judgement.unread.includes(slice)) {
-		refuseAll(
-			items,
-			"refused",
-			`The ${slice} extension did not read the proposed settings in this process, so it could not judge them. Nothing was written.`,
-		);
-		return;
-	}
-	if (candidate.diagnostics.some((fact) => fact.code === "coverage")) {
-		refuseAll(items, "refused", `The ${slice} extension reached its diagnostic limit for the proposed settings.`);
-		return;
-	}
-	const relations = newRelations(judgement.baseline.get(slice), candidate);
-	const related = [...new Set(relations.map((fact) => fact.field))].join(", ");
-	for (const item of items) {
-		const name = fieldName(item) ?? "";
-		fieldProblems(item, name, slice, candidate);
-		if (related)
-			refuse(
-				item,
-				"invalid",
-				`The ${slice} extension reports a conflict between its settings after this change: ${related}.`,
-			);
-		if (!blocked(item)) predictedResolution(snapshot, item, name, candidate);
-	}
-}
-
-/**
- * Lets each owner of a changed section judge the complete candidate document through its
- * ordinary publication, with the environment names of its fields removed, so the stored
- * values themselves are judged even where an environment value masks them here.
- */
-function judgeOwners(snapshot: Snapshot, next: Record<string, unknown>, items: Planned[]): void {
-	const bySlice = ownedSlices(snapshot, items);
-	if (!bySlice.size) return;
-	const unmask = [...bySlice.keys()].flatMap((slice) =>
-		Object.values(snapshot.collection.publications.get(slice)?.declaration.fields ?? {}).map((field) => field.env),
-	);
-	const directory = join(snapshot.host.agentDir, "config-candidates");
-	mkdirSync(directory, { recursive: true, mode: 0o700 });
-	const path = join(directory, `${randomUUID()}.json`);
-	const fd = openSync(path, "wx", 0o600);
-	try {
-		try {
-			writeFileSync(fd, JSON.stringify(next));
-		} finally {
-			closeSync(fd);
-		}
-		const judgement = judgeCandidate(
-			snapshot.host.bus,
-			snapshot.host.env as Record<string, string | undefined>,
-			path,
-			unmask,
-			[...bySlice.keys()],
-		);
-		for (const [slice, sectionItems] of bySlice) judgeSlice(snapshot, slice, sectionItems, judgement);
-	} finally {
-		rmSync(path, { force: true });
 	}
 }
 
@@ -556,8 +426,7 @@ function validateDocument(
 	const bound = documentByteLimit(snapshot.specs[document]);
 	if (Buffer.byteLength(serializeReplacement(next, current)) > bound)
 		refuseAll(items, "invalid", `The settings document would exceed ${bound} bytes.`);
-	else if (document === "harness") judgeOwners(snapshot, next, items);
-	else checkPiLoad(snapshot, document, next, items);
+	else if (document !== "harness") checkPiLoad(snapshot, document, next, items);
 	return next;
 }
 
@@ -1103,42 +972,6 @@ export class ConfigBackend {
 				item.result.resolved = entry.resolved;
 				item.result.apply = applyForEdit(item, entry, snapshot.host);
 			}
-	}
-
-	/** The resources Pi resolves for this host context, through Pi's own resolution. */
-	async resources(drafts?: ResourceDrafts): Promise<ResourcesView> {
-		return resolveResources(this.snapshot(), drafts);
-	}
-	/** The change that switches one listed resource on or off. */
-	async resourceToggle(toggle: ResourceToggle): Promise<Change> {
-		const snapshot = this.snapshot();
-		const view = await resolveResources(snapshot);
-		const item = view.items.find((item) => item.key === toggle.key);
-		if (!item) throw new Error("Pi no longer lists this resource.");
-		const change = resourceChange(snapshot, item, view, toggle.enabled, toggle.pending);
-		if ("problem" in change) throw new Error(change.problem);
-		return change;
-	}
-	/**
-	 * Opens one listed Markdown file in a reader pane beside the Config pane that asked. `pane` is
-	 * that pane's inherited Rex route; Rex's own helpers confirm it and create the split.
-	 */
-	async resourceOpen(key: string, pane: RexPane | undefined): Promise<ResourceOpenResult> {
-		const snapshot = this.snapshot();
-		const view = await resolveResources(snapshot);
-		const item = view.items.find((item) => item.key === key);
-		if (!item) throw new Error("Pi no longer lists this resource.");
-		const launch = editorLaunch(snapshot, item);
-		if ("problem" in launch) throw new Error(launch.problem);
-		if (!pane)
-			throw new Error(
-				"Edit opens the reader in a Rex pane beside Config, and this Config window is not in a Rex pane.",
-			);
-		const result = await openPane(pane, { argv: launch.argv, cwd: snapshot.host.cwd, label: "Reader" });
-		return {
-			launched: result.outcome === "created",
-			text: result.outcome === "created" ? `Opened ${item.name} in a reader pane beside Config.` : result.detail,
-		};
 	}
 
 	tools(): ToolsView {

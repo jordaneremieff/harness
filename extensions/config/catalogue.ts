@@ -1,5 +1,5 @@
 import { hostname } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { type DocumentRead, type DocumentSpec, readDocument } from "./documents.ts";
 import { entryId, getAt, humanize, isObject, jsonEqual } from "./json.ts";
 import { type Raw, settingShape, validateValue } from "./json-schema.ts";
@@ -28,9 +28,22 @@ import type {
 	ToolRow,
 	ValueSchema,
 } from "./protocol.ts";
-import { settings as ownSettings, settingsPath } from "./settings.ts";
 
 export type Environment = Readonly<Record<string, string | undefined>>;
+
+const unsafeText = /[\p{Cc}\p{Cf}\ud800-\udfff]/u;
+/** The machine document path: `<agentDir>/harness.json`, or `PI_HARNESS_FILE` resolved against the agent directory. */
+function harnessPath(host: ConfigHost): string {
+	const { agentDir } = host;
+	if (!isAbsolute(agentDir) || unsafeText.test(agentDir) || agentDir.length > 4096)
+		throw new Error("agentDir must be an absolute directory path");
+	const override = host.env.PI_HARNESS_FILE;
+	if (override !== undefined && (unsafeText.test(override) || !override.length || override.length > 4096))
+		throw new Error("PI_HARNESS_FILE must be a nonempty path");
+	const path = resolve(agentDir, override ?? "harness.json");
+	if (path.length > 4096) throw new Error("Configuration path exceeds length limit");
+	return path;
+}
 export type ToolInfoLike = {
 	name: string;
 	description?: string;
@@ -76,7 +89,7 @@ export type Snapshot = {
 export function documentSpecs(host: ConfigHost): Record<DocumentName, DocumentSpec> {
 	const harness: DocumentSpec = { name: "harness", scope: "machine", kind: "harness", path: "" };
 	try {
-		harness.path = settingsPath(host);
+		harness.path = harnessPath(host);
 	} catch {
 		harness.pathProblem = "PI_HARNESS_FILE or the agent directory does not give a valid machine document path.";
 	}
@@ -625,7 +638,7 @@ function orphanSections(document: unknown, collection: Collection): { entries: E
 			detail: "No loaded extension in this process answers for this section. Its values stay as they are.",
 		});
 		if (isObject(section)) {
-			for (const key of sectionKeys(slice, section))
+			for (const key of Object.keys(section))
 				entries.push(unmanagedEntry(slice, key, getAt(document, [slice, key]), "absent"));
 		} else
 			entries.push({
@@ -656,15 +669,11 @@ function publicationOwner(
 	};
 }
 
-function sectionKeys(slice: string, section: Record<string, unknown>): string[] {
-	return Object.keys(section).filter((key) => slice !== ownSettings.slice || key !== "custom");
-}
-
 /** Keys stored under an owned section that its declaration does not name. */
 function unmanagedSectionKeys(document: unknown, publication: Publication, slice: string, section: Saved): Entry[] {
 	const entries: Entry[] = [];
 	if (!section.present || !isObject(section.value)) return entries;
-	for (const key of sectionKeys(slice, section.value)) {
+	for (const key of Object.keys(section.value)) {
 		if (Object.hasOwn(publication.declaration.fields, key)) continue;
 		entries.push(unmanagedEntry(slice, key, getAt(document, [slice, key]), "available", publication.schema));
 	}
@@ -686,7 +695,6 @@ function harnessEntries(
 		const changed = previous?.has(slice) && previous.get(slice) !== publication.schema;
 		owners.push(publicationOwner(slice, publication, section, changed));
 		for (const [key, field] of Object.entries(publication.declaration.fields)) {
-			if (slice === ownSettings.slice && key === "custom") continue;
 			entries.push(harnessFieldEntry(host, document, publication, key, field, Boolean(changed)));
 		}
 		entries.push(...unmanagedSectionKeys(document, publication, slice, section));
