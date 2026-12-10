@@ -273,7 +273,9 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
   check. At every state the mode visits (each capture and named step; for `--verify`, each
   check's pages as the check leaves them), it sets the window's content width to 300, 360,
   420, 560, 820 and 1175 px and the page zoom to 0.75, 1, 1.5, 2, 2.5 and 3, wherever width ÷ level
-  is at least 280 px, and measures each combination. It fails when the page or a surface
+  is at least 280 px, and measures each combination, level by level. A state equal to one
+  it already probed (the same page in another width or appearance) is probed once, and a
+  state with a menu open is left out. It fails when the page or a surface
   scroller scrolls sideways (code views, wide tables and the file and diff views excepted),
   when a visible element reaches past the right edge or is cut by a clipping ancestor
   (text that elides by design passes while a tree or changed-file row keeps its file name),

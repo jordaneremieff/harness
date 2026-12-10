@@ -15,8 +15,11 @@ enum OverflowProbe {
     static let levels: [Double] = [0.75, 1, 1.5, 2, 2.5, 3]
     /// Below this effective width the page may scroll sideways as a whole.
     static let floor: Double = 280
+    /// Grouped by level, so the page zoom changes once per level and the width within it. A page
+    /// that shows code keeps graphics memory for each change of both together, so pairs that change
+    /// both at every step exhaust the web process within one check run.
     static var combinations: [(width: Double, level: Double)] {
-        widths.flatMap { width in levels.filter { width / $0 >= floor }.map { (width, $0) } }
+        levels.flatMap { level in widths.filter { $0 / level >= floor }.map { ($0, level) } }
     }
 
     /// The fixed views captured for each surface on a clean run.
@@ -40,6 +43,11 @@ enum OverflowProbe {
     static var mode = ""
     static var images: URL?
     static var states = 0
+    /// States whose page equals one already probed: the grid sets its own widths and levels, so an
+    /// equal page gives equal measures, and a capture of the same state in another width or
+    /// appearance is probed once.
+    static var repeats = 0
+    private static var seen: Set<String> = []
     /// States left out because a menu was open: a new width closes the reader's menus by design,
     /// so a probe there would change the state that the check goes on to use.
     static var withMenu = 0
@@ -59,6 +67,8 @@ enum OverflowProbe {
         states = 0
         probes = 0
         withMenu = 0
+        repeats = 0
+        seen = []
         failures = []
         worst = [:]
         clean = [:]
@@ -88,13 +98,16 @@ enum OverflowProbe {
         let menuOpen = (try? await view.callAsyncJavaScript("return [...document.querySelectorAll('[role=\"menu\"]')].some(m => m.matches(':popover-open') || (!m.hidden && !m.hasAttribute('popover') && m.checkVisibility()));",
                                                            arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
         if menuOpen { withMenu += 1; return }
+        let key = (try? await view.callAsyncJavaScript(stateKey, arguments: [:], in: nil, contentWorld: .page)) as? String ?? UUID().uuidString
+        if seen.contains(key) { repeats += 1; return }
+        seen.insert(key)
         guard let first = await measure(view) else { return }
         let surface = first.surface
         states += 1
         var found: [(width: Double, level: Double, failures: [Failure])] = []
         for combination in combinations {
             resize(window, width: combination.width, height: size.height)
-            view.pageZoom = combination.level
+            if view.pageZoom != combination.level { view.pageZoom = combination.level }
             guard let result = await measure(view) else { continue }
             probes += 1
             let recorded = result.failures.map {
@@ -110,6 +123,38 @@ enum OverflowProbe {
         resize(window, width: size.width, height: size.height)
         view.pageZoom = zoom
         _ = await settle(view)
+    }
+
+    /// The page's state apart from its width and appearance: the page, the app's attributes, open
+    /// layers, hidden parts and the text outside the place line and hover help.
+    static let stateKey = """
+    const app = document.getElementById('app');
+    if (!app) return location.pathname + document.body.textContent.length;
+    const attrs = [...app.attributes].filter(a => a.name !== 'style').map(a => a.name + '=' + a.value).join(' ');
+    const open = [...document.querySelectorAll(':popover-open, dialog[open]')].map(e => e.id).join(',');
+    const skip = new Set([...document.querySelectorAll('#location, #tip')]);
+    let text = '';
+    const walk = n => { for (const c of n.childNodes) { if (skip.has(c)) continue; if (c.nodeType === 3) text += c.data; else walk(c); } };
+    walk(app);
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return [location.pathname, attrs, open, app.querySelectorAll('[hidden]').length, app.querySelectorAll('*').length, text.length, h >>> 0].join('|');
+    """
+
+    /// The physical footprint of a web view's content process in MiB, read with `footprint`, or
+    /// nil when the tool gives none.
+    static func footprintMB(_ view: WKWebView) -> Double? {
+        guard let pid = (view.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { return nil }
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/footprint")
+        process.arguments = ["--pid", String(pid)]
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        guard let match = out.firstMatch(of: /Footprint: ([0-9.]+) ([KMG])B/), let value = Double(match.1) else { return nil }
+        switch match.2 { case "G": return value * 1024; case "K": return value / 1024; default: return value }
     }
 
     static func resize(_ window: NSWindow, width: Double, height: Double) {
@@ -200,7 +245,7 @@ enum OverflowProbe {
         let samples = failures.prefix(12).map { "\($0.state) [\($0.surface) \(Int($0.width))×\(String(format: "%g", $0.level))] \($0.kind) \($0.selector): \($0.measure)" }
         let shotFiles = (worst.values.map(\.file) + clean.filter { bySurface[$0.key] == nil }.flatMap(\.value)).sorted()
         return .init(name: "overflow-grid", pass: states > 0 && failures.isEmpty,
-                     detail: "\(states) states × \(combinations.count) combinations probed (\(probes) measured, \(withMenu) with a menu open left out), \(failures.count) failures"
+                     detail: "\(states) states × \(combinations.count) combinations probed (\(probes) measured, \(repeats) repeats of a probed state and \(withMenu) with a menu open left out), \(failures.count) failures"
                         + (surfaces.isEmpty ? "" : " by surface: \(surfaces)")
                         + (worstCases.isEmpty ? "" : ". Worst: \(worstCases)")
                         + (samples.isEmpty ? "" : ". " + samples.joined(separator: " | "))

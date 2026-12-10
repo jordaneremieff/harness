@@ -1758,6 +1758,9 @@ final class ProjectCheckSession {
         let reopened = await wait(seconds: 10) { await number(allOpen) == 1 }
         let againMs = await elapsed()
         let pageError = await text("return window.__err ?? '';")
+        // The page's web process at Show all of the whole file, after the overflow grid: a ceiling
+        // far above its working size and below the size at which WebKit ends the process.
+        let footprint = OverflowProbe.footprintMB(page.webView)
         let scrollMs = scroll.map { ($0["ms"] as? NSNumber)?.doubleValue ?? 9_999 }
         let scrollLines = scroll.map { $0["line"] as? String ?? "" }
         let measurements: [String: Any] = ["contextLines": ProjectLimits.diffLines, "contextFullReadSeconds": fullRead, "contextShowAllMs": showMs,
@@ -1765,9 +1768,11 @@ final class ProjectCheckSession {
         let pass = pageError.isEmpty && shown && fullRows == ProjectLimits.diffLines + 2 && clicked && opened && closed && reopened
             && [showMs, collapseMs, againMs].allSatisfy { $0 > 0 && $0 < 1_500 }
             && held < 3_000 && scrollMs.allSatisfy { $0 < 100 } && scrollLines.allSatisfy { !$0.isEmpty }
+            && (footprint ?? .infinity) < 2_048
         let showAll = Verification.Check(name: "context-show-all-at-20000-lines", pass: pass,
                       detail: "opened \(opened), collapsed \(closed), opened again \(reopened)\(pageError.isEmpty ? "" : "; page error \(pageError)"); " + String(format: "whole-file read %.3f s for %d rows; Show all %.0f ms from the click to every gap open (whole file read once), Collapse %.0f ms, Show all again %.0f ms",
                                      fullRead, fullRows, showMs, collapseMs, againMs)
+                        + "; web process footprint \(footprint.map { String(format: "%.0f MiB", $0) } ?? "unread") (ceiling 2048 MiB)"
                         + "; rows held \(held) in \(total) chunks; jumps \(zip(scrollLines, scrollMs).map { "line \($0.0) in \(String(format: "%.1f", $0.1)) ms" }.joined(separator: ", "))")
         var all = measurements
         // Select All and copy with the view in the middle of the file, where the chunks at both ends
@@ -1777,6 +1782,16 @@ final class ProjectCheckSession {
         let longCopy = await copyAll(view: "changes", expected: wholeText)
         let costs = await scrollCost(view: "changes")
         all["contextScrollCost"] = costs.measurements
+        // The same scroll at a page zoom of 2, after the overflow grid: the lines drawn stay a band
+        // around the view.
+        await PlaceLineProbe.run(page.webView, "step context-drawn-lines-stay-bounded")
+        page.webView.pageZoom = 2
+        _ = await js(CheckRunner.settleFrame)
+        let zoomed = await scrollCost(view: "changes")
+        page.webView.pageZoom = 1
+        _ = await js(CheckRunner.settleFrame)
+        let zoomedDrawn = zoomed.measurements["rowsDrawn"] as? [Int] ?? []
+        let zoomedBounded = !zoomedDrawn.isEmpty && zoomedDrawn.allSatisfy { $0 > 0 && $0 < 3_000 }
         // Find reaches a line in a chunk that the scroll emptied, and marks it.
         await key(3, "f", flags: [.command])
         _ = await js("const f = document.querySelector('.find input'); f.value = ''; return true;")
@@ -1787,8 +1802,9 @@ final class ProjectCheckSession {
         // Collapse forgets the revealed lines, so the next visit reads the whole file again.
         await key(0, "å", flags: [.command, .option])
         _ = await wait(seconds: 5) { await self.number(allOpen) == 0 }
-        let release = Verification.Check(name: "context-drawn-lines-stay-bounded", pass: costs.pass && found && marked == "2013",
-            detail: costs.detail + "; Find in an emptied chunk: \(found ? "1 of 1" : "not found"), marked line \(marked)")
+        let release = Verification.Check(name: "context-drawn-lines-stay-bounded", pass: costs.pass && zoomedBounded && found && marked == "2013",
+            detail: costs.detail + "; at zoom 2 rows drawn \(zoomedDrawn.map(String.init).joined(separator: "/"))"
+                + "; Find in an emptied chunk: \(found ? "1 of 1" : "not found"), marked line \(marked)")
         let copyCheck = Verification.Check(name: "context-copy-of-every-line", pass: longCopy.pass, detail: longCopy.detail)
         // The Files view shares the lines: the same file, read whole, scrolled the same way.
         _ = await js("document.querySelectorAll('#files-lines .ln').forEach(r => { r.dataset.stale = ''; }); return true;")
