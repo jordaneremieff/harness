@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func finishLaunch() {
         if case .editor(let launch) = mode { startEditor(launch); return }
         if case .project(let launch) = mode { startProject(launch); return }
+        if case .library(let launch) = mode { startLibrary(launch); return }
         if case .pane(let target) = mode {
             startPane(target)
             return
@@ -147,6 +148,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace)
             host.project = launch.subject
             host.projectOrigin = launch.origin
+            host.onWorkspaceChange = { [weak self] window, workspace in self?.windows.adoptEditor(window, workspace: workspace) }
+            paneHost = host
+            if let liveConfiguration, let workspace { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
+            let window = host.start(origin: launch.origin, startupDeadline: startupDeadline)
+            if let workspace { windows.adoptEditor(window, workspace: workspace) } else { windows.adopt(window, model: model) }
+        }
+    }
+
+    /// `--library`: a pane on the Library of one store. The store is checked before the terminal
+    /// changes. With `--live` the conversation connects through a workspace, as a project pane does.
+    private func startLibrary(_ launch: LibraryLaunch) {
+        Task { @MainActor in
+            let store = launch.store
+            let checked = await Task.detached { () -> Result<String, any Error> in
+                Result { FileAccess.canonicalPath(try DirectoryStore(root: URL(fileURLWithPath: store)).root.path) }
+            }.value
+            let root: String
+            switch checked {
+            case .success(let canonical): root = canonical
+            case .failure(let error): await failLaunch("The Library of \(store) cannot be shown: \(error)")
+            }
+            guard let terminal = PaneTerminal() else {
+                await failLaunch("The Library pane needs terminal input and output.", status: 2)
+            }
+            var workspace: EditorWorkspace?
+            if liveConfiguration != nil {
+                let live = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: root)
+                live.launchOrigin = launch.origin
+                workspace = live
+            }
+            let model = ReaderModel(reference: .file(path: "library:" + root), platform: windows.platform, state: windows.state)
+            let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace)
+            host.library = root
             host.onWorkspaceChange = { [weak self] window, workspace in self?.windows.adoptEditor(window, workspace: workspace) }
             paneHost = host
             if let liveConfiguration, let workspace { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
@@ -230,7 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func saveEditor(_ sender: Any?) { windows.keyEditor?.save() }
     @objc func saveEditorAs(_ sender: Any?) { windows.keyEditor?.saveAs() }
 
-    @objc func showLibrary(_ sender: Any?) { paneHost?.newScratchpad(showLibrary: true) }
+    @objc func showLibrary(_ sender: Any?) { paneHost?.showLibrary() }
 
     /// Open… adds a local Markdown file to the pane's editor.
     @objc func openDocument(_ sender: Any?) { (paneHost?.workspace ?? windows.keyEditor)?.openFile() }
@@ -253,7 +287,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Task { await surface?.waitForPendingChanges(); await action(model) }
     }
 
-    private func pageCommand(_ name: String, args: [String: Any] = [:]) { windows.keySurface?.sendCommand(name, args: args) }
+    private func pageCommand(_ name: String, args: [String: Any] = [:]) {
+        guard windows.keySurface?.showingLibrary != true else { return }
+        windows.keySurface?.sendCommand(name, args: args)
+    }
     @objc func undoPage(_ sender: Any?) { editRoute().perform(.undo) }
     @objc func redoPage(_ sender: Any?) { editRoute().perform(.redo) }
     @objc func selectAllPage(_ sender: Any?) { editRoute().perform(.selectAll) }
@@ -281,6 +318,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func findPrevious(_ sender: Any?) { pageCommand("findPrevious") }
     @objc func toggleOutline(_ sender: Any?) { pageCommand("toggleOutline") }
     @objc func goBack(_ sender: Any?) {
+        // A document that the Library opened goes back to the Library when it has no earlier page.
+        if let surface = windows.keySurface, surface.canReturnToLibrary, surface.commandEnabled("back") != true {
+            Task { _ = await surface.returnToLibrary() }
+            return
+        }
         // A document that the project opened goes back to the project when it has no earlier page.
         if let container = windows.keyContainer, container.canGoBack, windows.keySurface?.commandEnabled("back") != true {
             container.back(); return
@@ -317,10 +359,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return !client.isClosed && !workspace.closing && windows.keySurface?.commandEnabled(action == #selector(askAboutSelection(_:)) ? "askSelection" : "askDocument") == true
         }
         if [#selector(newScratchpad(_:)), #selector(showDrafts(_:)), #selector(showLibrary(_:)), #selector(openFolder(_:))].contains(action) { return true }
+        if windows.keySurface?.showingLibrary == true {
+            // The Library takes the editing keys of its fields and no document command.
+            if let edit = PageEditRoute.Action(menuAction: action), let enabled = editRoute().enabled(edit) { return enabled }
+            return action == #selector(openDocument(_:)) && (paneHost?.workspace ?? windows.keyEditor) != nil
+        }
         if action == #selector(openDocument(_:)) { return (paneHost?.workspace ?? windows.keyEditor) != nil }
         if [#selector(saveEditor(_:)), #selector(saveEditorAs(_:))].contains(action) { return windows.keyEditor?.active != nil }
         if let edit = PageEditRoute.Action(menuAction: action), let enabled = editRoute().enabled(edit) { return enabled }
-        if action == #selector(goBack(_:)) { return windows.keySurface?.commandEnabled("back") == true || windows.keyContainer?.canGoBack == true }
+        if action == #selector(goBack(_:)) {
+            return windows.keySurface?.commandEnabled("back") == true || windows.keyContainer?.canGoBack == true || windows.keySurface?.canReturnToLibrary == true
+        }
         if action == #selector(goForward(_:)) { return windows.keySurface?.commandEnabled("forward") == true }
         guard let model = windows.keyModel else { return false }
         switch action {
@@ -510,15 +559,17 @@ struct PageEditRoute {
     let surface: ReaderSurface?
 
     private var project: ProjectSurface? { container.flatMap { $0.showingProject ? $0.project : nil } }
+    private var library: LibrarySurface? { surface.flatMap { $0.showingLibrary ? $0.library : nil } }
 
     func perform(_ action: Action) {
-        if let project { project.edit(action.standard) } else { surface?.sendCommand(action.command) }
+        if let project { project.edit(action.standard) } else if let library { library.edit(action.standard) } else { surface?.sendCommand(action.command) }
     }
 
     /// Whether the menu item is enabled; nil leaves Select All without a document surface to the
     /// reader window rules.
     func enabled(_ action: Action) -> Bool? {
         if let project { return project.canEdit(action.standard) }
+        if let library { return library.canEdit(action.standard) }
         switch action {
         case .undo, .redo: return surface?.commandEnabled(action.command) == true
         case .selectAll: return surface.map { $0.model.snapshot != nil }

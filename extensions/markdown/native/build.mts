@@ -28,6 +28,8 @@ export const BUILD_CONTRACT = 1;
 export const PANE_OPEN_REQUEST = 1;
 /** Version of the `--project` launch and its page; the extension offers project subjects only when build.json records it. */
 export const PROJECT_OPEN = 1;
+/** Version of the `--library` launch: the Library place of one store, with standing. */
+export const LIBRARY_OPEN = 1;
 export const BUNDLE_ID = "local.harness.markdown-reader";
 export const APP_NAME = "Markdown Reader.app";
 
@@ -682,6 +684,7 @@ async function install(
 			paneOpenRequest: PANE_OPEN_REQUEST,
 			editorOpen: EDITOR_OPEN,
 			projectOpen: PROJECT_OPEN,
+			library: LIBRARY_OPEN,
 			paneProtocol: PANE_PROTOCOL,
 			sourceDigest: digest,
 			...(source ? { source } : {}),

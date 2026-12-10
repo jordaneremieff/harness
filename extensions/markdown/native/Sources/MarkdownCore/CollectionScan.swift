@@ -32,6 +32,8 @@ public final class CollectionScan: @unchecked Sendable {
                 return DocumentListing(documents: [], truncated: false, unreadable: 0, absent: absent)
             }
             var documents: [DocumentRecord] = []
+            var standings: [String: StandingRecord] = [:]
+            let collectionPath = FileAccess.canonicalPath(store.root.path) + "/" + collection.directory + "/"
             var issues: [ListingIssue] = []
             var unreadable = 0
             var scanned = 0
@@ -54,6 +56,7 @@ public final class CollectionScan: @unchecked Sendable {
                     let record = try store.document(name)
                     guard record.kind.collection == collection else { throw StoreError.unreadable("record belongs to another collection") }
                     documents.append(record)
+                    standings[name] = DirectoryStore.readStanding(in: URL(fileURLWithPath: collectionPath + name, isDirectory: true))
                 } catch {
                     unreadable += 1
                     if issues.count < 8 { issues.append(ListingIssue(document: name, reason: String(describing: error))) }
@@ -71,7 +74,7 @@ public final class CollectionScan: @unchecked Sendable {
             }
             documents.sort { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }
             return DocumentListing(documents: documents, truncated: !ended, unreadable: unreadable,
-                                   absent: absent, scanned: scanned, issues: issues, failure: failure)
+                                   absent: absent, scanned: scanned, issues: issues, failure: failure, standings: standings)
         }
     }
 }

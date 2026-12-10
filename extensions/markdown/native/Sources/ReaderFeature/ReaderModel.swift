@@ -70,17 +70,10 @@ public final class ReaderModel {
     @ObservationIgnored private var draftReviewSequence = 0
     @ObservationIgnored private var referenceTokens: [String: DocumentReference] = [:]
     @ObservationIgnored private var referenceKeys: [DocumentReference: String] = [:]
-    @ObservationIgnored private var libraryModel: LibraryModel?
-    @ObservationIgnored private var libraryCursor: String?
-    @ObservationIgnored private var librarySeen: Set<String> = []
-    @ObservationIgnored private var libraryIdentity: LibraryQueryIdentity?
-    @ObservationIgnored private var librarySequence = 0
-    private struct LibraryQueryIdentity: Equatable {
-        var collection: String
-        var match: String
-        var query: String
-        var root: String?
-    }
+    /// The standing of the shown stored document as last sent to the page.
+    @ObservationIgnored public private(set) var standing: Standing?
+    /// Called when the watcher finds that the shown stored document's standing changed.
+    @ObservationIgnored public var onStanding: ((_ document: String, _ standing: Standing) -> Void)?
     public private(set) var snapshot: DocumentSnapshot?
     public private(set) var rendered: RenderedDocument?
     public private(set) var isDraft = false
@@ -539,6 +532,12 @@ public final class ReaderModel {
             "capturedSource": captured,
         ]
         if !isDraft { meta["location"] = Self.location(snapshot) }
+        meta["standing"] = NSNull()
+        if !isDraft, let id = snapshot.document?.id, case .stored(let root, _, _) = snapshot.reference {
+            let value = Self.standing(root: root, document: id)
+            standing = value
+            meta["standing"] = value.rawValue
+        } else { standing = nil }
         meta = mergedMetadata(meta, override: metadata)
         if let backLabel { meta["back"] = ["label": backLabel] } else { meta.removeValue(forKey: "back") }
         let headings: [[String: Any]] = rendered.outline.map { heading in
@@ -641,7 +640,7 @@ public final class ReaderModel {
         case .query:
             if page.onMessage != nil {
                 if ["reviewComments", "reviewDraft"].contains(message.fields["kind"] as? String) { return nil }
-                if message.fields["kind"] as? String == "library", message.fields["collection"] as? String == "drafts" { return nil }
+                if ["library", "librarySearch", "libraryPreview"].contains(message.fields["kind"] as? String) { return nil }
                 if message.fields["kind"] as? String == "review", message.fields["against"] as? String == "base" { return nil }
             }
             return try await query(message.fields)
@@ -746,8 +745,6 @@ public final class ReaderModel {
             var rows = facts.rows.map { ["label": $0.label, "value": $0.value] }
             if let problem = inspection.problem { rows.append(["label": "Problem", "value": problem]) }
             return ["address": inspection.address, "facts": rows, "width": inspection.naturalSize?.width ?? 0, "height": inspection.naturalSize?.height ?? 0]
-        case "library":
-            return try await queryLibrary(fields)
         case "reviewDraft":
             // Only a reader surface keeps review batches; a page without one has none to offer.
             return ["available": false, "version": 0]
@@ -783,80 +780,6 @@ public final class ReaderModel {
                                      "partial": summary.partial, "line": summary.line]
         if summary.target == nil { fields["targetLabel"] = "Uncommitted draft" }
         return ["summary": fields, "html": html]
-    }
-
-    /// Supplies bounded library data to the page without exposing store paths as identities.
-    func queryLibrary(_ fields: [String: Any]) async throws -> [String: Any] {
-        let collection = fields["collection"] as? String ?? "recent"
-        let match = fields["match"] as? String ?? "title"
-        let query = fields["query"] as? String ?? ""
-        guard ["recent", "published"].contains(collection), ["title", "source"].contains(match) else {
-            throw ReaderBridgeError.invalid("library query")
-        }
-        if fields["cursor"] == nil {
-            librarySequence += 1
-            libraryCursor = nil
-        }
-        let sequence = librarySequence
-        state.reload()
-        let identity = LibraryQueryIdentity(collection: collection, match: match, query: query,
-                                            root: state.selectedStoreRoot ?? state.knownRoots.first)
-        let library: LibraryModel
-        let sectionIDs: (LibraryModel) -> Set<String> = { model in
-            Set(model.sections.filter { collection == "recent" ? $0.id == "recent" : $0.id != "recent" }.map(\.id))
-        }
-        if let cursor = fields["cursor"] as? String {
-            guard cursor == libraryCursor, identity == libraryIdentity, let existing = libraryModel, !existing.loading else {
-                throw ReaderBridgeError.invalid("cursor")
-            }
-            library = existing
-            let selected = sectionIDs(library)
-            let unseen = library.sections.filter { selected.contains($0.id) }.flatMap { library.visibleRows($0) }
-                .filter { !librarySeen.contains($0.id) }
-            if unseen.count < 100 {
-                if !library.hasMoreSources(in: selected), let more = library.sections.first(where: { selected.contains($0.id) && $0.hasMore }) {
-                    await library.loadMore(more.id)
-                }
-                if match == "source" { await library.searchNextSources(in: sectionIDs(library)) }
-            }
-        } else {
-            library = LibraryModel(state: state, extraRoots: [], collections: collection == "published" ? [.published] : [])
-            library.kind = collection == "published" ? "published" : "all"
-            library.filter = match == "title" ? query : ""
-            library.sourceQuery = match == "source" ? query : ""
-            await library.reload()
-            if match == "source" { await library.searchNextSources(in: sectionIDs(library)) }
-            guard sequence == librarySequence else { throw CancellationError() }
-            libraryModel = library
-            libraryCursor = UUID().uuidString
-            libraryIdentity = LibraryQueryIdentity(collection: collection, match: match, query: query, root: library.selectedRoot)
-            librarySeen = []
-        }
-        guard sequence == librarySequence else { throw CancellationError() }
-        let selected = sectionIDs(library)
-        let sections = library.sections.filter { selected.contains($0.id) }
-        let rows = sections.flatMap { library.visibleRows($0) }.filter { !librarySeen.contains($0.id) }
-        let shown = Array(rows.prefix(100))
-        librarySeen.formUnion(shown.map(\.id))
-        let payload: [[String: Any]] = shown.map { row in
-            let subtitle: String
-            if case .file = row.reference { subtitle = "Local file" } else { subtitle = row.detail }
-            var fields: [String: Any] = ["ref": issueReference(row.reference), "kind": row.record?.kind.rawValue ?? "localFile",
-                                         "title": row.title, "subtitle": subtitle, "age": ""]
-            if let excerpt = library.sourceExcerpt(for: row) { fields["excerpt"] = excerpt }
-            return fields
-        }
-        let limited = rows.count > shown.count || sections.contains(where: \.hasMore) || library.hasMoreSources(in: selected)
-        let label = library.selectedRoot.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "No store selected"
-        var result: [String: Any] = ["rows": payload, "limited": limited, "store": ["label": label]]
-        if match == "source" {
-            let coverage = library.sourceCoverage(in: selected)
-            var fields: [String: Any] = ["searched": coverage.searched, "total": coverage.total.map { $0 as Any } ?? NSNull(), "stopped": coverage.stopped]
-            if let reason = coverage.reason { fields["reason"] = reason }
-            result["coverage"] = fields
-        }
-        if limited { result["cursor"] = libraryCursor }
-        return result
     }
 
     // MARK: - Opening and updates
@@ -1135,8 +1058,27 @@ public final class ReaderModel {
         updates.start(reference) { [weak self] in await self?.checkForUpdate() }
     }
 
+    /// The standing of a stored document as its directory holds it now; a missing document is in
+    /// the Inbox until its directory says otherwise.
+    public nonisolated static func standing(root: String, document: String) -> Standing {
+        (try? DirectoryStore(root: URL(fileURLWithPath: root)).standing(document).standing) ?? .inbox
+    }
+
+    /// Tells the page a new standing of the shown stored document, when it differs from the one it has.
+    public func refreshStanding() async {
+        guard !closed, !isDraft, let shown = standing, let snapshot, let id = snapshot.document?.id,
+              case .stored(let root, _, _) = snapshot.reference, page.isReady else { return }
+        let current = await Task.detached { Self.standing(root: root, document: id) }.value
+        guard current != shown, !closed, self.snapshot?.document?.id == id else { return }
+        standing = current
+        _ = try? await sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "standing",
+                                     "documentKey": issueReference(snapshot.reference), "standing": current.rawValue])
+        onStanding?(id, current)
+    }
+
     /// Notes a newer revision or a changed file without touching the page.
     public func checkForUpdate() async {
+        await refreshStanding()
         guard let snapshot, !closed, !isDraft else { return }
         let token = generation
         let marker = await updates.readMarker(reference)

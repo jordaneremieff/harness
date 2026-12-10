@@ -162,7 +162,7 @@ import Testing
                     const accepted = await receive(m);
                     if (m.type === 'document') {
                         window.reviewBeforeReceipt = await window.webkit.messageHandlers.reader.postMessage({
-                            v: 4, type: 'query', id: 'review', kind: 'reviewComments', documentKey: m.meta.documentKey
+                            v: 5, type: 'query', id: 'review', kind: 'reviewComments', documentKey: m.meta.documentKey
                         });
                     }
                     return accepted;
@@ -295,7 +295,7 @@ import Testing
                 const field = document.querySelector('#askcard textarea');
                 const doc = window.presentedDocument;
                 field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-                const accepted = await window.reader.receive({ v: 4, type: 'documentMetadata', presentation: doc.presentation,
+                const accepted = await window.reader.receive({ v: 5, type: 'documentMetadata', presentation: doc.presentation,
                     previousDocumentKey: doc.meta.documentKey, meta: { ...doc.meta, documentKey: nextKey } });
                 let errors = 0;
                 const onError = () => { errors++; };
@@ -457,11 +457,12 @@ import Testing
             let retained = DraftRecord(title: "Retained document", source: "Exact 日本語\r\nretained source.\n")
             try await workspace.drafts.save(retained)
 
-            let listing = try await request("query", fields: ["kind": "library", "collection": "drafts", "query": "Retained"], to: model)
+            let listing = try await request("query", fields: ["kind": "library", "scope": "drafts", "sort": "updated"], to: model)
             #expect(listing["ok"] as? Bool == true)
             let rows = try #require(listing["rows"] as? [[String: Any]])
-            #expect(rows.count == 1)
-            let row = try #require(rows.first)
+            #expect(rows.map { $0["subtitle"] as? String } == ["Open draft", "Retained draft"])
+            #expect((listing["counts"] as? [String: Int]) == ["inbox": 0, "kept": 0, "trash": 0, "drafts": 2])
+            let row = try #require(rows.last)
             #expect(Set(row.keys) == ["ref", "kind", "title", "subtitle", "age"])
             #expect(row["title"] as? String == retained.title)
             #expect(row["kind"] as? String == "draft")

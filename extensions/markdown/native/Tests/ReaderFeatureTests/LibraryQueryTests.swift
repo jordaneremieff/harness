@@ -117,7 +117,7 @@ struct LibraryQueries {
         try store.publish(2, "# Report\n\nNew text.\n")
         let model = reader(ReadingStateStore(directory: nil))
         try await model.showSnapshot(DocumentLoader.load(store.reference))
-        let reply = try await model.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:4,type:'query',id:'stored-review',kind:'review',against:1});") as? [String: Any]
+        let reply = try await model.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:5,type:'query',id:'stored-review',kind:'review',against:1});") as? [String: Any]
         #expect(reply?["ok"] as? Bool == true)
         let summary = try #require(reply?["summary"] as? [String: Any])
         #expect(Set(summary.keys) == Set(["base", "target", "changedRegions", "addedLines", "removedLines", "assetChanges", "partial", "line"]))
@@ -135,70 +135,22 @@ struct LibraryQueries {
         await model.close()
     }
 
-    @Test func sourceMatchesUseExcerptsAndOpaqueReferencesInsteadOfTitles() async throws {
+    /// The preview renders the latest revision as Read does and names its standing and source path.
+    @Test func previewRendersTheLatestRevisionWithItsStanding() async throws {
         let store = try LibraryQueryStore()
         defer { try? FileManager.default.removeItem(at: store.root) }
-        let id = try store.add(1, source: "The hidden NEEDLE appears only in source.")
-        let model = reader(state(store))
-        let title = try await model.queryLibrary(["collection": "published", "query": "needle"])
-        #expect((title["rows"] as? [[String: Any]])?.isEmpty == true)
-        let result = try await model.queryLibrary(["collection": "published", "query": "needle", "match": "source"])
-        let rows = try #require(result["rows"] as? [[String: Any]])
-        #expect(rows.count == 1)
-        #expect(rows.first?["excerpt"] as? String == "The hidden NEEDLE appears only in source.")
-        let token = try #require(rows.first?["ref"] as? String)
-        #expect(model.resolveReference(token) == store.reference(id))
-        #expect(!token.contains(store.root.path))
-        #expect((result["store"] as? [String: String])?["label"] == store.root.lastPathComponent)
-        let coverage = try #require(result["coverage"] as? [String: Any])
-        #expect(coverage["searched"] as? Int == 1)
-        #expect(coverage["total"] as? Int == 1)
-        #expect(coverage["stopped"] as? Bool == false)
-        await model.close()
-    }
-
-    @Test func sourceBatchesContinueAndRejectAChangedCursorQuery() async throws {
-        let store = try LibraryQueryStore()
-        defer { try? FileManager.default.removeItem(at: store.root) }
-        for index in 1...21 { _ = try store.add(index, source: "needle") }
-        let model = reader(state(store))
-        let first = try await model.queryLibrary(["collection": "published", "match": "source", "query": "needle"])
-        let firstRows = try #require(first["rows"] as? [[String: Any]])
-        #expect(firstRows.count == 20)
-        #expect((first["coverage"] as? [String: Any])?["stopped"] as? Bool == true)
-        let cursor = try #require(first["cursor"] as? String)
-        do {
-            _ = try await model.queryLibrary(["collection": "published", "match": "source", "query": "other", "cursor": cursor])
-            Issue.record("A cursor accepted a different source query")
-        } catch { #expect(error is ReaderBridgeError) }
-        let second = try await model.queryLibrary(["collection": "published", "match": "source", "query": "needle", "cursor": cursor])
-        let secondRows = try #require(second["rows"] as? [[String: Any]])
-        let tokens = firstRows.compactMap { $0["ref"] as? String } + secondRows.compactMap { $0["ref"] as? String }
-        #expect(Set(tokens).count == 21)
-        #expect(secondRows.count == 1)
-        #expect(second["limited"] as? Bool == false)
-        #expect((second["coverage"] as? [String: Any])?["searched"] as? Int == 21)
-        await model.close()
-    }
-
-    @Test func failedSourcesKeepCoverageUnknownAndRecentFilesUseCurrentSource() async throws {
-        let store = try LibraryQueryStore()
-        defer { try? FileManager.default.removeItem(at: store.root) }
-        let id = try store.add(1, source: "needle")
-        try Data("changed".utf8).write(to: store.root.appendingPathComponent("documents/\(id)/revisions/1/source.md"))
-        let state = state(store)
-        let model = reader(state)
-        let failed = try await model.queryLibrary(["collection": "published", "match": "source", "query": "needle"])
-        let coverage = try #require(failed["coverage"] as? [String: Any])
-        #expect(coverage["searched"] as? Int == 1)
-        #expect(coverage["total"] is NSNull)
-        #expect(coverage["stopped"] as? Bool == true)
-        #expect(coverage["reason"] as? String != nil)
-        let file = store.root.appendingPathComponent("recent.md")
-        try Data("Current needle text".utf8).write(to: file)
-        state.noteOpened(.file(path: FileAccess.canonicalPath(file.path)), title: "Recent")
-        let recent = try await model.queryLibrary(["collection": "recent", "match": "source", "query": "needle"])
-        #expect((recent["rows"] as? [[String: Any]])?.first?["excerpt"] as? String == "Current needle text")
-        await model.close()
+        let id = try store.add(1, source: "# Preview\n\nA paragraph.\n", title: "Preview")
+        try Data(#"{"version":1,"standing":"kept","at":"2026-12-10T00:00:00.000Z"}"#.utf8)
+            .write(to: store.root.appendingPathComponent("documents/\(id)/standing.json"))
+        _ = NSApplication.shared
+        let library = LibraryPage(webRoot: ReaderHostFixture.root)
+        let preview = try await library.preview(root: FileAccess.canonicalPath(store.root.path), storeId: store.storeId, document: id)
+        let document = try #require(preview["document"] as? [String: Any])
+        #expect(document["id"] as? String == id && document["kind"] as? String == "published" && document["revision"] as? Int == 1)
+        #expect(document["standing"] as? String == "kept")
+        #expect((document["path"] as? String)?.hasSuffix("documents/\(id)/revisions/1/source.md") == true)
+        let blocks = try #require(preview["blocks"] as? [[String: Any]])
+        #expect(blocks.count == 2 && (blocks.first?["html"] as? String)?.contains("Preview") == true)
+        #expect((preview["headings"] as? [[String: Any]])?.first?["text"] as? String == "Preview")
     }
 }

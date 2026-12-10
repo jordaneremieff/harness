@@ -133,9 +133,6 @@ struct Verification {
                     Check(name: $0, pass: false, detail: "Skipped: the bundled reader page did not load. \(loaded.detail)", skipped: true)
                 }
             }
-            await run("library-unavailable-is-not-empty") { await context.honestLibrary() }
-            await run("library-continuation-and-shared-recents") { await context.libraryContinuation() }
-            await run("explicit-store-selection") { await context.storeSelection() }
         } catch {
             checks.append(Check(name: "setup", pass: false, detail: String(describing: error)))
         }
@@ -2584,90 +2581,6 @@ struct Context {
             return .init(name: "selected-revision-exports", pass: exact && portable && rendered && unchanged,
                          detail: "selected archival bytes exact: \(exact); derived sharing image displayed without original records: \(portable); current page PDF produced: \(rendered); original source unchanged: \(unchanged)")
         } catch { return .init(name: "selected-revision-exports", pass: false, detail: String(describing: error)) }
-    }
-
-    func storeSelection() async -> Verification.Check {
-        do {
-            let seed = try VerifyStore(root: workspace.appendingPathComponent("selection-seed"))
-            let chosen = try VerifyStore(root: workspace.appendingPathComponent("selection-chosen"))
-            let chosenRoot = FileAccess.canonicalPath(chosen.root.path)
-            let id = VerifyStore.newId()
-            try seed.write(VerifyStore.newId(), revision: 1, source: "# Seed")
-            try chosen.write(id, revision: 1, source: "# Chosen")
-            let directory = workspace.appendingPathComponent("selection-state")
-            let state = ReadingStateStore(directory: directory)
-            let model = LibraryModel(state: state, extraRoots: [seed.root.path])
-            let scan = Task { await model.reload() }
-            await Task.yield()
-            await model.selectStore(chosen.root.path)
-            await scan.value
-            let selected = state.selectedStoreRoot == chosenRoot && model.sections.contains { $0.rows.contains { $0.record?.id == id } }
-            let separate = model.sections.filter { $0.id != "recent" }.allSatisfy { $0.id.hasPrefix(chosenRoot + "|") } && state.recents.isEmpty
-            _ = await state.flush(timeout: 2)
-            let reopened = LibraryModel(state: ReadingStateStore(directory: directory), extraRoots: [seed.root.path])
-            await reopened.reload()
-            let remembered = reopened.selectedRoot == chosenRoot && reopened.availableRoots.contains(chosenRoot)
-            await reopened.selectStore(workspace.appendingPathComponent("not-a-store").path)
-            let refused = reopened.selectionFailure != nil && reopened.selectedRoot == chosenRoot
-            return .init(name: "explicit-store-selection", pass: selected && separate && remembered && refused,
-                         detail: "selected folder shown: \(selected); no merged collections or fake recent: \(separate); choice survives another reader: \(remembered); invalid folder leaves prior choice: \(refused)")
-        } catch { return .init(name: "explicit-store-selection", pass: false, detail: String(describing: error)) }
-    }
-
-    func libraryContinuation() async -> Verification.Check {
-        do {
-            let fixture = try VerifyStore(root: workspace.appendingPathComponent("continuing-library"))
-            let target = VerifyStore.newId()
-            try fixture.write(target, revision: 1, source: "# Content-only-token")
-            for _ in 0..<104 { try fixture.write(VerifyStore.newId(), revision: 1, source: "# Another document") }
-            let stateDirectory = workspace.appendingPathComponent("library-reading-state")
-            let state = ReadingStateStore(directory: stateDirectory)
-            let model = LibraryModel(state: state, extraRoots: [fixture.root.path])
-            await model.reload()
-            let first = model.sections.first { $0.id.hasSuffix("|published") }
-            let bounded = first?.rows.count == 100 && first?.hasMore == true
-            if let id = first?.id { await model.loadMore(id) }
-            let complete = model.sections.first { $0.id.hasSuffix("|published") }
-            let reached = complete?.rows.count == 105 && complete?.hasMore == false
-            model.filter = target
-            model.sourceQuery = "content-only-token"
-            await model.searchNextSources()
-            let contentFound = model.sections.contains { section in model.visibleRows(section).contains { $0.record?.id == target } }
-            let other = ReadingStateStore(directory: stateDirectory)
-            other.noteOpened(fixture.reference(target), title: "Read elsewhere")
-            let save = await other.flush(timeout: 2)
-            await model.reload()
-            let shared = save == .saved && model.sections.first?.rows.contains(where: { $0.title == "Read elsewhere" }) == true
-            return .init(name: "library-continuation-and-shared-recents", pass: bounded && reached && contentFound && shared,
-                         detail: "bounded first page: \(bounded); next page reached remaining documents: \(reached); separate content search: \(contentFound); another reader's saved recent refreshed: \(shared)")
-        } catch {
-            return .init(name: "library-continuation-and-shared-recents", pass: false, detail: String(describing: error))
-        }
-    }
-
-    func honestLibrary() async -> Verification.Check {
-        do {
-            let fixture = try VerifyStore(root: workspace.appendingPathComponent("library-store"))
-            let good = VerifyStore.newId()
-            let bad = VerifyStore.newId()
-            try fixture.write(good, revision: 1, source: "# Usable row")
-            try fixture.write(bad, revision: 1, source: "# Broken row")
-            let documents = fixture.root.appendingPathComponent("documents")
-            try Data("{}".utf8).write(to: documents.appendingPathComponent("\(bad)/document.json"))
-            let model = LibraryModel(state: ReadingStateStore(directory: nil), extraRoots: [fixture.root.path])
-            await model.reload()
-            let partial = model.sections.first { $0.id.hasSuffix("|published") }
-            let kept = partial?.rows.count == 1 && partial?.note?.contains("omitted") == true
-            try FileManager.default.moveItem(at: documents, to: fixture.root.appendingPathComponent("held-documents"))
-            try Data().write(to: documents)
-            await model.reload()
-            let failed = model.sections.first { $0.id.hasSuffix("|published") }
-            let honest = failed?.note?.contains("unavailable") == true && failed?.note?.contains("No published documents") == false
-            return .init(name: "library-unavailable-is-not-empty", pass: kept && honest,
-                         detail: "usable row kept with omission: \(kept); unavailable collection shown without false empty state: \(honest)")
-        } catch {
-            return .init(name: "library-unavailable-is-not-empty", pass: false, detail: String(describing: error))
-        }
     }
 
     func imageInspectionDeadline(keep: inout [NSWindow]) async -> Verification.Check {

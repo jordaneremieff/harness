@@ -79,6 +79,8 @@ public struct DocumentListing: Sendable {
     public var issues: [ListingIssue] = []
     /// A directory read failure after usable rows; the result is not complete.
     public var failure: String? = nil
+    /// The standing of each listed document, by ID.
+    public var standings: [String: StandingRecord] = [:]
 }
 
 public protocol DocumentStore: Sendable {
@@ -132,6 +134,11 @@ public struct DirectoryStore: DocumentStore {
     }
 
     private func documentDirectory(_ id: String) throws -> URL {
+        try locate(id).0
+    }
+
+    /// The canonical directory of a document, in either collection.
+    public func documentLocation(_ id: String) throws -> URL {
         try locate(id).0
     }
 

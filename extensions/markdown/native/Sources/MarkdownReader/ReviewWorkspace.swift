@@ -5,7 +5,7 @@ import ReaderFeature
 extension EditorWorkspace {
     /// A published editor and its reading view share comments across revisions. A private copy does not inherit them.
     var reviewScope: ReviewScope? {
-        guard !closing, !libraryVisible, publishedLibrary == nil,
+        guard !closing,
               let conversation = collaboration?.conversation else { return nil }
         let key: String
         if let reading {

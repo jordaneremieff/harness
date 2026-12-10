@@ -43,6 +43,8 @@ final class PaneHost {
     /// The project that a `--project` pane shows; set before `start`.
     var project: ProjectSubject?
     var projectOrigin: LaunchOrigin?
+    /// The store whose Library a `--library` pane shows; set before `start`.
+    var library: String?
     private var container: ProjectContainer? { surface?.projectContainer }
     private var ending = false
     private var initialConnectionDeadline: Task<Void, Never>?
@@ -84,6 +86,10 @@ final class PaneHost {
         if let project {
             let container = container
             Task { await container?.showProject(project) }
+        } else if let library {
+            surface?.libraryStore = library
+            let surface = surface
+            Task { await surface?.showLibrary() }
         } else if workspace == nil || workspace?.reading === model {
             Task { await model.open(revision: revision, digest: digest, origin: origin) }
         }
@@ -98,6 +104,7 @@ final class PaneHost {
         next.frame = content.bounds
         next.autoresizingMask = [.width, .height]
         next.onReturnFocus = { [weak self] in self?.releaseFocus() }
+        next.onLibraryChange = { [weak self] in self?.observePhase(); self?.draw() }
         next.onWorkspace = { [weak self] workspace in
             guard let self else { return }
             self.workspace = workspace
@@ -122,12 +129,21 @@ final class PaneHost {
         workspace.onRelease = { [weak self] in self?.releaseFocus() }
     }
 
-    func newScratchpad(showDrafts: Bool = false, showLibrary: Bool = false) {
+    func newScratchpad(showDrafts: Bool = false) {
         guard let workspace = workspace ?? surface?.ensureWorkspace() else { return }
-        if showLibrary || showDrafts {
-            surface?.sendCommand("showLibrary", args: ["collection": showDrafts ? "drafts" : "published"])
-        } else { workspace.newScratchpad() }
+        if showDrafts {
+            showLibrary(LibraryPlace(scope: "drafts"))
+            return
+        }
+        surface?.hideLibrary()
+        workspace.newScratchpad()
         observePhase(); draw()
+    }
+
+    /// Shows the pane's Library: Shift-Command-L, the title menu and a `--library` launch.
+    func showLibrary(_ place: LibraryPlace = LibraryPlace()) {
+        let surface = surface
+        Task { await surface?.showLibrary(place) }
     }
 
     private func releaseFocus() { overlay.releaseFocus() }
@@ -174,6 +190,7 @@ final class PaneHost {
         }
         guard let workspace = workspace ?? surface?.ensureWorkspace() else { return }
         container?.showDocument(fromProject: true)
+        surface?.hideLibrary()
         opening = true; message = "Opening \(document)…"
         Task { @MainActor in
             let result = await workspace.readStored(document, followsLatest: true)
@@ -188,13 +205,13 @@ final class PaneHost {
     }
 
     private var displayedDraft: WorkingDocument? {
-        guard let workspace, workspace.reading == nil, !workspace.libraryVisible, workspace.publishedLibrary == nil else { return nil }
+        guard let workspace, workspace.reading == nil, surface?.showingLibrary != true else { return nil }
         return workspace.active
     }
 
     private var displayedReader: ReaderModel? {
         guard let workspace else { return model }
-        guard !workspace.libraryVisible, workspace.publishedLibrary == nil else { return nil }
+        guard surface?.showingLibrary != true else { return nil }
         return workspace.reading ?? displayedDraft?.preview
     }
 
@@ -246,6 +263,9 @@ final class PaneHost {
         var title = displayedDraft?.session.record.displayTitle ?? shown?.displayTitle ?? (workspace != nil ? "Markdown Workspace" : "Opening the document")
         if let container, container.showingProject, let root = container.project.subject?.root ?? project?.root {
             title = "Project " + (root as NSString).lastPathComponent
+        }
+        if surface?.showingLibrary == true || (library != nil && shown?.snapshot == nil && displayedDraft == nil) {
+            title = "Library " + ((surface?.libraryStore ?? library ?? "") as NSString).lastPathComponent
         }
         var status: String
         switch anchor.status {

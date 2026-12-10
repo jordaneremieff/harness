@@ -37,10 +37,19 @@ final class ReaderSurface: NSView {
     private(set) var pageState: [String: Any] = [:]
     private var pageReady = false
     private let draftDirectory: URL
-    private enum DraftReference { case session(UUID), recovery(UUID, UUID) }
-    private var draftReferences: [String: DraftReference] = [:]
+    enum DraftReference { case session(UUID), recovery(UUID, UUID) }
+    private(set) var draftReferences: [String: DraftReference] = [:]
     private var draftReferenceKeys: [String: String] = [:]
-    private var draftCursor: (token: String, query: String, offset: Int)?
+    /// The Library place over this surface, once shown, and the place a document opened from it
+    /// returns to.
+    var library: LibrarySurface?
+    var libraryReturn: LibraryPlace?
+    /// The store that this surface's Library lists, fixed when the Library first shows.
+    var libraryStore: String?
+    /// Runs when the Library shows or hides, or opens a document.
+    var onLibraryChange: (() -> Void)?
+    /// The listing that the Library and the Open palette read, kept for its folder cache.
+    let catalog = LibraryCatalog()
 
     /// The page's paper behind the web view, in the reader's current theme.
     static var paperColour: NSColor { ReaderTheme.paper }
@@ -139,6 +148,7 @@ final class ReaderSurface: NSView {
 
     private func connect(_ workspace: EditorWorkspace) {
         model.live = workspace.collaboration != nil
+        workspace.onEmpty = { [weak self] in Task { await self?.showLibrary() } }
         if workspace.webHostModel !== model {
             let previousKey = workspace.logicalDocumentKey
             workspace.webHostModel = model
@@ -368,7 +378,7 @@ final class ReaderSurface: NSView {
                 }
                 return try await workspace.reviewPage(message)
             }
-            if message["kind"] as? String == "library", message["collection"] as? String == "drafts" { return try await draftLibrary(message) }
+            if let reply = try await libraryQuery(message) { return reply }
             guard message["kind"] as? String == "review", message["against"] as? String == "base",
                   let workspace, pageMatchesWorkspace, let document = workspace.active else { throw BridgeFailure.invalid }
             let source = document.text.source, generation = document.text.generation
@@ -447,13 +457,22 @@ final class ReaderSurface: NSView {
         }
     }
 
-    private func command(_ name: String, args: [String: Any]) async throws -> [String: Any] {
+    func command(_ name: String, args: [String: Any]) async throws -> [String: Any] {
         switch name {
         case "back":
-            // The bar's Back control of a document that a project opened.
+            // The bar's Back control of a document that a project or the Library opened.
+            if await returnToLibrary() { break }
             guard projectBack?() == true else { throw BridgeFailure.invalid }
         case "returnFocus":
             if projectBack?() == true { break }
+        case "showLibrary":
+            await showLibrary()
+        case "openDocument":
+            guard let document = args["document"] as? String else { throw BridgeFailure.invalid }
+            try await openFromLibrary(document, from: args["from"] as? [String: Any])
+        case "setStanding":
+            guard let documents = args["documents"] as? [String], let action = args["action"] as? String else { throw BridgeFailure.invalid }
+            return await setStanding(documents, action: action)
             if let onReturnFocus { onReturnFocus() } else { await model.returnToTerminal() }
         case "openLink":
             guard let href = args["href"] as? String, let url = URL(string: href), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw BridgeFailure.invalid }
@@ -545,63 +564,40 @@ final class ReaderSurface: NSView {
         return ["changed": true, "store": ["label": canonical.lastPathComponent]]
     }
 
-    private func draftLibrary(_ fields: [String: Any]) async throws -> [String: Any] {
+    /// The Drafts scope of the Library and the Open palette: open drafts first, then retained
+    /// recovery drafts, each with a reference token that `open` accepts. With `text`, only drafts
+    /// whose source contains it, each with its first matching line.
+    func draftRows(text: String? = nil) async throws -> (rows: [[String: Any]], searched: Int, candidates: Int) {
         let workspace = ensureWorkspace()
-        let query = fields["query"] as? String ?? ""
-        let sourceMatch = fields["match"] as? String == "source"
-        let cursorQuery = (sourceMatch ? "source:" : "title:") + query
-        let offset: Int
-        if let token = fields["cursor"] as? String {
-            guard let cursor = draftCursor, cursor.token == token, cursor.query == cursorQuery else { throw BridgeFailure.invalid }
-            offset = cursor.offset
-        } else { offset = 0; draftCursor = nil }
-        let listing = try await workspace.drafts.list(offset: offset)
-        var rows: [[String: Any]] = []
-        var visible = Set<String>()
-        var searched = 0, sourceBytes = 0
-        var searchStopped = false
-        func row(_ record: DraftRecord, key: String, reference: DraftReference, subtitle: String) {
+        let listing = try await workspace.drafts.list(offset: 0, limit: Self.draftLimit)
+        var rows: [[String: Any]] = [], visible = Set<String>(), searched = 0, candidates = 0
+        func row(_ record: DraftRecord, reference: DraftReference, subtitle: String) {
+            let key = record.id.uuidString + ":" + record.branch.uuidString
             guard visible.insert(key).inserted else { return }
-            if sourceMatch, !query.isEmpty {
-                let bytes = record.source.utf8.count
-                guard searched < 20, bytes <= Limits.sourceBytes, sourceBytes + bytes <= 8 * 1024 * 1024 else { searchStopped = true; return }
-                sourceBytes += bytes
+            candidates += 1
+            var excerpt: [String: Any]?
+            if let text {
+                guard record.source.utf8.count <= Limits.sourceBytes else { return }
+                searched += 1
+                guard let match = LibraryCatalog.match(in: record.source, text: text) else { return }
+                excerpt = ["line": match.line, "text": match.text]
             }
-            searched += 1
-            let excerpt = sourceMatch ? SourceContentSearch.excerpt(in: record.source, query: query) : nil
-            guard query.isEmpty || (sourceMatch ? excerpt != nil : record.displayTitle.localizedStandardContains(query)) else { return }
             let token = draftReferenceKeys[key] ?? UUID().uuidString
             draftReferenceKeys[key] = token; draftReferences[token] = reference
             var item: [String: Any] = ["ref": token, "kind": "draft", "title": record.displayTitle,
-                         "subtitle": subtitle, "age": ISO8601DateFormatter().string(from: record.updatedAt)]
+                                       "subtitle": subtitle, "age": ISO8601DateFormatter().string(from: record.updatedAt)]
             if let excerpt { item["excerpt"] = excerpt }
             rows.append(item)
         }
-        if offset == 0 {
-            if workspace.documents.count > 20 { searchStopped = true }
-            for document in workspace.documents.prefix(20) {
-                let record = document.session.record
-                row(record, key: record.id.uuidString + ":" + record.branch.uuidString,
-                    reference: .session(document.id), subtitle: "Open draft")
-            }
+        for document in workspace.documents {
+            row(document.session.record, reference: .session(document.id), subtitle: "Open draft")
         }
-        for record in listing.records {
-            row(record, key: record.id.uuidString + ":" + record.branch.uuidString,
-                reference: .recovery(record.id, record.branch), subtitle: "Retained draft")
-        }
-        let stopped = listing.nextOffset != nil || !listing.issues.isEmpty || searchStopped
-        var coverage: [String: Any] = ["searched": searched, "total": stopped || offset > 0 ? NSNull() : searched, "stopped": stopped]
-        if searchStopped { coverage["reason"] = "The draft search reached its source or open-draft limit." }
-        else if stopped { coverage["reason"] = listing.issues.isEmpty ? "More retained drafts remain." : "Some retained drafts are unavailable." }
-        else if offset > 0 { coverage["reason"] = "Only this page of retained drafts was searched." }
-        var reply: [String: Any] = ["rows": rows, "limited": stopped, "coverage": coverage,
-            "store": ["label": "Private drafts"]]
-        if let next = listing.nextOffset {
-            let token = UUID().uuidString
-            draftCursor = (token, cursorQuery, next); reply["cursor"] = token
-        } else { draftCursor = nil }
-        return reply
+        for record in listing.records { row(record, reference: .recovery(record.id, record.branch), subtitle: "Retained draft") }
+        return (rows, searched, candidates)
     }
+
+    /// The drafts that the Drafts scope lists at most.
+    static let draftLimit = 500
 
     private func metadata(_ document: WorkingDocument, record: DraftRecord? = nil) -> [String: Any] {
         let record = record ?? document.session.record
@@ -620,6 +616,7 @@ final class ReaderSurface: NSView {
         case .scratchpad: result["location"] = ReaderModel.unsavedLocation
         }
         if let label = model.backLabel { result["back"] = ["label": label] }
+        result["standing"] = NSNull()
         result.merge(["documentId": id, "kind": kind, "title": record.displayTitle,
             "shortId": String(id.prefix(12)), "digest": Digest.sha256(Data(record.source.utf8)),
             "revisions": [], "provenance": "", "capturedSource": false], uniquingKeysWith: { _, new in new })

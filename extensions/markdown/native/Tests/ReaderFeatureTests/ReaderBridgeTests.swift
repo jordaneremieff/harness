@@ -28,7 +28,7 @@ import Testing
         ] {
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: bad) }
         }
-        for version in [3, 5] {
+        for version in [4, 6] {
             #expect(throws: ReaderBridgeError.version) {
                 try ReaderBridgeCodec.decode(body: ["v": version, "type": "ready"])
             }
@@ -342,11 +342,11 @@ import Testing
         #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("state", invalidState)) }
         let queries: [[String: Any]] = [
             ["kind": "details"], ["kind": "review", "against": "previous"], ["kind": "review", "against": "base"], ["kind": "review", "against": 2],
-            ["kind": "image", "index": 0], ["kind": "library", "collection": "drafts", "query": "", "cursor": "next"],
+            ["kind": "image", "index": 0], ["kind": "library", "scope": "drafts", "sort": "updated"],
             ["kind": "markdown", "text": "# Title\n\n- item\n"], ["kind": "markdown", "text": ""],
         ]
         for query in queries { #expect(try ReaderBridgeCodec.decode(body: envelope("query", query)).type == .query) }
-        for query: [String: Any] in [["kind": "unknown"], ["kind": "review", "against": "next"], ["kind": "image", "index": true], ["kind": "library", "collection": "all"],
+        for query: [String: Any] in [["kind": "unknown"], ["kind": "review", "against": "next"], ["kind": "image", "index": true], ["kind": "library", "collection": "drafts"],
                                      ["kind": "markdown"], ["kind": "markdown", "text": 1], ["kind": "markdown", "text": "x", "generation": 1]] {
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("query", query)) }
         }
@@ -393,21 +393,40 @@ import Testing
         }
     }
 
-    @Test func libraryMatchAndStoreChooserValidateTheirArguments() throws {
-        for collection in ["drafts", "recent", "published"] {
-            let fields: [String: Any] = ["kind": "library", "collection": collection, "query": "needle"]
-            #expect(try ReaderBridgeCodec.decode(body: envelope("query", fields)).type == .query)
-            for match in ["title", "source"] {
-                var query = fields
-                query["match"] = match
-                #expect(try ReaderBridgeCodec.decode(body: envelope("query", query)).fields["match"] as? String == match)
-            }
-            for match: Any in ["", "all", "SOURCE", true, 1, NSNull()] {
-                var query = fields
-                query["match"] = match
-                #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("query", query)) }
-            }
+    @Test func libraryQueriesAndStandingCommandsValidateTheirArguments() throws {
+        let id = "md-0123456789abcdef0123"
+        let valid: [[String: Any]] = [
+            ["kind": "library", "scope": "inbox", "sort": "updated"], ["kind": "library", "scope": "trash", "sort": "read"],
+            ["kind": "librarySearch", "scope": "kept", "text": "needle"], ["kind": "librarySearch", "scope": "drafts", "text": String(repeating: "é", count: 200)],
+            ["kind": "libraryPreview", "document": id],
+        ]
+        for query in valid { #expect(try ReaderBridgeCodec.decode(body: envelope("query", query)).type == .query) }
+        let invalid: [[String: Any]] = [
+            ["kind": "library", "scope": "recent", "sort": "updated"], ["kind": "library", "scope": "inbox"], ["kind": "library", "scope": "inbox", "sort": "title"],
+            ["kind": "library", "scope": "inbox", "sort": "updated", "query": "x"], ["kind": "librarySearch", "scope": "inbox", "text": ""],
+            ["kind": "librarySearch", "scope": "inbox", "text": String(repeating: "a", count: 201)], ["kind": "libraryPreview", "document": "md-1"],
+            ["kind": "libraryPreview", "document": id, "revision": 1],
+        ]
+        for query in invalid { #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("query", query)) } }
+        for action in ["keep", "unkeep", "trash", "restore"] {
+            let command: [String: Any] = ["name": "setStanding", "args": ["documents": [id, "md-0123456789abcdef0124"], "action": action]]
+            #expect(try ReaderBridgeCodec.decode(body: envelope("command", command)).type == .command)
         }
+        for args: [String: Any] in [["documents": [id], "action": "delete"], ["documents": [String](), "action": "keep"], ["documents": [id, id], "action": "keep"],
+                                    ["documents": ["md-x"], "action": "keep"], ["documents": Array(repeating: id, count: 501), "action": "keep"],
+                                    ["documents": [id], "action": "keep", "standing": "kept"]] {
+            #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": "setStanding", "args": args])) }
+        }
+        let from: [String: Any] = ["scope": "kept", "sort": "read", "selected": id]
+        for args: [String: Any] in [["document": id], ["document": id, "from": from], ["document": id, "from": ["scope": "inbox", "sort": "updated", "selected": NSNull()]]] {
+            #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "openDocument", "args": args])).type == .command)
+        }
+        for args: [String: Any] in [["document": "md-1"], ["document": id, "from": ["scope": "inbox", "sort": "updated"]],
+                                    ["document": id, "from": ["scope": "recent", "sort": "updated", "selected": NSNull()]], ["document": id, "ref": "x"]] {
+            #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": "openDocument", "args": args])) }
+        }
+        #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "showLibrary"])).type == .command)
+        #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": "showLibrary", "args": ["scope": "kept"]])) }
         #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "chooseStore"])).type == .command)
         #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "chooseStore", "args": [String: Any]()])).type == .command)
         #expect(throws: (any Error).self) {

@@ -58,6 +58,14 @@ public struct PublicationOutcome: Decodable, Sendable {
     public var digest: String?
     public var outcome: String?
     public var error: Failure?
+    public var results: [StandingChange]?
+}
+
+/// One document's standing after the writer's `standing` operation.
+public struct StandingChange: Decodable, Sendable, Equatable {
+    public var document: String
+    public var standing: Standing
+    public var changed: Bool
 }
 
 /// The bundled writer is fixed application code. Requests never select an executable or helper.
@@ -86,6 +94,22 @@ public struct PublicationClient: Sendable {
             throw FileSaveError.invalid(outcome.error?.message ?? "The writer returned no store identity.")
         }
         return id
+    }
+
+    /// Keeps, unkeeps, trashes or restores documents of one store through the store's writer.
+    /// The batch changes all of them or none; the receipt names each document's standing.
+    public func setStanding(root: String, storeId: String, documents: [String], action: String) async throws -> [StandingChange] {
+        let data = try JSONSerialization.data(withJSONObject: ["version": 1, "operation": "standing", "storeRoot": root, "storeId": storeId,
+                                                               "documents": documents, "action": action])
+        let outcome = try await execute(data)
+        guard outcome.ok else {
+            throw FileSaveError.invalid(outcome.error?.message ?? "The store did not change the standing.")
+        }
+        guard outcome.status == "standing", outcome.storeId == storeId, let results = outcome.results,
+              results.count == documents.count, Set(results.map(\.document)) == Set(documents) else {
+            throw FileSaveError.invalid("The standing receipt does not match the request; read the Library again.")
+        }
+        return results
     }
 
     public func send(_ request: PublicationRequest) async throws -> PublicationOutcome {

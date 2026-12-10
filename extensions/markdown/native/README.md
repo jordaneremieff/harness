@@ -10,7 +10,7 @@ See the [Markdown extension](../README.md) for document types, tools and setting
 ## Bridge and exact source
 
 The page calls one reply-capable script handler, `reader`. Native calls `reader.receive`
-in the page content world. JSON envelopes use `{v: 4, type, id?, ...}`. Unknown types and
+in the page content world. JSON envelopes use `{v: 5, type, id?, ...}`. Unknown types and
 oversized messages are refused. Each half also refuses an envelope of another version,
 because the page and the executable then come from different installs. The page shows
 one sentence in place of the reader: "The reader was updated. Close this pane, or quit
@@ -342,6 +342,38 @@ MarkdownReader --pane --store <store root> [--revision <n> --digest <sha256:...>
 A pinned request displays its exact revision and digest. With direct arguments, supply
 both pin fields or neither. The reader verifies a pin before it changes the terminal.
 For a live connection, add `--live <absolute configuration path>` as offered by the host.
+
+## Library
+
+The Library is a place of its own page, `web/library.html`, over a pane's document: the
+documents of one store by standing (Inbox, Kept, Trash) and the reader's private Drafts.
+`build.json` records `library`, and the extension sends `--library` only when it is
+present. Shift-Command-L, the document's title menu, a `--library` launch and a pane
+whose last draft closes show it.
+
+```text
+MarkdownReader --library --store <store directory> [--origin <JSON>] [--live <configuration>]
+```
+
+- A stored document's standing is `standing.json` beside its `document.json`; no file is
+  the Inbox. The reader reads it and never writes it: Keep, Move to Trash and Restore go
+  through the bundled store writer, and the reader reads each standing back from disk
+  before it replies. A file that is too large, unreadable or not one of the two current
+  shapes reads as the Inbox.
+- The page asks for a scope's rows (`query` `library`), searches source text
+  (`librarySearch`, newest first, at most 64 MiB of source per search, and says when it
+  stopped), and previews a document read-only (`libraryPreview`). Each row names its
+  kind, title, the last folder of the newest revision's working directory, its revision,
+  update time, the time this reader last opened it, and its standing.
+- Open shows the document in the pane. When the Library opened it with its place
+  (`openDocument` with `from`), the document's Back control and Command-[ return to that
+  scope, order and selection.
+- A document page's `meta.standing` names the standing of a stored document and is null
+  for drafts and local files. When the standing changes, from a Keep toggle, the Library
+  or another process, the directory watcher wakes the reader, which sends `standing` to
+  the document page and to an open Library page.
+- The Open palette lists the Inbox and Kept by the time last read, and Drafts, from the
+  same query; it never lists the Trash.
 
 ## Project
 

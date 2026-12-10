@@ -16,56 +16,32 @@ import Testing
         #expect(scan.next(limit: 1).documents.isEmpty)
     }
 
-    @Test func metadataSelectionIsSeparateFromSourceContent() throws {
+    /// `standing.json` beside `document.json` holds kept or trash in exactly the current shapes; no
+    /// file, and any other content, is the Inbox. A listing carries each document's standing.
+    @Test func standingReadsTheExactShapesAndAnythingElseAsTheInbox() throws {
         let fixture = try FixtureStore()
         defer { fixture.remove() }
-        let emoji = "👩🏽‍💻"
-        let combining = "e\u{301}"
-        let source = String(repeating: emoji, count: 90) + "needle" + String(repeating: combining, count: 200)
-        let directory = try fixture.addRevision(docA, revision: 1, source: source)
-        try fixture.addRevision(docB, revision: 1, source: "This source has no matching term.")
+        let directory = try fixture.addRevision(docA, revision: 1, source: "A")
+        let file = directory.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("standing.json")
         let store = try DirectoryStore(root: fixture.root)
-        let pointer = try store.document(docA)
-        let nonmatch = try store.document(docB)
-        var filter = LibraryFilter()
-        filter.text = "needle"
-        #expect(!filter.matches(title: pointer.title, id: pointer.id, kind: pointer.kind, source: "", updatedAt: pointer.updatedAt))
-        let searched = SourceContentSearch.search(store: store, records: [pointer, nonmatch], query: "NEEDLE", limit: 2)
-        #expect(searched.examined == [docA, docB] && searched.matches == [docA] && searched.issues.isEmpty)
-        let excerpt = try #require(searched.excerpts[docA])
-        #expect(excerpt.localizedCaseInsensitiveContains("NEEDLE"))
-        #expect(excerpt.count <= 180)
-        #expect(excerpt.utf8.count <= 2048)
-        #expect(excerpt == String(repeating: emoji, count: 60) + "needle" + String(repeating: combining, count: 114))
-        #expect(!excerpt.contains("\u{FFFD}"))
-        #expect(String(data: Data(excerpt.utf8), encoding: .utf8) == excerpt)
-        #expect(searched.excerpts[docB] == nil)
-        #expect(Set(searched.excerpts.keys) == [docA])
-        let hugeCluster = "a" + String(repeating: "\u{301}", count: 3000)
-        let bounded = try #require(SourceContentSearch.excerpt(in: hugeCluster + "needle", query: "needle"))
-        #expect(bounded.isEmpty)
-        #expect(bounded.utf8.count <= 2048)
-        #expect(bounded.count <= 180)
-        try Data("changed".utf8).write(to: directory.appendingPathComponent("source.md"))
-        #expect(try store.revisionMetadata(docA, revision: 1).contentOrigin?.kind == "native-response")
-        let failed = SourceContentSearch.search(store: store, records: [pointer], query: "needle")
-        #expect(failed.matches.isEmpty && failed.issues.count == 1)
-        #expect(failed.excerpts.isEmpty)
-        #expect(SourceContentSearch.search(store: store, records: [pointer], query: "needle", byteLimit: 0).examined.isEmpty)
-    }
-
-    @Test func filtersKindWorkspaceAndUTCDateWithValidation() {
-        var filter = LibraryFilter()
-        filter.kind = .file
-        filter.source = "workspace/report"
-        filter.fromDate = "2026-11-01"
-        filter.throughDate = "2026-11-15"
-        #expect(filter.matches(title: "report", id: docA, kind: .file, source: "/workspace/report.md", updatedAt: "2026-11-15T23:59:59Z"))
-        #expect(!filter.matches(title: "report", id: docA, kind: .response, source: "/workspace/report.md", updatedAt: "2026-11-15T23:59:59Z"))
-        #expect(!filter.matches(title: "report", id: docA, kind: .file, source: "/other/file.md", updatedAt: "2026-11-15T23:59:59Z"))
-        #expect(!filter.matches(title: "report", id: docA, kind: .file, source: "/workspace/report.md", updatedAt: "2026-11-16T00:00:00Z"))
-        filter.fromDate = "2026-02-30"
-        #expect(filter.dateError != nil)
+        #expect(try store.standing(docA) == .inbox)
+        let at = "2026-12-10T01:02:03.000Z"
+        try Data(#"{"version":1,"standing":"kept","at":"\#(at)"}"#.utf8).write(to: file)
+        #expect(try store.standing(docA) == StandingRecord(standing: .kept, from: nil, at: at))
+        #expect(try store.list(.published).standings[docA]?.standing == .kept)
+        try Data(#"{"version":1,"standing":"trash","from":"kept","at":"\#(at)"}"#.utf8).write(to: file)
+        #expect(try store.standing(docA) == StandingRecord(standing: .trash, from: .kept, at: at))
+        for invalid in [#"{"version":1,"standing":"trash","at":"x"}"#, #"{"version":2,"standing":"kept","at":"x"}"#,
+                        #"{"version":1,"standing":"kept","at":"x","extra":1}"#, #"{"version":1,"standing":"inbox","at":"x"}"#,
+                        #"{"version":1,"standing":"trash","from":"trash","at":"x"}"#, #"{"version":true,"standing":"kept","at":"x"}"#,
+                        "not json", #"{"version":1,"standing":"kept","at":"x","pad":""}"# + String(repeating: " ", count: 5000)] {
+            try Data(invalid.utf8).write(to: file)
+            #expect(try store.standing(docA) == .inbox, "\(invalid.prefix(60))")
+        }
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: directory.appendingPathComponent("source.md"))
+        #expect(try store.standing(docA) == .inbox)
+        #expect(throws: StoreError.self) { try store.standing(docB) }
     }
 
     @Test func absentCollectionIsDifferentFromAnUnreadableCollection() throws {

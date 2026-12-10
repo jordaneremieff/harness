@@ -473,7 +473,6 @@ extension EditorWorkspace {
         if projectView != nil {
             return LiveResult(status: "error", message: "This pane shows a project. Navigate to a document before reading or editing.")
         }
-        guard !libraryVisible, publishedLibrary == nil else { return LiveResult(status: "busy", message: "Select a document first.") }
         if command.op == "release" {
             guard let claim = command.claimId, let value = liveClaims[claim], value.document == liveDocumentID else {
                 return LiveResult(status: "error", message: "The claim is not active for this document.")

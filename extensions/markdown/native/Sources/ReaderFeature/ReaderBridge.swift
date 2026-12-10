@@ -193,7 +193,7 @@ public struct ReaderBridgeMessage {
 public enum ReaderBridgeCodec {
     /// The version of every envelope between the page and the native shell. Each half refuses
     /// every other version.
-    public static let envelopeVersion = 4
+    public static let envelopeVersion = 5
     public static let messageLimit = 256 * 1024
     public static let sourceLimit = 2 * 1024 * 1024
     public static let renderedLimit = 16 * 1024 * 1024
@@ -431,7 +431,7 @@ public enum ReaderBridgeCodec {
             try validateArrayGroup(fields, key: "edits", limit: editListLimit)
         case "reviewChanged":
             try BridgeField.keys(fields, allowed: ["v", "type"])
-        case "project", "projectNavigate":
+        case "project", "projectNavigate", "library", "standing":
             try validateJSONSize(fields, limit: messageLimit)
         case "documentMetadata", "ack", "refused", "claim", "release", "promptState", "connectionState", "saveState", "command", "notice":
             try validateJSONSize(fields, limit: messageLimit)
@@ -485,6 +485,9 @@ public enum ReaderBridgeCodec {
                 try BridgeField.keys(fields, allowed: ["v", "type", "ok", "id", "pending"])
                 guard try BridgeField.bool(fields, "pending") else { throw ReaderBridgeError.invalid("pending") }
             } else { try validateArrayGroup(fields, key: "comments", limit: renderedLimit) }
+        } else if request.type == .query, let group = ["library": "rows", "librarySearch": "rows", "libraryPreview": "blocks"][request.fields["kind"] as? String ?? ""] {
+            // A listing of a whole store and a rendered preview have the rendered budget.
+            try validateArrayGroup(fields, key: group, limit: renderedLimit)
         } else if request.type == .query, ["review", "markdown"].contains(request.fields["kind"] as? String) {
             guard let html = fields["html"] as? String else { throw ReaderBridgeError.invalid("html") }
             guard html.utf8.count <= renderedLimit else { throw ReaderBridgeError.oversized }
@@ -632,16 +635,28 @@ public enum ReaderBridgeCodec {
             try BridgeField.keys(fields, allowed: ["kind", "index"])
             _ = try BridgeField.integer(fields, "index")
         case "library":
-            try BridgeField.keys(fields, allowed: ["kind", "collection", "query", "cursor", "match"])
-            try BridgeField.choice(fields, "collection", values: ["drafts", "recent", "published"])
-            if fields["match"] != nil { try BridgeField.choice(fields, "match", values: ["title", "source"]) }
-            _ = try BridgeField.optionalString(fields, "query", limit: 8192, empty: true)
-            _ = try BridgeField.optionalString(fields, "cursor", limit: 4096)
+            try BridgeField.keys(fields, allowed: ["kind", "scope", "sort"])
+            try BridgeField.choice(fields, "scope", values: libraryScopes)
+            try BridgeField.choice(fields, "sort", values: ["updated", "read"])
+        case "librarySearch":
+            try BridgeField.keys(fields, allowed: ["kind", "scope", "text"])
+            try BridgeField.choice(fields, "scope", values: libraryScopes)
+            let text = try BridgeField.string(fields, "text", limit: 4 * 200)
+            guard (1...200).contains(text.count) else { throw ReaderBridgeError.invalid("text") }
+        case "libraryPreview":
+            try BridgeField.keys(fields, allowed: ["kind", "document"])
+            try validateDocumentId(fields, "document")
         case "markdown":
             try BridgeField.keys(fields, allowed: ["kind", "text"])
             _ = try BridgeField.string(fields, "text", limit: messageLimit, empty: true)
         default: throw ReaderBridgeError.invalid("query kind")
         }
+    }
+
+    static let libraryScopes: Set<String> = ["inbox", "kept", "drafts", "trash"]
+
+    private static func validateDocumentId(_ fields: [String: Any], _ key: String) throws {
+        guard Identifiers.isDocumentId(try BridgeField.string(fields, key, limit: 64)) else { throw ReaderBridgeError.invalid(key) }
     }
 
     private static func validateCommand(_ fields: [String: Any]) throws {
@@ -660,7 +675,23 @@ public enum ReaderBridgeCodec {
             _ = try BridgeField.string(args, "commentId", limit: 39)
             try BridgeField.choice(args, "commentState", values: ["open", "closed"])
             guard try BridgeField.integer(args, "expectedVersion") > 0 else { throw ReaderBridgeError.invalid("expectedVersion") }
-        case "returnFocus", "newDraft", "chooseStore", "readClipboard", "showLatest", "save", "openFolder", "back":
+        case "setStanding":
+            try BridgeField.keys(args, allowed: ["documents", "action"])
+            try BridgeField.choice(args, "action", values: ["keep", "unkeep", "trash", "restore"])
+            guard let documents = args["documents"] as? [Any], (1...500).contains(documents.count),
+                  documents.allSatisfy({ ($0 as? String).map(Identifiers.isDocumentId) == true }),
+                  Set(documents.compactMap { $0 as? String }).count == documents.count else { throw ReaderBridgeError.invalid("documents") }
+        case "openDocument":
+            try BridgeField.keys(args, allowed: ["document", "from"])
+            try validateDocumentId(args, "document")
+            if args["from"] != nil {
+                let from = try BridgeField.object(args, "from")
+                try BridgeField.keys(from, allowed: ["scope", "sort", "selected"])
+                try BridgeField.choice(from, "scope", values: libraryScopes)
+                try BridgeField.choice(from, "sort", values: ["updated", "read"])
+                if !(from["selected"] is NSNull) { _ = try BridgeField.string(from, "selected", limit: 8192) }
+            }
+        case "returnFocus", "newDraft", "chooseStore", "readClipboard", "showLatest", "save", "openFolder", "back", "showLibrary":
             try BridgeField.keys(args, allowed: [])
         case "openProject":
             try BridgeField.keys(args, allowed: ["root"])

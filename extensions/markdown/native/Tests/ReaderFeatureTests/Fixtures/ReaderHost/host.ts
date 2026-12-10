@@ -15,7 +15,7 @@
 
 	async function send(type, fields = {}) {
 		const reply = await window.webkit.messageHandlers.reader.postMessage({
-			v: 4,
+			v: 5,
 			type,
 			id: `fixture-${++messageId}`,
 			...fields,
@@ -121,7 +121,7 @@
 			return true;
 		},
 		async receive(message) {
-			if (message?.v !== 4) throw new Error("Unsupported version");
+			if (message?.v !== 5) throw new Error("Unsupported version");
 			switch (message.type) {
 				case "document": {
 					source = String(message.source);

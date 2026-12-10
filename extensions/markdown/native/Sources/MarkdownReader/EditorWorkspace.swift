@@ -189,17 +189,12 @@ final class EditorWorkspace {
     let assetDirectory: URL
     var documents: [WorkingDocument] = []
     var selected: UUID?
-    var libraryVisible = false
-    var recovered: [DraftRecord] = []
-    var recoveryIssues: [String] = []
-    var nextDraftOffset: Int?
     private(set) var noticeSerial: UInt64 = 0
     var notice: String? { didSet { noticeSerial &+= 1 } }
     var closing = false
     private var closePreparation: UUID?
     var launchOrigin: LaunchOrigin?
     var reading: ReaderModel?
-    var publishedLibrary: LibraryModel?
     private let readingState = ReadingStateStore(directory: nil)
     private var navigationGeneration: UInt64 = 0
     private var installingReading: (navigation: UInt64, previousPresentation: String?)?
@@ -208,15 +203,17 @@ final class EditorWorkspace {
         return installingReading.previousPresentation != nil && webHostModel?.page.presentation == installingReading.previousPresentation
     }
     @ObservationIgnored var onClose: (() -> Void)?
+    /// Runs when the last draft closes and the pane has nothing to show.
+    @ObservationIgnored var onEmpty: (() -> Void)?
     @ObservationIgnored var onRelease: (() -> Void)?
     var active: WorkingDocument? {
-        guard reading == nil, !libraryVisible, publishedLibrary == nil else { return nil }
+        guard reading == nil else { return nil }
         return documents.first { $0.id == selected }
     }
     func isDisplayed(_ document: WorkingDocument) -> Bool { active === document }
 
     var visibleText: (source: String, generation: UInt64, digest: String)? {
-        guard bindingMatchesPage, !closing, !libraryVisible, publishedLibrary == nil else { return nil }
+        guard bindingMatchesPage, !closing else { return nil }
         if let reading {
             guard let snapshot = reading.snapshot else { return nil }
             return (snapshot.source, reading.sourceGeneration, snapshot.digest)
@@ -238,7 +235,7 @@ final class EditorWorkspace {
     }
 
     var logicalDocumentKey: UUID? {
-        guard bindingMatchesPage, !closing, !libraryVisible, publishedLibrary == nil else { return nil }
+        guard bindingMatchesPage, !closing else { return nil }
         if let reading { return UUID(uuidString: reading.issueReference(reading.reference)) }
         return active.map(documentKey(for:))
     }
@@ -286,7 +283,7 @@ final class EditorWorkspace {
         leaveReading()
         active?.setVisible(false)
         if webHostModel != nil, !pagePromotion { webReady = false }
-        documents.append(document); selected = document.id; liveDocumentID = document.id; libraryVisible = false
+        documents.append(document); selected = document.id; liveDocumentID = document.id
         collaboration?.bind(document: liveDocumentID, closing: nil)
         document.setVisible(true)
         if resolver == nil {
@@ -362,31 +359,16 @@ final class EditorWorkspace {
         leaveReading()
         active?.setVisible(false)
         if webHostModel != nil, selected != document.id || fromReading || !document.visible { webReady = false }
-        selected = document.id; liveDocumentID = document.id; libraryVisible = false
+        selected = document.id; liveDocumentID = document.id
         collaboration?.bind(document: liveDocumentID, closing: nil)
         document.setVisible(true)
         if webReady { document.checkForUpdates() }
     }
 
-    func library(more: Bool = false) async {
-        guard allowNavigation("opening drafts") else { return }
-        let navigation = navigationGeneration
-        do {
-            let page = try await drafts.list(offset: more ? (nextDraftOffset ?? 0) : 0)
-            guard navigation == navigationGeneration, allowNavigation("opening drafts") else { return }
-            if let reading { readingHandles[reading.reference] = liveDocumentID }
-            active?.setVisible(false)
-            leaveReading()
-            recovered = more ? recovered + page.records : page.records
-            recoveryIssues = page.issues; nextDraftOffset = page.nextOffset; libraryVisible = true
-        } catch { notice = "Drafts unavailable: \(error)" }
-    }
-
     private func leaveReading() {
         navigationGeneration &+= 1; installingReading = nil
-        if let root = publishedLibrary?.selectedRoot { selectedStore = root }
         let previous = reading
-        reading = nil; publishedLibrary = nil
+        reading = nil
         if let previous, previous !== webHostModel { Task { await previous.close() } }
     }
 
@@ -400,7 +382,6 @@ final class EditorWorkspace {
                 do {
                     let root = try await Task.detached { try DirectoryStore(root: url).root.path }.value
                     self?.selectedStore = root
-                    await self?.publishedLibrary?.selectStore(root)
                 } catch { self?.notice = "Store not selected: \(error)" }
             }
         }
@@ -489,7 +470,7 @@ final class EditorWorkspace {
         let handle = readingHandles[reference] ?? UUID()
         readingHandles[reference] = handle
         previousDraft?.setVisible(false)
-        selected = nil; publishedLibrary = nil; libraryVisible = false
+        selected = nil
         reading = next; next.followsLatest = followsLatest
         if case .stored(let root, _, _) = reference { selectedStore = root }
         liveDocumentID = handle; installingReading = nil
@@ -575,7 +556,7 @@ final class EditorWorkspace {
         liveDocumentID = active?.id ?? UUID(); collaboration?.bind(document: liveDocumentID, closing: document.id)
         active?.setVisible(true)
         await document.close()
-        if documents.isEmpty { await library() }
+        if documents.isEmpty { onEmpty?() }
     }
 
     func prepareToClose(saveDeadline: DispatchTime = .now() + PaneHost.saveAllowance) async -> Bool {

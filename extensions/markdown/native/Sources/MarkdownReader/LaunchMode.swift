@@ -11,8 +11,8 @@ struct NativeLaunch {
         if let index = arguments.firstIndex(of: "--live") {
             guard index + 1 < arguments.count, arguments[index + 1].hasPrefix("/"),
                   arguments.filter({ $0 == "--live" }).count == 1,
-                  ["--pane", "--editor", "--project", "--ask-check", "--code-ask-check"].contains(arguments.first) else {
-                return Self(mode: .usage("--live requires one private absolute configuration path with --pane, --editor, --project, --ask-check or --code-ask-check"), livePath: nil)
+                  ["--pane", "--editor", "--project", "--library", "--ask-check", "--code-ask-check"].contains(arguments.first) else {
+                return Self(mode: .usage("--live requires one private absolute configuration path with --pane, --editor, --project, --library, --ask-check or --code-ask-check"), livePath: nil)
             }
             livePath = arguments[index + 1]
             arguments.removeSubrange(index...index + 1)
@@ -28,6 +28,8 @@ enum LaunchMode {
     case editor(EditorLaunch)
     /// Shows a project folder: its files and its changes.
     case project(ProjectLaunch)
+    /// Shows the Library of one store.
+    case library(LibraryLaunch)
     /// Shows one stored document in a reader window over the terminal pane that runs the
     /// program, for as long as the pane and the reader stay open.
     case pane(PaneTarget)
@@ -78,14 +80,14 @@ enum LaunchMode {
 
     var isCheck: Bool {
         switch self {
-        case .direct, .pane, .editor, .project: false
+        case .direct, .pane, .editor, .project, .library: false
         default: true
         }
     }
 
     var isPane: Bool {
         switch self {
-        case .pane, .editor, .project: true
+        case .pane, .editor, .project, .library: true
         default: false
         }
     }
@@ -99,6 +101,10 @@ enum LaunchMode {
         if first == "--project" {
             do { return .project(try ProjectLaunch.parse(Array(arguments.dropFirst()))) }
             catch { return .usage(String(describing: error)) }
+        }
+        if first == "--library" {
+            guard let launch = LibraryLaunch.parse(Array(arguments.dropFirst())) else { return .usage(LibraryLaunch.usage) }
+            return .library(launch)
         }
         var options: [String: String] = [:]
         var positional: [String] = []
@@ -166,7 +172,7 @@ enum LaunchMode {
         default:
             // An unknown option is an error, so that a caller that expects a newer mode never
             // starts an older mode in its place.
-            return .usage("unknown option \(first); options: --pane, --editor, --project, --export-image, --verify, --source-check, --project-check, --ask-check, --code-ask-check")
+            return .usage("unknown option \(first); options: --pane, --editor, --project, --library, --export-image, --verify, --source-check, --project-check, --ask-check, --code-ask-check")
         }
     }
 }
