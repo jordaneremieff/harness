@@ -342,10 +342,10 @@ test("a gone anchor block is stale for split, without retry", async () => {
 const floatRequest = (): FloatRequest => ({
 	version: 1,
 	origin,
-	argv: ["/opt/pi/bin/pi", "--troll", "session-1", "--", `a "quoted" $(false) instruction ${"x".repeat(5000)}`],
+	argv: ["/opt/pi/bin/pi", "--demo", "session-1", "--", `a "quoted" $(false) instruction ${"x".repeat(5000)}`],
 	cwd: "/work/project",
 	bounds: [0.01, 0.016, 0.32, 0.52],
-	label: "Troll",
+	label: "Demo",
 });
 const floatReceipt = {
 	server: exact.server,
@@ -367,7 +367,7 @@ test("float creates one floating layer in the anchor's tab and runs the program 
 		assert.deepEqual(payload.argv, floatRequest().argv, "the program's arguments stay literal and unwrapped");
 		assert.deepEqual(payload.bounds, floatRequest().bounds);
 		assert.equal(payload.square, false);
-		assert.equal(payload.label, "Troll");
+		assert.equal(payload.label, "Demo");
 		const script = args[args.indexOf("-e") + 1];
 		assert.match(script, /s\.host_id ~= a\.hostId/u);
 		assert.match(script, /session\.new_layer", \{session_id=session, window_id=window, bounds=bounds, focus=false/u);

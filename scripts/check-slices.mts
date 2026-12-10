@@ -974,8 +974,8 @@ function auditPillarGovernance(pillarsDir: string, violations: string[]): void {
 }
 
 function auditTrollEntries(root: string, violations: string[]): void {
-	// The troll's instructions name corpus entries by the identifiers that the pillars tool accepts.
-	const label = "extensions/troll/doctrine.md";
+	// The troll skill names corpus entries by the identifiers that the pillars tool accepts.
+	const label = "skills/troll/SKILL.md";
 	const doctrinePath = join(root, label);
 	if (!existsSync(doctrinePath)) return;
 	const doctrine = decodeFatalUtf8(readFileSync(doctrinePath));
@@ -1045,7 +1045,7 @@ export function auditPillars(root: string): { violations: string[]; readmeProjec
 
 	// Build the paste-ready projection only from fully valid metadata.
 	const metaInvalid = violations.some((violation) =>
-		/^(pillars\/(principle|pattern|heuristic)-|duplicate \(|extensions\/troll\/doctrine\.md)/.test(violation),
+		/^(pillars\/(principle|pattern|heuristic)-|duplicate \(|skills\/troll\/SKILL\.md)/.test(violation),
 	);
 	const readmeDiverged = entries.length !== rows.length || inventoryMismatch;
 	const readmeProjection = !metaInvalid && readmeDiverged ? projectPillarInventory(entries, rows) : "";

@@ -678,8 +678,8 @@ test("filename prefix and H1 type disagreements are flagged", () => {
 
 function trollFixtureRoot(content: string): string {
 	const root = pillarFixtureRoot();
-	mkdirSync(join(root, "extensions", "troll"), { recursive: true });
-	writeFileSync(join(root, "extensions", "troll", "doctrine.md"), content);
+	mkdirSync(join(root, "skills", "troll"), { recursive: true });
+	writeFileSync(join(root, "skills", "troll", "SKILL.md"), content);
 	return root;
 }
 
@@ -688,7 +688,7 @@ test("troll pillar entries name existing corpus entries", () => {
 	try {
 		const result = auditPillars(root);
 		assert.deepEqual(
-			result.violations.filter((v) => v.includes("extensions/troll")),
+			result.violations.filter((v) => v.includes("skills/troll")),
 			[],
 			result.violations.join("\n"),
 		);
@@ -702,9 +702,7 @@ test("a troll pillar entry missing from the corpus is flagged", () => {
 	try {
 		const result = auditPillars(root);
 		assert.ok(
-			result.violations.some((v) =>
-				v.includes("extensions/troll/doctrine.md: pillar entry heuristic-absent does not exist"),
-			),
+			result.violations.some((v) => v.includes("skills/troll/SKILL.md: pillar entry heuristic-absent does not exist")),
 			result.violations.join("\n"),
 		);
 	} finally {

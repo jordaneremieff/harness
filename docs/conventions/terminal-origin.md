@@ -7,7 +7,7 @@ service. The opening app owns its windows and activation.
 
 Capture the origin in the process that performs the local operator action, using that process's
 inherited Rex environment. A headless producer never captures it for another client.
-Config, Troll and the Agent app use the origin transiently for [pane creation](terminal-pane.md#consumers).
+Config and the Agent app use the origin transiently for [pane creation](terminal-pane.md#consumers).
 
 Markdown keeps an origin only with the accepted open request and its reader window. An explicit
 open from another terminal replaces it. Reader-recents opens clear it. Publication,

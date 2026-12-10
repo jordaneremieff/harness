@@ -189,8 +189,6 @@ the terminal, app or its contents remain visible or usable.
 - [`/config`](../../extensions/config/README.md) reveals a connected pane or requests a right split.
   Its Edit action requests a right split of the Config pane for the
   [Markdown file editor](markdown-file-editor.md), with an origin captured from that pane's route.
-- [`/troll`](../../extensions/troll/README.md#opening-the-pane) requests a float. Pi startup
-  establishes acceptance.
 - [`/agent new`](../../extensions/agent/README.md#new-agent-app) requests a float for the
   Agent app. The app's own window establishes acceptance; an uncertain result opens nothing else.
 - [`apps_show`](../../extensions/apps/README.md#agents) with explicit `action: "launch"`
