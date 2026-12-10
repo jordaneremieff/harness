@@ -415,7 +415,7 @@ struct Context {
             "v": ReaderBridgeCodec.envelopeVersion, "type": "document", "presentation": UUID().uuidString, "generation": model.sourceGeneration,
             "meta": ["documentKey": UUID().uuidString, "documentId": "check", "kind": "localFile", "title": "Security check", "shortId": "check",
                      "revision": NSNull(), "revisions": [], "digest": model.snapshot?.digest ?? "",
-                     "provenance": "Offscreen check", "capturedSource": false] as [String: Any],
+                     "provenance": "Offscreen check", "capturedSource": false, "standing": NSNull()] as [String: Any],
             "source": "Security check", "blocks": [["key": "check-probe", "start": 0, "end": 14, "type": "paragraph", "html": html]],
             "headings": [], "settings": ["zoom": ReaderZoom.shared.payload, "codeWrap": false, "appearance": "system", "outlineWidth": 200, "outlineOpen": false] as [String: Any],
             "live": false,

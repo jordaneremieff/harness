@@ -465,6 +465,7 @@ final class ReaderSurface: NSView {
             guard projectBack?() == true else { throw BridgeFailure.invalid }
         case "returnFocus":
             if projectBack?() == true { break }
+            if let onReturnFocus { onReturnFocus() } else { await model.returnToTerminal() }
         case "showLibrary":
             await showLibrary()
         case "openDocument":
@@ -473,7 +474,6 @@ final class ReaderSurface: NSView {
         case "setStanding":
             guard let documents = args["documents"] as? [String], let action = args["action"] as? String else { throw BridgeFailure.invalid }
             return await setStanding(documents, action: action)
-            if let onReturnFocus { onReturnFocus() } else { await model.returnToTerminal() }
         case "openLink":
             guard let href = args["href"] as? String, let url = URL(string: href), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw BridgeFailure.invalid }
             let alert = NSAlert()
